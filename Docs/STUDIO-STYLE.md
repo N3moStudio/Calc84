@@ -1,0 +1,50 @@
+# Calc84 and Kept · Visual conventions
+
+Use this as a guide for future screens. The two patches carry the implementation. Keep the host app’s navigation, branding, content, data and specialist controls.
+
+## Settings
+
+- Start with the native Settings title and a searchable list. Put Appearance first, using that app’s own artwork. Show the theme plus the size or display mode. Hide redundant artwork at accessibility sizes.
+- Group destinations by task. Use short, semibold sentence-case headings. Use one background for a related group with subtle separators aligned to its labels. Avoid nesting a second card around every row.
+- Use a 20 pt SF Symbol fitted inside a 28 pt square, then a 14 pt gap to the text. Keep a consistent 42 pt divider inset from the row content origin. Allow 56 pt minimum Settings row height and a minimum 44 pt interactive region. Make the whole row tappable.
+- Reserve dimming for genuinely unavailable actions. Show a clear title and at most one useful detail. Let labels wrap at larger sizes. No extra confirmation when switching size or color.
+- Search works on the English Settings destination labels and selected terms in these patches. It never searches private content. Add localized terms when localizing the Settings directory.
+
+## Size
+
+- Apply StudioPresentation to the app’s existing view tree. It reads the original system size even when a sheet reapplies it. Use StudioSizeSection in a native List or Form and let the host supply its surface and icon colors.
+- Use a rounded system font design for ordinary SwiftUI text. Respect custom fonts, numeric displays and native controls. Use semantic font sizes so the slider can act on them. Keep existing geometry for the keypad, grids, charts and widget families. Check content at large sizes.
+- Use the shared scale for padding and label gaps on Settings screens. The app saves the raw value in its own standard defaults domain under personal.studio.interfaceSize.v1. Changing one app does not update another.
+- The scale follows Elsepin. Standard keeps the earlier one-step reduction. Large matches the system’s ordinary size. Clamp to the ordinary range from xSmall through xxxLarge. Accessibility categories retain their full size. Several compact positions can share a minimum font size, so the Settings margins also change.
+
+| Slider | Stored | Ordinary category shift | Appearance card vertical padding |
+| --- | --- | --- | --- |
+| Ultra compact | -2 | -5 | 12 pt |
+| Extra compact | -1 | -4 | 13 pt |
+| Compact | 0 | -3 | 14 pt |
+| Small | 1 | -2 | 16 pt |
+| Standard | 2 | -1 | 16 pt |
+| Large | 3 | 0 | 16 pt |
+| Largest | 4 | +1 | 16 pt |
+
+## Buttons
+
+Use StudioAction for a deliberate primary action or a short secondary action. Pass the host theme’s foreground and accent. Use 48 pt minimum for a main action and 44 pt for a compact action. A press fades the fill and scales to 97.5% for 0.16 seconds. Reduce Motion keeps the opacity cue alone. Plain rows use full-width hit testing without a second filled rectangle. Keep native NavigationLink, Picker, Toggle, role, disabled state, warnings and existing confirmation handlers. Do not apply a global button style to a calculator, chart, navigation bar or an entire Form.
+
+## Color
+
+Use the existing theme storage and semantic colors. The reference JSON includes the seven light and dark Elsepin values for each palette plus Kept’s derived role colors. It is a design reference. The apps need no runtime JSON loader. Preserve the original stored IDs, selections, display mode, user-chosen habit slots, legacy decoding and artwork. Choose a fresh name when two palettes differ. Avoid adding a duplicate tile when the actual colors already match.
+
+## Prove the interaction
+
+Check a small iPhone, a regular iPhone and an iPad where supported. Compare Ultra compact, Standard, Largest and the largest accessibility type. Test VoiceOver reading order and slider announcements, Reduce Motion, accent contrast, keyboard dismissal, search with no results, reachable controls and selection after relaunch. Record actual screenshots separately from concept previews.
+
+## Calc84 implementation · review build 38
+
+The source is the Calc84 Elsepin Style package, adapted to build 37 at 6e432d283b6e. Both interface and theme patches are integrated. See StudioNotices.md and StudioThemeNotices.md for attribution. Maintain this file and SETTINGS-FEATURE-MAP.md with design changes.
+
+- Open Settings from the unlocked Library. Appearance precedes Backups & privacy, Library and Help. Search only the fixed directory. Keep Lock & Return available for every query. Do not index account names, selected folders, codes or library content.
+- AppearanceRoot owns the shared StudioPresentation modifier. Keep one system size across sheets. StudioSizeSection uses the seven positions above. Ultra compact is the default. Reset to Standard changes only the size. Reset Appearance keeps its historical theme-only behavior and restores Bloom.
+- Keep the original mint Glacier, violet Afterhours, Porcelain, Ion, Ember, pink Bloom and Blueprint identifiers and values. Sand and Petal use light mode. Alpine follows the device. Alpine uses Elsepin’s blue Glacier and Petal uses its softer Bloom. Keep the Titanium and Abyss fallback to Bloom. Preserve the separate icon preference.
+- Use SettingsRow for aligned rows, StudioHeading for groups, StudioAction for deliberate actions and studioPress for specialized shapes. Leave native menus, confirmation dialogs, system sheets, keypad geometry, history detents, media gestures, access checks and destructive confirmations with their current owners. Keep the app’s Liquid Glass and solid accessibility fallbacks.
+- Review design A is the device UI. Design B is a simulator-only alternative with a leading accent and a single-column theme list. Compare both with the build 37 captures, including light and dark. Recheck screen-reader order, optical legibility, signing continuity and encrypted backup restore on hardware before release.

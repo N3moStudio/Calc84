@@ -3,10 +3,8 @@ import SwiftUI
 import CalcCore
 
 private struct ThemeKey: EnvironmentKey { static let defaultValue = Calc84Theme.bloom }
-private struct CompactAppliedKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
     var calc84Theme: Calc84Theme { get { self[ThemeKey.self] } set { self[ThemeKey.self] = newValue } }
-    var calc84CompactApplied: Bool { get { self[CompactAppliedKey.self] } set { self[CompactAppliedKey.self] = newValue } }
 }
 extension DynamicTypeSize {
     var nativeCategory: UIContentSizeCategory {
@@ -28,7 +26,7 @@ extension DynamicTypeSize {
     }
 }
 /// The denser design is compiled solely for simulator comparison captures.
-/// Ordinary installs have one layout and no persisted layout preference.
+/// Interface size is independent of the simulator layout comparison.
 enum Calc84Layout {
     #if targetEnvironment(simulator) && CALC84_REVIEW_B
     static let displayScale: CGFloat = 1
@@ -82,30 +80,25 @@ enum Calc84Palette {
 /// Presented roots inherit the marker, so compact sizing is applied exactly once.
 struct AppearanceRoot: ViewModifier {
     @AppStorage(Calc84Palette.themeKey) private var storedTheme = Calc84Theme.defaultStyle.rawValue
-    @Environment(\.dynamicTypeSize) private var size
-    @Environment(\.calc84CompactApplied) private var compactApplied
     private var theme: Calc84Theme { .init(storedValue: storedTheme) }
-    private var compact: DynamicTypeSize {
-        guard !compactApplied, !size.isAccessibilitySize else { return size }
-        let sizes: [DynamicTypeSize] = [.xSmall, .small, .medium, .large, .xLarge, .xxLarge, .xxxLarge]
-        return sizes[CompactTypography.category(sizes.firstIndex(of: size) ?? 3, accessibility: false)]
-    }
     func body(content: Content) -> some View {
-        content.fontDesign(.rounded).dynamicTypeSize(compact)
-            .environment(\.calc84CompactApplied, true).environment(\.calc84Theme, theme)
+        content.modifier(StudioPresentation())
+            .environment(\.calc84Theme, theme)
             .tint(Calc84Palette.color(.accent, theme: theme))
             .foregroundStyle(Calc84Palette.color(.text, theme: theme))
             .preferredColorScheme(theme.colorMode == "system" ? nil : theme.colorMode == "dark" ? .dark : .light)
     }
 }
 struct SettingsScreen: ViewModifier {
+    @Environment(\.studioSize) private var scale
     @Environment(\.calc84Theme) private var theme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     func body(content: Content) -> some View {
         let list = content.scrollContentBackground(.hidden).background(Calc84Palette.color(.canvas, theme: theme))
             .listStyle(.insetGrouped).listRowSpacing(0)
-            .listSectionSpacing(Calc84Layout.sectionGap).environment(\.defaultMinListRowHeight, 52)
+            .listSectionSpacing((theme == .porcelain ? 28 : Calc84Layout.sectionGap) + scale.extraTextSpacing)
+            .environment(\.defaultMinListRowHeight, 56)
             // Sheets intercept this preference; keep native chrome in sync with
             // the themed surface without replacing navigation or its active work.
             .preferredColorScheme(theme.colorMode == "system" ? nil : theme.colorMode == "dark" ? .dark : .light)
@@ -139,6 +132,7 @@ struct FloatingLibraryBar: ViewModifier {
 struct AppearanceSettingsView: View {
     @AppStorage(Calc84Palette.themeKey) private var theme = Calc84Theme.defaultStyle.rawValue
     @Environment(\.dynamicTypeSize) private var size
+    private var selectedTheme: Calc84Theme { Calc84Theme(storedValue: theme) }
     private var columns: [GridItem] {
         #if targetEnvironment(simulator) && CALC84_REVIEW_B
         return [GridItem(.flexible())]
@@ -148,7 +142,9 @@ struct AppearanceSettingsView: View {
     }
     var body: some View {
         ThemedList {
-            Section("Theme") {
+            StudioSizeSection(surface: Calc84Palette.color(.surface, theme: selectedTheme),
+                              symbolColor: Calc84Palette.color(.secondary, theme: selectedTheme))
+            Section {
                 LazyVGrid(columns: columns, spacing: 12) {
                     ForEach(Calc84Theme.allCases) { choice in
                         SettingsThemeTile(theme: choice, selected: Calc84Theme(storedValue: theme) == choice) {
@@ -156,9 +152,10 @@ struct AppearanceSettingsView: View {
                         }
                     }
                 }.padding(.vertical, 8)
-            }
+            } header: { StudioHeading("Theme") }
             Section {
                 Button("Reset Appearance") { theme = Calc84Theme.defaultStyle.rawValue }
+                    .buttonStyle(StudioAction(kind: .secondary, radius: CGFloat(selectedTheme.cornerRadius), compact: true, leading: true))
             }
         }.navigationTitle("Appearance").navigationBarTitleDisplayMode(.inline)
     }

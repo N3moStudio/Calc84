@@ -10,21 +10,16 @@ struct SettingsRow: View {
     var value: String? = nil
     var detail: String? = nil
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.studioSize) private var scale
     @Environment(\.calc84Theme) private var theme
 
     init(_ title: String, symbol: String, value: String? = nil, detail: String? = nil) {
         self.title = title; self.symbol = symbol; self.value = value; self.detail = detail
     }
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol).font(.body.weight(.medium))
-                // Decorative symbols must stay inside their slot while the
-                // adjacent setting text retains full accessibility scaling.
-                .dynamicTypeSize(.xSmall ... .xxxLarge)
-                .foregroundStyle(Calc84Palette.color(.accent, theme: theme))
-                .frame(width: 32, height: 32)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
+        HStack(spacing: 14) {
+            StudioIcon(symbol: symbol, color: Calc84Palette.color(.secondary, theme: theme))
+            VStack(alignment: .leading, spacing: 4 + scale.extraTextSpacing) {
                 let layout = size.isAccessibilitySize
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                     : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
@@ -43,28 +38,32 @@ struct SettingsRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-        }.frame(minHeight: 44).padding(.vertical, 4).accessibilityElement(children: .combine)
+        }
+        .padding(.vertical, scale.metric(regular: 4, compact: 3, accessibility: size.isAccessibilitySize))
+        .studioIconRow()
+        .accessibilityElement(children: .combine)
     }
 }
 
 struct AppearanceSettingsCard: View {
     @Environment(\.calc84Theme) private var theme
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.studioSize) private var scale
     var body: some View {
         NavigationLink { AppearanceSettingsView() } label: {
-            let layout = size.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-                : AnyLayout(HStackLayout(alignment: .center, spacing: 18))
-            layout {
-                Calc84Artwork().frame(width: 70, height: 70).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(AppBrand.name.uppercased()).font(.caption.weight(.semibold)).tracking(1.2)
-                        .foregroundStyle(Calc84Palette.color(.accent, theme: theme))
-                    Text("Make it yours").font(.title2.bold()).foregroundStyle(Calc84Palette.color(.text, theme: theme))
-                    Text(theme.title + " · " + ThemeSurface.glass.title)
+            HStack(spacing: 15) {
+                if !size.isAccessibilitySize {
+                    Calc84Artwork().frame(width: 62, height: 62).accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 5 + scale.extraTextSpacing) {
+                    Text("Appearance").font(.title2.bold()).foregroundStyle(Calc84Palette.color(.text, theme: theme))
+                    Text(theme.title + " · " + scale.title)
                         .font(.subheadline).foregroundStyle(Calc84Palette.color(.muted, theme: theme))
                 }.fixedSize(horizontal: false, vertical: true)
-            }.padding(.vertical, 16)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .padding(.vertical, scale.metric(regular: 16, compact: 14, accessibility: size.isAccessibilitySize))
                 .overlay(alignment: .leading) {
                     #if targetEnvironment(simulator) && CALC84_REVIEW_B
                     Capsule().fill(Calc84Palette.color(.accent, theme: theme))
@@ -72,7 +71,9 @@ struct AppearanceSettingsCard: View {
                     #endif
                 }
                 .accessibilityElement(children: .combine)
-        }.accessibilityHint("Choose your theme")
+        }
+        .accessibilityHint("Change text, spacing and theme")
+        .accessibilityIdentifier("settings.appearance")
     }
 }
 
@@ -132,7 +133,7 @@ struct SettingsThemeTile: View {
                 .overlay(RoundedRectangle(cornerRadius: 16)
                     .strokeBorder(accent.opacity(selected ? 1 : 0.25), lineWidth: selected ? 2 : 1))
                 .contentShape(RoundedRectangle(cornerRadius: 16))
-        }.buttonStyle(.plain).accessibilityLabel(Text(theme.title))
+        }.buttonStyle(StudioTileStyle()).accessibilityLabel(Text(theme.title))
             .accessibilityValue(Text(theme.detail)).accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 }

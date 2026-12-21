@@ -5,26 +5,63 @@ import CalcCore
 struct VaultSettingsView: View {
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+    @Environment(\.calc84Theme) private var theme
+
     var body: some View {
-        ThemedList {
-            Section { AppearanceSettingsCard() }
-            Section("Library") {
-                NavigationLink { BackupSettingsView() } label: { SettingsRow("Backups", symbol: "externaldrive") }
-                NavigationLink { CloudBackupView() } label: { SettingsRow("Cloud Copies", symbol: "icloud") }
-                NavigationLink { LargestItemsView() } label: { SettingsRow("Largest Items", symbol: "arrow.down.to.line", detail: "Review your largest photos, videos and files") }
-                NavigationLink { StorageOptimizerView() } label: {
-                    SettingsRow("Storage Optimizer", symbol: "externaldrive.badge.checkmark", detail: "Review duplicates and estimate space")
-                }.disabled(vault.busy)
-                NavigationLink { PrivacyAccessView() } label: { SettingsRow("Privacy & Access", symbol: "lock") }
+        let query = StudioQuery(search)
+        let themes = Calc84Theme.allCases.map(\.title).joined(separator: " ")
+        let look = query.matches("Appearance theme text spacing interface size ultra extra compact small standard large largest font color \(themes)")
+        let backups = query.matches("Backups import export restore folder reminder recovery transfer AirDrop check status")
+        let cloud = query.matches("Cloud Copies backups MEGA Koofr sync")
+        let privacy = query.matches("Privacy & Access change calculator code replace recovery key photo indexing lock security")
+        let largest = query.matches("Library Largest Items size storage files photos videos")
+        let optimize = query.matches("Library Storage Optimizer duplicates space")
+        let about = query.matches("Help About version")
+        return ThemedList {
+            if look { Section { AppearanceSettingsCard() } }
+            if backups || cloud || privacy {
+                Section {
+                    if backups {
+                        NavigationLink { BackupSettingsView() } label: { SettingsRow("Backups", symbol: "externaldrive") }
+                    }
+                    if cloud {
+                        NavigationLink { CloudBackupView() } label: { SettingsRow("Cloud Copies", symbol: "icloud") }
+                    }
+                    if privacy {
+                        NavigationLink { PrivacyAccessView() } label: { SettingsRow("Privacy & Access", symbol: "lock") }
+                    }
+                } header: { StudioHeading("Backups & privacy") }
             }
-            Section("Help") {
-                NavigationLink { AboutView() } label: { SettingsRow("About", symbol: "info.circle", value: AppBrand.version) }
+            if largest || optimize {
+                Section {
+                    if largest {
+                        NavigationLink { LargestItemsView() } label: {
+                            SettingsRow("Largest Items", symbol: "arrow.down.to.line", detail: "Review your largest photos, videos and files")
+                        }
+                    }
+                    if optimize {
+                        NavigationLink { StorageOptimizerView() } label: {
+                            SettingsRow("Storage Optimizer", symbol: "externaldrive.badge.checkmark", detail: "Review duplicates and estimate space")
+                        }.disabled(vault.busy)
+                    }
+                } header: { StudioHeading("Library") }
+            }
+            if about {
+                Section {
+                    NavigationLink { AboutView() } label: { SettingsRow("About", symbol: "info.circle", value: AppBrand.version) }
+                } header: { StudioHeading("Help") }
+            }
+            if !(look || backups || cloud || privacy || largest || optimize || about) && !query.matches("lock return calculator") {
+                ContentUnavailableView.search(text: search).listRowBackground(Color.clear)
+                    .accessibilityIdentifier("settings.noResults")
             }
             Section {
                 Button("Lock & Return to Calculator", systemImage: "lock.fill") { vault.lock(); dismiss() }
+                    .buttonStyle(StudioAction(kind: .secondary, radius: CGFloat(theme.cornerRadius), compact: true, leading: true))
             }
-        }.contentMargins(.top, 16, for: .scrollContent)
-            .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
+        }
+            .studioDirectory(title: "Settings", search: $search, largeTitle: false)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .alert("Couldn’t Complete", isPresented: Binding(get: { vault.message != nil }, set: { if !$0 { vault.message = nil } })) {
                 Button("Close", role: .cancel) { vault.message = nil }
@@ -108,20 +145,18 @@ struct BackupSettingsView: View {
                 }
             }
             BackupActivitySection()
-            Section("Save & status") {
+            Section {
                 NavigationLink {
                     ConnectedBackupFolderSettings()
                 } label: { SettingsRow("Connected Folder", symbol: "folder", detail: folderName) }
                 NavigationLink { BackupStatusSettingsView() } label: { SettingsRow("Backup Status", symbol: "checkmark.shield") }
-            }
-            Section("Options") {
+            } header: { StudioHeading("Save & status") }
+            Section {
                 NavigationLink { BackupRemindersSettingsView() } label: {
                     SettingsRow("Backup Reminders", symbol: "bell", value: reminders ? "On" : "Off")
                 }
-            }
-            Section {
                 NavigationLink { BackupHelpSettingsView() } label: { SettingsRow("Backup Help", symbol: "questionmark.circle") }
-            }
+            } header: { StudioHeading("Options & help") }
         }
         .navigationTitle("Backups").navigationBarTitleDisplayMode(.inline)
         .onAppear { visible = true }

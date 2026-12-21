@@ -7,7 +7,7 @@ import json
 import re
 import zipfile
 
-from review_gates import SCREEN_NAMES, BASE, require
+from review_gates import SCREEN_NAMES, BASE, ORIGINAL, require
 
 ROUTES = {
     'calculator': ('Calculator', 'Launch the app. Enter 128 + 36 and tap Equals.'),
@@ -21,12 +21,12 @@ ROUTES = {
     'details': ('Item details', 'Swipe up on the open image.'),
     'metadata': ('Capture metadata', 'Open Details and choose Edit Date & Location.'),
     'settings': ('Settings', 'Open Settings from the library toolbar.'),
-    'appearance': ('Appearance', 'Open Settings and tap Make it yours.'),
+    'appearance': ('Appearance', 'Open Settings and tap Appearance.'),
     'backup': ('Backups', 'Open Settings and tap Backups.'),
     'restore': ('Restore', 'Choose Import Backup from Backups.'),
     'verify': ('Recovery check', 'Open Backups and choose Check a Backup.'),
 }
-VARIANTS = ('before', 'A', 'B')
+VARIANTS = ('original', 'A', 'B')
 MODES = ('light','dark')
 TEMPLATE = """<!doctype html>
 <html lang="en"><meta charset="utf-8">
@@ -56,7 +56,7 @@ section[hidden],figure[hidden]{display:none}footer{border-top:1px solid #344a56;
 <main aria-live="polite">ROWS</main>
 <footer><strong>Recommendation · A</strong>
 <p>The larger display keeps results readable. The familiar keypad and prominent Add button suit one-handed use. B gives the grid more room on wider phones.</p>
-<small>Baseline 0.15.2 (31) · BASE_REV<br>Review 0.17.0 (37) · HEAD_REV<br>Images show simulator builds. The separate device package uses design A.</small></footer>
+<small>Original 0.17.0 (37) · BASE_REV<br>Review 0.17.0 (38) · HEAD_REV<br>Images show simulator builds. The separate device package uses design A.</small></footer>
 <script>
 const s=document.querySelector('#screen'), sections=Array.from(document.querySelectorAll('section'));
 let mode='light';
@@ -73,7 +73,8 @@ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();step(e.key==='A
 
 
 def build(input_dir, report, out):
-    require(re.fullmatch('[0-9a-f]{40}', report['sha']) and report['baseline'] == BASE, 'Invalid revisions')
+    require(re.fullmatch('[0-9a-f]{40}', report['sha']) and report['baseline'] == BASE and
+            report['directUpdates']['37'] == ORIGINAL, 'Invalid revisions')
     require(SCREEN_NAMES == {'review-'+s for s in ROUTES}, 'Route list differs from screenshot allowlist')
     require(not out.exists() and not out.with_suffix('.zip').exists(), 'Choose a new output path')
     options, sections, verified = [], [], {}
@@ -81,7 +82,7 @@ def build(input_dir, report, out):
         options.append(f'<option>{index} / {len(ROUTES)} · {html.escape(name)}</option>')
         cells = []
         for mode in MODES:
-            for variant, caption in zip(VARIANTS, ('Before · 31','A · 37','B · 37')):
+            for variant, caption in zip(VARIANTS, ('Original · 37','A · 38','B · 38')):
                 group = variant + '-' + mode
                 filename = 'review-' + page + '.png'
                 source = input_dir / group / filename
@@ -96,7 +97,7 @@ def build(input_dir, report, out):
                              f'<a href="{relative}"><img loading="lazy" src="{relative}" alt="{alt}"></a></figure>')
         sections.append('<section hidden><p>' + html.escape(taps) + '</p><div class="strip">' + ''.join(cells) + '</div></section>')
     page = TEMPLATE.replace('OPTIONS', ''.join(options)).replace('ROWS', ''.join(sections))
-    page = page.replace('BASE_REV', BASE[:12]).replace('HEAD_REV', report['sha'][:12])
+    page = page.replace('BASE_REV', ORIGINAL[:12]).replace('HEAD_REV', report['sha'][:12])
     out.mkdir(parents=True)
     for dest, data in verified.items():
         (out/dest).parent.mkdir(parents=True, exist_ok=True)

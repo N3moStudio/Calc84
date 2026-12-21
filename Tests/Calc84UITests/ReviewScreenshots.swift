@@ -17,7 +17,11 @@ extension Calc84UITests {
         tap("Settings")
         XCTAssertTrue(app.buttons.matching(NSPredicate(format:"label BEGINSWITH %@", "Backups")).firstMatch.waitForExistence(timeout: 12))
         try recordReview("review-settings")
+        #if CALC84_BASELINE
         let card = app.buttons.matching(NSPredicate(format:"label CONTAINS %@", "Make it yours")).firstMatch
+        #else
+        let card = app.buttons["settings.appearance"].firstMatch
+        #endif
         XCTAssertTrue(card.waitForExistence(timeout: 8))
         if card.isHittable {
             card.tap()

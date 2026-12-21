@@ -62,11 +62,11 @@ class ReviewTests(unittest.TestCase):
     def test_comparison_only_accepts_matching_evidence(self):
         import hashlib
         import zipfile
-        from review_gallery import build, MODES, VARIANTS, BASE
+        from review_gallery import build, MODES, VARIANTS, BASE, ORIGINAL
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             data = b'\x89PNG\r\n\x1a\n' + b'sample'
-            report = {'baseline': BASE, 'sha': 'b' * 40, 'captures': {}}
+            report = {'baseline': BASE, 'directUpdates': {'37': ORIGINAL}, 'sha': 'b' * 40, 'captures': {}}
             for variant in VARIANTS:
                 for mode in MODES:
                     group = variant + '-' + mode

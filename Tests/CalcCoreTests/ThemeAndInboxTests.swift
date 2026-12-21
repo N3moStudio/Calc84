@@ -3,7 +3,7 @@ import XCTest
 
 final class ThemeAndInboxTests: XCTestCase {
     func testThemeDefaultsAndLegacyMigration() throws {
-        XCTAssertEqual(Calc84Theme.allCases.map(\.rawValue), ["glacier", "afterhours", "porcelain", "ion", "ember", "bloom", "blueprint"])
+        XCTAssertEqual(Calc84Theme.allCases.map(\.rawValue), ["glacier", "afterhours", "porcelain", "ion", "ember", "bloom", "blueprint", "sand", "alpine", "petal"])
         XCTAssertEqual(Calc84Theme(storedValue: nil), .bloom)
         XCTAssertEqual(Calc84Theme(storedValue: "titanium"), .bloom)
         XCTAssertEqual(try JSONDecoder().decode(Calc84Theme.self, from: Data("\"titanium\"".utf8)), .bloom)
@@ -14,11 +14,41 @@ final class ThemeAndInboxTests: XCTestCase {
             XCTAssertEqual(try JSONDecoder().decode(Calc84Theme.self, from: JSONEncoder().encode(theme)), theme)
         }
     }
+    func testEveryPaletteIsDistinctWithReadableActionAndBodyColors() {
+        func brightness(_ color: Int) -> Double {
+            let components = [16, 8, 0].map { shift -> Double in
+                let value = Double((color >> shift) & 255) / 255
+                return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            return components[0] * 0.2126 + components[1] * 0.7152 + components[2] * 0.0722
+        }
+        for dark in [false, true] {
+            var palettes: Set<[Int]> = []
+            for theme in Calc84Theme.allCases {
+                XCTAssertEqual(Calc84Theme(storedValue: theme.rawValue), theme)
+                let colors = Calc84Theme.Ink.allCases.map { theme.hex($0, dark: dark) }
+                XCTAssertTrue(colors.allSatisfy { (0...0xFFFFFF).contains($0) })
+                XCTAssertTrue(palettes.insert(colors).inserted, "\(theme.title) duplicates an existing palette")
+                let pairs: [(Calc84Theme.Ink, Calc84Theme.Ink)] = [
+                    (.onAccent, .accent), (.text, .canvas), (.text, .surface), (.muted, .canvas), (.muted, .surface)
+                ]
+                for (label, fill) in pairs {
+                    let a = brightness(theme.hex(label, dark: dark))
+                    let b = brightness(theme.hex(fill, dark: dark))
+                    XCTAssertGreaterThanOrEqual((max(a, b) + 0.05) / (min(a, b) + 0.05), 4.5,
+                                                "\(theme.title) \(label) on \(fill), dark=\(dark)")
+                }
+            }
+        }
+        XCTAssertEqual(Calc84Theme.sand.cornerRadius, 13)
+    }
     func testWholeBloomPaletteAndThemeColorModes() {
         XCTAssertEqual(Calc84Theme.Ink.allCases.map { Calc84Theme.bloom.hex($0, dark: false) },
                        [0xA62E76, 0xFFFFFF, 0x81516C, 0xF8EFF3, 0xFFF9FC, 0x352131, 0x755C6D])
         for theme in [Calc84Theme.afterhours, .ion, .ember] { XCTAssertTrue(theme.isDark(systemDark: false)) }
-        for theme in [Calc84Theme.porcelain, .bloom, .blueprint] { XCTAssertFalse(theme.isDark(systemDark: true)) }
+        for theme in [Calc84Theme.porcelain, .bloom, .blueprint, .sand, .petal] { XCTAssertFalse(theme.isDark(systemDark: true)) }
+        XCTAssertTrue(Calc84Theme.alpine.isDark(systemDark: true))
+        XCTAssertFalse(Calc84Theme.alpine.isDark(systemDark: false))
         XCTAssertTrue(Calc84Theme.glacier.isDark(systemDark: true))
         XCTAssertFalse(Calc84Theme.glacier.isDark(systemDark: false))
         XCTAssertFalse(ThemeSurface.theme.usesGlass)

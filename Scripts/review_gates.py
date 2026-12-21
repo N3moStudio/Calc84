@@ -13,6 +13,7 @@ PHASES = ('upgrade', 'designs', 'journey', 'setup', 'media', 'devices')
 SCREEN_NAMES = {'review-' + s for s in (
     'calculator long error empty library import settings backup verify restore appearance '
     'selection viewer details metadata').split()}
+ORIGINAL = '6e432d283b6e20528e31508f2b05392ac2375e13'
 BASE = '5774c88f0d419d297ff7fed1351ef5e71911f598'
 REVIEW = UI + '/' + UI + '/testReviewScreenshots'
 SEED = APP + '/UpgradeContinuityTests/testReadSeed'
@@ -90,7 +91,7 @@ def check_native(report):
     require(set(report['upgraded']) == {'testWriteSeed', 'testReadSeed'} and report['baseline'] == BASE,
             'Missing same-device upgrade')
     require(report['loopback'] is True, 'Missing encrypted transfer rehearsal')
-    for variant in ('before', 'A', 'B'):
+    for variant in ('before', 'original', 'A', 'B'):
         for mode in ('light', 'dark'):
             captures = report['captures'][variant + '-' + mode]
             require(set(captures) == SCREEN_NAMES and all(

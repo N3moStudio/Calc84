@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from review_gates import (APP, BASE, HEAVY, PHASES, PROBE, REVIEW, ROOT, SCREEN_NAMES, SEED, UI,
+from review_gates import (APP, BASE, ORIGINAL, HEAVY, PHASES, PROBE, REVIEW, ROOT, SCREEN_NAMES, SEED, UI,
                           check_native, check_summary, diagnostics, expected, require, revision,
                           source_digest, verify_methods)
 
@@ -65,6 +65,7 @@ DIRECT = {
     '34': 'bc254cc2ceea15017965c3fad3aae6fb066c31e4',
     '35': '77f70afb7adceb53566e1c9869aa8a8508264fb3',
     '36': 'afba352db6e3b73790c9b4375f17638bd04b2f39',
+    '37': ORIGINAL,
 }
 
 
@@ -83,6 +84,11 @@ def baseline_project(build=None):
     product = json.loads((old / 'Brand.json').read_text())['productName']
     seed = 'UpgradeContinuityTests.swift'
     test = (ROOT / 'Tests' / APP / seed).read_text()
+    if build == '37':
+        # The shared-code enrollment parameter was removed in 37. Only change the fixture.
+        test = test.replace(', backupCodeEnabled: true', '')
+        review = old / 'Tests' / UI / 'ReviewScreenshots.swift'
+        review.write_text(review.read_text().replace('#if !CALC84_BASELINE', '#if targetEnvironment(simulator)'))
     (old / 'Tests' / (product + 'AppTests') / seed).write_text(
         test.replace('@testable import Calc84', '@testable import ' + product))
     if build:
@@ -204,7 +210,7 @@ class Review:
         check_summary(summary, methods)
         verify_methods(log, methods)
         self.report['runs'][name] = len(methods)
-        if self.product == 'Calc84' and not name.startswith('seed-'):
+        if self.product == 'Calc84' and not name.startswith(('seed-', 'original-')):
             self.report['passed'].extend(sorted(methods))
         print(name, 'passed', len(methods), flush=True)
         if self.phase == 'compatibility' and name == 'calculator':
@@ -242,6 +248,11 @@ class Review:
         old = baseline_project(build)
         self.product, self.path = old
         self.xcode('build-before-' + build)
+        if build == '37':
+            # Fresh capture devices keep review images independent of the upgrade seed.
+            simctl('shutdown', self.device)
+            self.capture('original')
+            boot(self.device)
         self.xcode('seed-' + build, {APP + '/UpgradeContinuityTests/testWriteSeed'})
         def installed(version):
             directory = Path(simctl('get_app_container', self.device, BUNDLE, 'app'))
@@ -362,6 +373,11 @@ class Review:
                     simctl('launch', self.device, 'com.apple.DocumentsApp')
                     time.sleep(5)
                 result = self.xcode(method.rsplit('/', 1)[1], {method})
+                if method.endswith('/testStudioSizeThemesAndRelaunch'):
+                    self.record_extra('studio', result, ['size-ultra', 'size-standard', 'size-largest',
+                                                         'sand', 'alpine', 'petal'])
+                if method.endswith('/testStudioAccessibilityLayout'):
+                    self.record_extra('studio-phone', result, ['studio-accessibility'])
                 if method.endswith('/testSettingsAndRecoveryMenusReturnWithoutChangingTheLibrary'):
                     self.record_extra('settings', result, ['folder', 'reminders', 'help', 'copies',
                                                            'access', 'replace', 'about'])
@@ -415,6 +431,8 @@ class Review:
                 rotation = UI + '/' + UI + '/testCalculatorChainsAcrossRotation'
                 sizing = UI + '/' + UI + '/testCalculatorBasicAndScientificKeySizes'
                 self.xcode(label, {test, rotation, sizing})
+                result = self.xcode(label + '-studio', {UI + '/' + UI + '/testStudioAccessibilityLayout'})
+                self.record_extra('studio-' + label, result, ['studio-accessibility'])
                 self.report['devices'][label] = device
 
     def run(self):

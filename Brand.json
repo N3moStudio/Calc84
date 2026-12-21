@@ -2,6 +2,6 @@
   "displayName": "Calc84",
   "productName": "Calc84",
   "version": "0.17.0",
-  "build": "37",
+  "build": "38",
   "bundleIdentifier": "studio.n3mo.calc84"
 }

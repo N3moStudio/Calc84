@@ -3,6 +3,7 @@ import Foundation
 /// Interface style and Home Screen artwork deliberately have separate storage.
 public enum Calc84Theme: String, CaseIterable, Identifiable, Sendable {
     case glacier, afterhours, porcelain, ion, ember, bloom, blueprint
+    case sand, alpine, petal
     public static let defaultStyle = Calc84Theme.bloom
     /// Retired themes map to the current default so old backups and saved choices still load.
     public static let retiredStyles: [String: Calc84Theme] = ["abyss": .bloom, "titanium": .bloom]
@@ -16,10 +17,13 @@ public enum Calc84Theme: String, CaseIterable, Identifiable, Sendable {
         case .ion: return "Citron & graphite"
         case .ember: return "Copper & charcoal"
         case .bloom: return "Petal pink & berry"
+        case .sand: return "Warm ivory & walnut"
+        case .alpine: return "Ice blue & silver"
+        case .petal: return "Soft blush & berry"
         case .blueprint: return "Paper & cobalt"
         }
     }
-    public var cornerRadius: Double { self == .afterhours ? 28 : self == .porcelain ? 13 : 20 }
+    public var cornerRadius: Double { self == .afterhours ? 28 : (self == .porcelain || self == .sand) ? 13 : 20 }
     public init(storedValue: String?) { self = storedValue.flatMap(Self.resolve) ?? Self.defaultStyle }
     /// Returns nil only for names this version has never known.
     public static func resolve(_ raw: String) -> Self? { Self(rawValue: raw) ?? retiredStyles[raw] }
@@ -49,6 +53,15 @@ public enum Calc84Theme: String, CaseIterable, Identifiable, Sendable {
         case .blueprint:
             light = [0x2151C7, 0xFFFFFF, 0x415C8C, 0xEDF2FF, 0xFFFFFF, 0x132747, 0x526582]
             night = [0xA8C4FF, 0x10275C, 0xB2C4E6, 0x111B30, 0x202F4A, 0xF0F5FF, 0xB6C5DF]
+        case .sand:
+            light = [0x804A29, 0xFFFFFF, 0x775334, 0xF3EDE1, 0xFFFCF6, 0x362B22, 0x705E4C]
+            night = [0xEBC3A0, 0x382110, 0xD6C1A7, 0x1D1914, 0x302820, 0xFCF4E6, 0xCBBBA7]
+        case .alpine:
+            light = [0x255BA4, 0xFFFFFF, 0x3D6594, 0xF2F6FB, 0xFFFFFF, 0x17283B, 0x53667D]
+            night = [0xB5D9FF, 0x10243D, 0xACCCF0, 0x111923, 0x1B2633, 0xEFF5FC, 0xA7BACF]
+        case .petal:
+            light = [0x902755, 0xFFF9FB, 0x75475E, 0xF6EEEB, 0xFFFAF7, 0x30212B, 0x6C5261]
+            night = [0xECA8CC, 0x35152A, 0xD7AFC4, 0x21191E, 0x31252C, 0xFFF2F8, 0xCDB1BF]
         }
         let index: Int
         switch ink { case .accent: index = 0; case .onAccent: index = 1; case .secondary: index = 2
@@ -66,8 +79,8 @@ public enum ThemeSurface: String, Codable, CaseIterable, Sendable {
 public extension Calc84Theme {
     var colorMode: String { switch self {
     case .afterhours, .ion, .ember: "dark"
-    case .porcelain, .bloom, .blueprint: "light"
-    case .glacier: "system"
+    case .porcelain, .bloom, .blueprint, .sand, .petal: "light"
+    case .glacier, .alpine: "system"
     } }
     func isDark(systemDark: Bool) -> Bool { colorMode == "dark" || (colorMode == "system" && systemDark) }
 }

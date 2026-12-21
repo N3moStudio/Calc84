@@ -54,6 +54,7 @@ struct BackupActivitySection: View {
     }
 }
 struct ConnectedBackupFolderSettings: View {
+    @Environment(\.calc84Theme) private var theme
     @EnvironmentObject private var vault: VaultModel
     @AppStorage("backupFolderName") private var folderName = "Not connected"
     @AppStorage("automaticFolderBackup") private var automatic = false
@@ -75,6 +76,9 @@ struct ConnectedBackupFolderSettings: View {
             if BackupFolder.configured {
                 Section {
                     Button("Back Up to Connected Folder", systemImage: "externaldrive.badge.plus") { vault.startFolderBackup() }
+                        .buttonStyle(StudioAction(accent: Calc84Palette.color(.accent, theme: theme),
+                                                  ink: Calc84Palette.color(.onAccent, theme: theme),
+                                                  radius: CGFloat(theme.cornerRadius)))
                         .disabled(vault.busy)
                     Toggle("Automatic Daily Backup", isOn: $automatic).disabled(vault.busy)
                         .onChange(of: automatic) { _, _ in vault.scheduleAutomaticBackup() }

@@ -394,7 +394,7 @@ struct ImportButtonStyle: ButtonStyle {
             .contentShape(Capsule())
             .foregroundStyle(enabled ? Calc84Palette.color(.onAccent, theme: theme) : Calc84Palette.color(.muted, theme: theme))
             .background(enabled ? Calc84Palette.color(.accent, theme: theme) : Calc84Palette.color(.muted, theme: theme).opacity(0.12), in: Capsule())
-            .opacity(configuration.isPressed ? 0.75 : 1)
+            .studioPress(enabled && configuration.isPressed)
     }
 }
 #endif

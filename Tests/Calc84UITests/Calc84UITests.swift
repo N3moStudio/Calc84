@@ -621,6 +621,8 @@ final class Calc84UITests: XCTestCase {
         tap("Find Exact Copies")
         XCTAssertTrue(app.navigationBars["Exact Copies"].waitForExistence(timeout: 10))
         back(); back()
+        let privacy = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Privacy & Access")).firstMatch
+        if !privacy.isHittable { app.swipeDown() }
         tap("Privacy & Access"); tap("Photo Indexing")
         let indexing = app.switches["Photo Indexing"]
         XCTAssertTrue(indexing.waitForExistence(timeout: 5))
@@ -773,9 +775,10 @@ final class Calc84UITests: XCTestCase {
         capture("08-library-accessibility")
         tap("Settings")
         capture("09-settings-accessibility")
-        let appearance = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Make it yours")).firstMatch
+        let appearance = app.buttons["settings.appearance"].firstMatch
         reveal(appearance); appearance.tap()
-        tap("Ion")
+        reveal(app.buttons["Ion"])
+        app.buttons["Ion"].tap()
         XCTAssertTrue(app.buttons["Ion"].isSelected)
         back()
         capture("10-settings-ion-accessibility")
