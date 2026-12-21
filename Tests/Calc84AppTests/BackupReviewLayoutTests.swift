@@ -20,7 +20,9 @@ final class BackupReviewLayoutTests: XCTestCase {
                 let path = UIBezierPath()
                 path.move(to: CGPoint(x: 0, y: 160))
                 for column in 0...5 {
-                    path.addLine(to: CGPoint(x: column * 20, y: 65 + layer * 19 + (column * 19 + n * 7) % 25))
+                    let offset: Int = (column * 19 + n * 7) % 25
+                    let level: Int = 65 + layer * 19 + offset
+                    path.addLine(to: CGPoint(x: CGFloat(column * 20), y: CGFloat(level)))
                 }
                 path.addLine(to: CGPoint(x: 100, y: 160))
                 path.close(); path.fill()
@@ -83,7 +85,7 @@ final class BackupReviewLayoutTests: XCTestCase {
             host.view.layoutIfNeeded()
             XCTAssertGreaterThan(window.bounds.width, 250)
             let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
-                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
             }
             let attachment = XCTAttachment(image: image)
             attachment.name = "review-bloom-" + mode

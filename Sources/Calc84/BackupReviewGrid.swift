@@ -138,56 +138,67 @@ struct BackupReviewGrid: View {
     }
 
     var body: some View {
-        GeometryReader { size in
-            let columns = type.isAccessibilitySize ? 2 : max(4, Int(size.size.width / 124))
-            let side = max(44, (size.size.width - CGFloat(columns - 1)) / CGFloat(columns))
-            let sections = rows(columns: columns)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 1) {
-                    filters
-                    if sections.isEmpty {
-                        ContentUnavailableView("No matching items", systemImage: "photo.on.rectangle",
-                            description: Text("Tap the selected filter to show all items."))
-                    }
-                    ForEach(sections) { row in
-                        if let date = row.date {
-                            HStack {
-                                Text(date.formatted(date: .long, time: .omitted))
-                                    .font(.headline).accessibilityAddTraits(.isHeader)
-                                Spacer(minLength: 6)
-                                Text("\(row.importing) to import").font(.footnote).foregroundStyle(muted)
-                            }.padding(.horizontal, 14).frame(minHeight: 44)
-                        }
-                        if row.count > columns {
-                            ScrollView(.horizontal) { strip(row, side: side) }
-                        } else { strip(row, side: side) }
-                    }
-                    Button("Cancel Review", role: .cancel, action: cancel)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                    if type.isAccessibilitySize || size.height < 300 { dock }
-                }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !type.isAccessibilitySize && size.height >= 300 { dock }
-            }
+        GeometryReader { geometry in
+            gallery(in: geometry.size)
         }
         .background(canvas.ignoresSafeArea())
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Button("Add another backup", systemImage: "plus", action: add)
-                        .disabled(batch.files.count >= 32)
-                    Section("In this review") {
-                        ForEach(Array(batch.files.enumerated()), id: \.element.id) { index, file in
-                            Text("\(index + 1)  \(file.name)")
-                        }
-                    }
-                } label: {
-                    Text(batch.files.count == 1 ? "1 backup" : "\(batch.files.count) backups")
-                        .font(.subheadline.bold()).frame(minHeight: 44)
-                }.accessibilityIdentifier("backup.more")
+            ToolbarItem(placement: .topBarTrailing) { sourceMenu }
+        }
+    }
+
+    private var sourceMenu: some View {
+        Menu {
+            Button("Add another backup", systemImage: "plus", action: add)
+                .disabled(batch.files.count >= 32)
+            Section("In this review") {
+                ForEach(Array(batch.files.enumerated()), id: \.element.id) { index, file in
+                    Text("\(index + 1)  \(file.name)")
+                }
+            }
+        } label: {
+            Text(batch.files.count == 1 ? "1 backup" : "\(batch.files.count) backups")
+                .font(.subheadline.bold()).frame(minHeight: 44)
+        }.accessibilityIdentifier("backup.more")
+    }
+
+    private func gallery(in size: CGSize) -> some View {
+        let columns: Int = type.isAccessibilitySize ? 2 : max(4, Int(size.width / 124))
+        let side: CGFloat = max(44, (size.width - CGFloat(columns - 1)) / CGFloat(columns))
+        let sections = rows(columns: columns)
+        let floating = !type.isAccessibilitySize && size.height >= 300
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 1) {
+                filters
+                if sections.isEmpty {
+                    ContentUnavailableView("No matching items", systemImage: "photo.on.rectangle",
+                        description: Text("Tap the selected filter to show all items."))
+                }
+                ForEach(sections) { row in
+                    groupRow(row, columns: columns, side: side)
+                }
+                Button("Cancel Review", role: .cancel, action: cancel)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                if !floating { dock }
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if floating { dock }
+        }
+    }
+
+    @ViewBuilder private func groupRow(_ row: Row, columns: Int, side: CGFloat) -> some View {
+        if let date = row.date {
+            HStack {
+                Text(date.formatted(date: .long, time: .omitted))
+                    .font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 6)
+                Text("\(row.importing) to import").font(.footnote).foregroundStyle(muted)
+            }.padding(.horizontal, 14).frame(minHeight: 44)
+        }
+        if row.count > columns {
+            ScrollView(.horizontal) { strip(row, side: side) }
+        } else { strip(row, side: side) }
     }
 
     private var filters: some View {
