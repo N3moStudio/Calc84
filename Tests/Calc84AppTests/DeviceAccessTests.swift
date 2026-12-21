@@ -49,128 +49,66 @@ final class DeviceAccessTests: XCTestCase {
         request[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         XCTAssertEqual(SecItemAdd(request as CFDictionary, nil), errSecSuccess)
 
-        let enabled = try await access.backupCodeEnabled(for: key.id)
         let starter = try await access.unlock(code: VaultCode.starter, id: key.id)
-        let personal = try await access.unlock(code: personalCode, id: key.id)
-        XCTAssertFalse(enabled)
         XCTAssertNil(starter)
-        XCTAssertEqual(personal?.key, key.key)
+        let accepted = try await access.unlock(code: personalCode, id: key.id)
+        XCTAssertEqual(accepted?.key, key.key)
     }
 
-    func testChoicePersistsAcrossReloadAndPersonalCodeChange() async throws {
+    func testEnabledLegacyPreferenceIsIgnoredAcrossMigration() async throws {
         let key = try credential()
-        try await access.enroll(code: personalCode, credential: key, backupCodeEnabled: true)
+        try await access.enroll(code: personalCode, credential: key)
+        var request = query
+        request[kSecReturnData as String] = true
+        var value: CFTypeRef?
+        XCTAssertEqual(SecItemCopyMatching(request as CFDictionary, &value), errSecSuccess)
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(value as? Data)) as? [String: Any])
+        legacy["backupCodeEnabled"] = true
+        let data = try JSONSerialization.data(withJSONObject: legacy)
+        XCTAssertEqual(SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary), errSecSuccess)
         let reloaded = DeviceAccess(service: service)
         let starter = try await reloaded.unlock(code: VaultCode.starter, id: key.id)
-        XCTAssertEqual(starter?.key, key.key)
-        try await reloaded.change(old: personalCode, new: "345678", id: key.id)
-        let retained = try await reloaded.backupCodeEnabled(for: key.id)
-        let old = try await reloaded.unlock(code: personalCode, id: key.id)
-        let new = try await reloaded.unlock(code: "345678", id: key.id)
-        XCTAssertTrue(retained)
-        XCTAssertNil(old)
-        XCTAssertEqual(new?.key, key.key)
-
-        try await reloaded.setBackupCodeEnabled(false, credential: key)
-        let disabled = DeviceAccess(service: service)
-        let flag = try await disabled.backupCodeEnabled(for: key.id)
-        let rejectedStarter = try await disabled.unlock(code: VaultCode.starter, id: key.id)
-        let retainedPersonal = try await disabled.unlock(code: "345678", id: key.id)
-        XCTAssertFalse(flag)
-        XCTAssertNil(rejectedStarter)
-        XCTAssertEqual(retainedPersonal?.key, key.key)
+        XCTAssertNil(starter)
+        do { try await reloaded.change(old: VaultCode.starter, new: "654321", id: key.id); XCTFail() } catch {}
+        try await reloaded.change(old: personalCode, new: "654321", id: key.id)
+        let changed = try await reloaded.unlock(code: "654321", id: key.id)
+        XCTAssertEqual(changed?.key, key.key)
     }
 
-    func testCredentialMismatchCannotEnableBackupOrReplaceCode() async throws {
+    func testCredentialMismatchCannotReplaceCode() async throws {
         let key = try credential()
         try await access.enroll(code: personalCode, credential: key)
-        for wrong in [try credential(id: key.id, byte: 9), try credential()] {
-            do {
-                try await access.setBackupCodeEnabled(true, credential: wrong)
-                XCTFail("A mismatched credential enabled backup access")
-            } catch { }
-            do {
-                try await access.replaceCode(new: "345678", credential: wrong)
-                XCTFail("A mismatched credential replaced the personal code")
-            } catch { }
-        }
-        let enabled = try await access.backupCodeEnabled(for: key.id)
-        let personal = try await access.unlock(code: personalCode, id: key.id)
-        XCTAssertFalse(enabled)
-        XCTAssertEqual(personal?.key, key.key)
+        let wrong = try credential(id: key.id, byte: 42)
+        do { try await access.replaceCode(new: "654321", credential: wrong); XCTFail() } catch {}
+        let saved = try await access.unlock(code: personalCode, id: key.id)
+        XCTAssertEqual(saved?.key, key.key)
     }
 
-    func testBackupCodeRespectsExistingAttemptDelay() async throws {
+    func testRetryDelaySurvivesReload() async throws {
         let key = try credential()
-        try await access.enroll(code: personalCode, credential: key, backupCodeEnabled: true)
-        for _ in 0..<5 { _ = try await access.unlock(code: "999999", id: key.id) }
-        let throttled = try await access.unlock(code: VaultCode.starter, id: key.id)
-        XCTAssertNil(throttled)
+        try await access.enroll(code: personalCode, credential: key)
+        for _ in 0..<6 { _ = try await access.unlock(code: "666666", id: key.id) }
         do {
-            _ = try await access.unlock(code: VaultCode.starter, id: key.id, reportThrottle: true)
-            XCTFail("Backup code bypassed the installation's retry delay")
-        } catch is DeviceAccess.RetryDelay { }
+            _ = try await DeviceAccess(service: service).unlock(code: personalCode, id: key.id, reportThrottle: true)
+            XCTFail("A reload must respect the retry delay")
+        } catch is DeviceAccess.RetryDelay {}
     }
 
-    func testFailedPreferenceSaveDoesNotPublishEnabledState() async throws {
-        let engine = VaultEngine(root: root.appendingPathComponent("library"))
-        _ = try await engine.create(password: "disposable access persistence key")
-        let key = try await engine.credential()
-        try await access.enroll(code: personalCode, credential: key)
-        await engine.lock()
-        let model = VaultModel(engine: engine, deviceAccess: access)
-        let entered = await model.enter(code: personalCode)
-        XCTAssertTrue(entered)
-        // Simulate secure access disappearing while the library remains open.
-        try await access.forget(for: key.id)
-        await model.setBackupCodeEnabled(true)
-        XCTAssertFalse(model.backupCodeEnabled)
-        XCTAssertNotNil(model.message)
-        model.lock()
-        await engine.lock()
-    }
-
-    func testStarterSessionCanResetForgottenCodeButLockRevokesAuthority() async throws {
+    func testRetiredCodeCannotEnrollAndEmptyHoldCannotUnlock() async throws {
         let engine = VaultEngine(root: root.appendingPathComponent("library"))
         _ = try await engine.create(password: "disposable access recovery key")
         let key = try await engine.credential()
-        try await access.enroll(code: personalCode, credential: key, backupCodeEnabled: true)
+        try await access.enroll(code: personalCode, credential: key)
+        do { try await access.enroll(code: VaultCode.starter, credential: key); XCTFail() } catch {}
         await engine.lock()
         let model = VaultModel(engine: engine, deviceAccess: access)
-
-        let entered = await model.enter(code: VaultCode.starter)
-        XCTAssertTrue(entered)
-        XCTAssertTrue(model.unlocked)
-        XCTAssertTrue(model.mayResetCalculatorCode)
-        let replaced = await model.changeCode(old: "", new: "345678")
-        XCTAssertTrue(replaced)
-        XCTAssertFalse(model.mayResetCalculatorCode)
-        XCTAssertTrue(model.backupCodeEnabled)
-        let cannotReuseAuthority = await model.changeCode(old: "", new: "456789")
-        XCTAssertFalse(cannotReuseAuthority)
-
+        let retired = await model.enter(code: VaultCode.starter)
+        XCTAssertFalse(retired)
+        let recovery = await model.enter(code: "")
+        XCTAssertTrue(recovery)
+        XCTAssertFalse(model.unlocked)
+        let entered = await model.enter(code: personalCode)
+        XCTAssertTrue(entered && model.unlocked)
         model.lock()
-        XCTAssertFalse(model.mayResetCalculatorCode)
-        let reentered = await model.enter(code: VaultCode.starter)
-        XCTAssertTrue(reentered)
-        XCTAssertTrue(model.mayResetCalculatorCode)
-        model.lock()
-        let cannotChangeLocked = await model.changeCode(old: "", new: "456789")
-        XCTAssertFalse(cannotChangeLocked)
-        let personalEntry = await model.enter(code: "345678")
-        XCTAssertTrue(personalEntry)
-        XCTAssertFalse(model.mayResetCalculatorCode)
-        await model.setBackupCodeEnabled(false)
-        XCTAssertFalse(model.backupCodeEnabled)
-        model.lock()
-        let recoveryEntry = await model.enter(code: VaultCode.starter)
-        XCTAssertTrue(recoveryEntry, "Disabled starter code must still open recovery")
-        XCTAssertFalse(model.unlocked, "Recovery entry must not unlock the library")
-        XCTAssertFalse(model.mayResetCalculatorCode)
-        await model.setBackupCodeEnabled(true)
-        let stillDisabled = try await access.backupCodeEnabled(for: key.id)
-        XCTAssertFalse(stillDisabled, "Locked settings must not change secure access")
-        model.lock()
-        await engine.lock()
     }
 }

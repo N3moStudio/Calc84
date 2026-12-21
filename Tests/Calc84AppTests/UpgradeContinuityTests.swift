@@ -1,4 +1,5 @@
 import XCTest
+import AVFoundation
 import UIKit
 import CryptoKit
 import Security
@@ -56,7 +57,7 @@ final class UpgradeContinuityTests: XCTestCase {
 
     private func checkLibrary(_ engine: VaultEngine, items: [VaultItem], against prior: Snapshot) async throws {
         try check(try await engine.identifier() == prior.library)
-        try check(items.count == 3 && items == prior.items)
+        try check(items.count == 4 && items == prior.items)
         try check(items.filter { $0.deletedAt != nil }.count == 1)
         try check(items.filter { $0.favorite == true }.count == 1)
         try check(prior.hashes.count == items.count)
@@ -76,6 +77,56 @@ final class UpgradeContinuityTests: XCTestCase {
     }
 
     #if CALC84_BASELINE
+    private func video(width: Int = 64, height: Int = 64) async throws -> URL {
+        let url = folder.appendingPathComponent(UUID().uuidString + ".mov")
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
+        let date = AVMutableMetadataItem()
+        date.identifier = .quickTimeMetadataCreationDate
+        date.value = "2001-02-03T04:05:06Z" as NSString
+        date.dataType = "com.apple.metadata.datatype.UTF-8"
+        let location = AVMutableMetadataItem()
+        location.identifier = .quickTimeMetadataLocationISO6709
+        location.value = "+37.3317-122.0301/" as NSString
+        location.dataType = "com.apple.metadata.datatype.UTF-8"
+        writer.metadata = [date, location]
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height
+        ])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height
+        ])
+        guard writer.canAdd(input) else { throw fixtureError("Cannot add synthetic video track") }
+        writer.add(input)
+        guard writer.startWriting() else { throw writer.error ?? fixtureError("Cannot start synthetic video") }
+        writer.startSession(atSourceTime: .zero)
+        var buffer: CVPixelBuffer?
+        guard CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, nil, &buffer) == kCVReturnSuccess,
+              let buffer else { throw fixtureError("Cannot allocate video frame") }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        if let base = CVPixelBufferGetBaseAddress(buffer) {
+            memset(base, 128, CVPixelBufferGetBytesPerRow(buffer) * CVPixelBufferGetHeight(buffer))
+        }
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        for frame in 0..<3 {
+            for _ in 0..<500 {
+                if input.isReadyForMoreMediaData || writer.status == .failed { break }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            guard input.isReadyForMoreMediaData,
+                  adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(frame), timescale: 2)) else {
+                throw writer.error ?? fixtureError("Cannot append synthetic video frame")
+            }
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        guard writer.status == .completed else { throw writer.error ?? fixtureError("Cannot finish synthetic video") }
+        return url
+    }
+
+    private func fixtureError(_ description: String) -> NSError {
+        NSError(domain: "Calc84.Upgrade", code: 1, userInfo: [NSLocalizedDescriptionKey: description])
+    }
     func testWriteSeed() async throws {
         try checkHost()
         let engine = VaultModel().engine
@@ -92,7 +143,7 @@ final class UpgradeContinuityTests: XCTestCase {
         request[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         request[kSecValueData as String] = try JSONEncoder().encode(secrets)
         try check(SecItemAdd(request as CFDictionary, nil) == errSecSuccess)
-        try await DeviceAccess().enroll(code: secrets.code, credential: credential, backupCodeEnabled: false)
+        try await DeviceAccess().enroll(code: secrets.code, credential: credential, backupCodeEnabled: true)
 
         let defaults = UserDefaults.standard
         defaults.set("blueprint", forKey: "arithen.theme.v1")
@@ -115,6 +166,12 @@ final class UpgradeContinuityTests: XCTestCase {
         _ = try await engine.organize(ids: [photo.id], albums: ["Journeys", "Favorites"],
                                       tags: ["sample"], mode: .add)
         let albums = try await engine.setAlbumPreference(.init(pinned: true, coverID: photo.id), name: "Journeys")
+        let film = try await video()
+        let filmHash = digest(try Data(contentsOf: film))
+        let clips = try await engine.add(file: film, name: "upgrade.mov", contentType: "com.apple.quicktime-movie",
+                                         details: .init(captured: date, duration: 1.5))
+        guard let clip = clips.first(where: { $0.name == "upgrade.mov" }) else { throw VaultError.invalidBackup }
+        try manager.removeItem(at: film)
         let noteData = Data("Synthetic upgrade document".utf8)
         let noteItems = try await engine.add(data: noteData, name: "note.txt", contentType: "public.plain-text")
         let discarded = Data("Synthetic recycled item".utf8)
@@ -135,7 +192,7 @@ final class UpgradeContinuityTests: XCTestCase {
         }
         try check(exports.count == 2)
         let prior = Snapshot(library: credential.id, items: items,
-                             hashes: [photo.id: digest(image), note.id: digest(noteData), deleted.id: digest(discarded)],
+                             hashes: [photo.id: digest(image), clip.id: filmHash, note.id: digest(noteData), deleted.id: digest(discarded)],
                              albums: albums, policies: try await engine.cloudPreferences(), exports: exports)
         try await checkLibrary(engine, items: items, against: prior)
         await engine.lock()
@@ -164,12 +221,14 @@ final class UpgradeContinuityTests: XCTestCase {
         guard let bytes = object as? Data else { throw VaultError.invalidBackup }
         let secrets = try JSONDecoder().decode(Secrets.self, from: bytes)
         try check(try await DeviceAccess().configured(for: prior.library))
-        let backupEnabled = try await DeviceAccess().backupCodeEnabled(for: prior.library)
-        try check(!backupEnabled)
+        let retired = await vault.enter(code: VaultCode.starter)
+        try check(!retired && !vault.unlocked && vault.items.isEmpty)
+        let direct = try await DeviceAccess().unlock(code: VaultCode.starter, id: prior.library)
+        try check(direct == nil)
         let wrong = await vault.enter(code: secrets.code + "0")
         try check(!wrong && !vault.unlocked && vault.items.isEmpty)
         try check(await vault.enter(code: secrets.code))
-        try check(vault.unlocked && !vault.backupCodeEnabled && !vault.mayResetCalculatorCode)
+        try check(vault.unlocked)
         try await checkLibrary(vault.engine, items: vault.items, against: prior)
         try check(photo.albumNames == ["Journeys", "Favorites"] && photo.tags == ["sample"])
         try check(photo.captured == Date(timeIntervalSince1970: 1_641_014_400.375))

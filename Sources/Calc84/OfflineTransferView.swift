@@ -120,7 +120,7 @@ struct OfflineTransferView: View {
             Section("Receive on another iPhone") {
                 Text("Accept the .calc84backup file and save it in Files under On My iPhone. Keep the original library until you’ve checked the copy.")
                 DisclosureGroup("Setting up a new library") {
-                    Text("Enter 160160 and hold =. Turn on Start from Existing Backups and choose the file. Enter the sending library’s recovery key and tap Add Backup to Setup.")
+                    Text("Clear the calculator and hold =. Turn on Start from Existing Backups and choose the file. Enter the sending library’s recovery key and tap Add Backup to Setup.")
                     Text("Save and confirm the new recovery key, set a calculator code and tap Create Library from Backups. The received file still uses its original key.")
                 }
                 DisclosureGroup("Adding to an existing library") {

@@ -1,12 +1,12 @@
 # Calc84 review status
 
-**0.16.0 (36) is a review candidate.** The public repository is [N3moStudio/Calc84](https://github.com/N3moStudio/Calc84). Its in-place rename preserved repository ID `1430640983` and the default branch `main`. The public testing branch is `review/native-36`. Keep the installable IPA private.
+**0.17.0 (37) is a review candidate.** The public repository is [N3moStudio/Calc84](https://github.com/N3moStudio/Calc84). Its in-place rename preserved repository ID `1430640983` and the default branch `main`. The public testing branch is `review/native-36`. Keep the installable IPA private.
 
 ## Evidence by revision
 
 | Revision | What the evidence establishes |
 | --- | --- |
-| 0.16.0 (36) | Use the [review workflow](https://github.com/N3moStudio/Calc84/actions/workflows/ipa.yml) for the exact candidate commit, commands, failures and omissions. Current file names, interface designs and planned checks alone do not attest to a build or installation. |
+| 0.17.0 (37) | Use the [review workflow](https://github.com/N3moStudio/Calc84/actions/workflows/ipa.yml) for the exact candidate commit, commands, failures and omissions. Current file names, interface designs and planned checks alone do not attest to a build or installation. |
 | [0.15.2 (31) at 5774c88](https://github.com/N3moStudio/Calc84/actions/runs/49150717796) | Five verification jobs passed on the earlier source. The run included 230 core tests, independent recovery, simulator setup and Photos recovery. Provider checks used controlled responses and public connection checks. |
 | [0.15.1 (30)](https://github.com/N3moStudio/Calc84/actions/runs/47123645600) | Historical device build and package validation. These results apply only to that earlier build. |
 | [0.15.0 (29)](Docs/Testing/Media-results-0.15.0.md) | Historical capacity and simulator measurements. |

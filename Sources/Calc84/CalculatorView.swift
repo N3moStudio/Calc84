@@ -544,7 +544,7 @@ struct CalculatorView: View {
         }.accessibilityLabel(label(for: value))
     }
     private func unlockLibrary() {
-        guard directCodeEntry, VaultCode.isDirectEntry(expression, evaluated: didEvaluate),
+        guard directCodeEntry, !didEvaluate, expression.isEmpty || VaultCode.valid(expression),
               scenePhase == .active, !access, !unlockInFlight, !vault.busy else { return }
         let code = expression
         unlockInFlight = true

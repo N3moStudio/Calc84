@@ -32,7 +32,6 @@ private struct AccessView: View {
     @State private var code = ""
     @State private var confirmation = ""
     @FocusState private var focusedField: SetupInputField?
-    @State private var backupCodeEnabled = false
     @State private var restoring = false
     @State private var backups: [QueuedSetupBackup] = []
     @StateObject private var backupInput = BackupInputModel()
@@ -56,7 +55,7 @@ private struct AccessView: View {
     }
     private func clearSecrets() {
         focusedField = nil
-        setup.clear(); password = ""; code = ""; confirmation = ""; backups = []; backupCodeEnabled = false
+        setup.clear(); password = ""; code = ""; confirmation = ""; backups = []
     }
     var body: some View {
         ThemedForm {
@@ -131,7 +130,6 @@ private struct AccessView: View {
                     .focused($focusedField, equals: .calculatorCode)
                 SecureField("Confirm calculator code", text: $confirmation).keyboardType(.numberPad)
                     .focused($focusedField, equals: .codeConfirmation)
-                BackupCodeToggle(enabled: $backupCodeEnabled).disabled(vault.busy)
             } header: { Text("Calculator Code") } footer: {
                 if let issue = SetupSession.calculatorCodeIssue(code, confirmation: confirmation) { Text(issue) }
                 Text("Choose 6–12 digits. Type them in the calculator and hold =.")
@@ -140,7 +138,7 @@ private struct AccessView: View {
                 Button {
                     focusedField = nil
                     vault.open(password: creating ? setup.recovery : password, code: code, creating: creating,
-                               backups: creating && restoring ? backups : [], backupCodeEnabled: backupCodeEnabled)
+                               backups: creating && restoring ? backups : [])
                 } label: {
                     HStack {
                         Text(creating ? (restoring ? "Create Library from Backups" : "Create Library") : "Recover Access")

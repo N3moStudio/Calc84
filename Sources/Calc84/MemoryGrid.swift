@@ -6,6 +6,18 @@ import UniformTypeIdentifiers
 import CalcCore
 
 /// Reusable native cells keep a long library scrollable without loading every image.
+struct BackupIndicators: Equatable {
+    enum State { case none, waiting, transferring }
+    var enabled = false
+    var verified = Set<UUID>()
+    var transferring: UUID?
+    func status(_ id: UUID) -> State {
+        guard enabled else { return .none }
+        if id == transferring { return .transferring }
+        return verified.contains(id) ? .none : .waiting
+    }
+}
+
 struct MemoryGrid: UIViewControllerRepresentable {
     let sections: [LibrarySection]
     let engine: VaultEngine
@@ -24,6 +36,7 @@ struct MemoryGrid: UIViewControllerRepresentable {
     var beginSelection: ((VaultItem) -> Void)? = nil
     var theme: Calc84Theme = .bloom
     var jump: LibraryMonthJump? = nil
+    var indicators = BackupIndicators()
     func makeUIViewController(context: Context) -> MemoryGridController { MemoryGridController(self, typeSize: context.environment.dynamicTypeSize) }
     func updateUIViewController(_ controller: MemoryGridController, context: Context) { controller.update(self, typeSize: context.environment.dynamicTypeSize) }
     static func dismantleUIViewController(_ controller: MemoryGridController, coordinator: ()) { controller.tearDown() }
@@ -141,7 +154,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         let reset = model.identity != next.identity
         let insertions = newContent && !newLayout && !reset
             ? MemoryGridInsertions(from: model.sections, to: next.sections) : nil
-        let selectionChanged = model.selection != next.selection || model.selecting != next.selecting
+        let selectionChanged = model.indicators != next.indicators || model.selection != next.selection || model.selecting != next.selecting
         let themeChanged = model.theme != next.theme
         let anchorPath = (newContent || newLayout) ? grid.indexPathsForVisibleItems.sorted().first : nil
         let anchor = anchorPath.flatMap { item(at: $0)?.id }
@@ -237,7 +250,10 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     }
     private func refreshSelection(_ selection: Set<UUID>) {
         for cell in grid.visibleCells.compactMap({ $0 as? MemoryCell }) {
-            if let id = cell.itemID { cell.setSelection(selection.contains(id), selecting: model.selecting) }
+            if let id = cell.itemID {
+                cell.setSelection(selection.contains(id), selecting: model.selecting)
+                cell.showBackup(model.indicators.status(id))
+            }
         }
     }
     func numberOfSections(in collectionView: UICollectionView) -> Int { model.sections.count }
@@ -256,6 +272,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
                 guard let self, !self.model.busy else { return false }
                 self.model.beginSelection?(item); return true
             })]
+            cell.showBackup(model.indicators.status(item.id))
             cell.setSelection((dragSelection?.selection ?? model.selection).contains(item.id), selecting: model.selecting)
         }
         return cell
@@ -476,6 +493,8 @@ private final class MonthHeader: UICollectionReusableView {
 final class MemoryCell: UICollectionViewCell {
     private let photo = UIImageView(), duration = UILabel(), favorite = UIImageView(), check = UIImageView()
     private let placeholder = UIImageView()
+    private let waiting = UIView()
+    private let transfer = UIActivityIndicatorView(style: .medium)
     private var task: Task<Void, Never>?
     private var hasThumbnail = false
     private(set) var itemID: UUID?
@@ -495,7 +514,14 @@ final class MemoryCell: UICollectionViewCell {
         favorite.image = UIImage(systemName: "heart.fill"); favorite.tintColor = .white
         favorite.layer.shadowColor = UIColor.black.cgColor; favorite.layer.shadowOpacity = 1; favorite.layer.shadowRadius = 3
         check.backgroundColor = UIColor.black.withAlphaComponent(0.35); check.layer.cornerRadius = 13
-        [photo, placeholder, duration, favorite, check].forEach { contentView.addSubview($0) }
+        waiting.backgroundColor = .white; waiting.layer.cornerRadius = 3.5; waiting.isHidden = true
+        transfer.color = .white; transfer.hidesWhenStopped = true
+        for view in [waiting, transfer] {
+            view.layer.shadowColor = UIColor.black.cgColor; view.layer.shadowOpacity = 0.85
+            view.layer.shadowRadius = 2; view.layer.shadowOffset = .zero
+            view.isUserInteractionEnabled = false
+        }
+        [photo, placeholder, duration, favorite, check, waiting, transfer].forEach { contentView.addSubview($0) }
         isAccessibilityElement = true; accessibilityTraits = [.button]
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -506,6 +532,8 @@ final class MemoryCell: UICollectionViewCell {
                                    width: symbolSize, height: symbolSize)
         let height = ceil(duration.font.lineHeight) + 8
         duration.frame = CGRect(x: 6, y: max(0, bounds.height - height - 6), width: max(0, bounds.width - 12), height: height)
+        waiting.frame = CGRect(x: bounds.width - 14, y: 7, width: 7, height: 7)
+        transfer.frame = CGRect(x: bounds.width - 25, y: 5, width: 20, height: 20)
         favorite.frame = CGRect(x: 7, y: 7, width: 17, height: 17)
         check.frame = CGRect(x: bounds.width - 32, y: max(6, bounds.height - 36), width: 26, height: 26)
     }
@@ -560,6 +588,13 @@ final class MemoryCell: UICollectionViewCell {
         placeholder.image = UIImage(systemName: "exclamationmark.triangle")
         accessibilityValue = "Preview unavailable"
     }
+    func showBackup(_ state: BackupIndicators.State) {
+        waiting.isHidden = state != .waiting
+        if state == .transferring { transfer.startAnimating() } else { transfer.stopAnimating() }
+        if accessibilityValue != "Preview unavailable" {
+            accessibilityValue = state == .waiting ? "No verified cloud copy" : state == .transferring ? "Backing up" : nil
+        }
+    }
     func setSelection(_ selected: Bool, selecting: Bool) {
         check.isHidden = !selecting
         check.image = UIImage(systemName: selected ? "checkmark.circle.fill" : "circle")
@@ -569,6 +604,7 @@ final class MemoryCell: UICollectionViewCell {
         accessibilityHint = selecting ? (selected ? "Double-tap to deselect." : "Double-tap to select.") : "Double-tap to open."
     }
     func clear() {
+        showBackup(.none)
         task?.cancel(); task = nil; photo.image = nil; itemID = nil; hasThumbnail = false
         placeholder.image = nil; placeholder.isHidden = true; accessibilityValue = nil
         duration.text = nil; favorite.isHidden = true; check.isHidden = true

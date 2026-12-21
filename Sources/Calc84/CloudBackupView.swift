@@ -247,7 +247,6 @@ struct CloudRestoreView: View {
     @State private var code = ""
     @State private var repeatCode = ""
     @FocusState private var focusedField: SetupInputField?
-    @State private var backupCodeEnabled = false
     var body: some View {
         ThemedList {
             Section {
@@ -299,13 +298,11 @@ struct CloudRestoreView: View {
                             .focused($focusedField, equals: .calculatorCode)
                         SecureField("Confirm calculator code", text: $repeatCode).keyboardType(.numberPad)
                             .focused($focusedField, equals: .codeConfirmation)
-                        BackupCodeToggle(enabled: $backupCodeEnabled).disabled(vault.busy)
                     }
                     Button(testOnly ? "Test Recovery" : "Create Library from Backup") {
                         focusedField = nil
                         cloud.restore(selected, provider: provider, recovery: recovery, code: code, vault: vault, testOnly: testOnly,
-                                      newRecovery: testOnly ? nil : setup?.wrappedValue.recovery,
-                                      backupCodeEnabled: backupCodeEnabled)
+                                      newRecovery: testOnly ? nil : setup?.wrappedValue.recovery)
                         recovery = ""; code = ""; repeatCode = ""
                     }.disabled(vault.busy || recovery.isEmpty || (!testOnly && (setup?.wrappedValue.canCreate != true || !VaultCode.valid(code) || code != repeatCode)))
                     if !testOnly, let issue = setup?.wrappedValue.recoveryConfirmationIssue ?? SetupSession.calculatorCodeIssue(code, confirmation: repeatCode) {

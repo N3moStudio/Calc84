@@ -73,6 +73,9 @@ extension Calc84UITests {
         XCTAssertFalse(app.staticTexts["A space of your own."].exists)
         enter("160160")
         holdEquals()
+        XCTAssertFalse(app.staticTexts["A space of your own."].exists)
+        enter("")
+        holdEquals()
         XCTAssertTrue(app.staticTexts["A space of your own."].waitForExistence(timeout: 15))
     }
 

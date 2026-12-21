@@ -64,6 +64,18 @@ public actor VaultEngine {
         try repository.remove(id: id)
         return repository.items
     }
+    public func prepareReplacement(recovery: String, archive: URL) throws -> RecoveryReplacement {
+        try repository.prepareReplacement(recovery: recovery, archive: archive)
+    }
+    public func finishReplacement(_ proposal: RecoveryReplacement, saved: URL) throws {
+        try repository.finishReplacement(proposal, saved: saved)
+    }
+    public func reviewBackups(_ inputs: [ReviewSource]) throws -> ImportReview {
+        try repository.review(inputs)
+    }
+    public func importReview(_ review: ImportReview, selected: Set<ReviewItemID>, skipDuplicates: Bool) throws -> BackupImportResult {
+        try repository.applyReview(review, selected: selected, skipDuplicates: skipDuplicates)
+    }
     public func export(to: URL, progress: @Sendable (BackupProgress) -> Void = { _ in }) throws {
         try repository.exportBackup(to: to, progress: progress)
     }

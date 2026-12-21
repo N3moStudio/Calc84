@@ -13,6 +13,15 @@ final class CloudBackupModel: ObservableObject {
     @Published var progress: Double?
     @Published var running = false
     @Published var activeProvider: CloudProvider?
+    @Published private(set) var transferringItem: UUID?
+    var indicators: BackupIndicators {
+        var verified = Set<UUID>()
+        for provider in backupConnections {
+            guard let current = receipt(for: provider), current.saved != nil, current.snapshotID != nil else { continue }
+            verified.formUnion(current.itemIDs.subtracting(current.failedItemIDs ?? []))
+        }
+        return BackupIndicators(enabled: !backupConnections.isEmpty, verified: verified, transferring: transferringItem)
+    }
     @Published var error: String?
     @Published var snapshots: [CloudSnapshotSummary] = []
     @Published var nextPage: String?
@@ -128,6 +137,7 @@ final class CloudBackupModel: ObservableObject {
     }
     func pause() { operation?.cancel(); phase = "Pausing…" }
     func lock() {
+        transferringItem = nil
         operation?.cancel(); stores.removeAll(); backupConnections.removeAll(); clearListing(); error = nil
         connectionIDs.removeAll()
         // Receipts contain only opaque IDs. They are loaded again after unlock.
@@ -267,6 +277,7 @@ final class CloudBackupModel: ObservableObject {
             var empty: [String] = []
             for provider in providers {
                 try Task.checkCancellation(); self.activeProvider = provider
+                defer { self.transferringItem = nil }
                 do {
                     // Re-read the committed policy for each provider; never reuse another plan.
                     let preferences = try await vault.engine.cloudPreferences()
@@ -293,11 +304,18 @@ final class CloudBackupModel: ObservableObject {
                     let scratch = try Self.scratch()
                     defer { try? FileManager.default.removeItem(at: scratch) }
                     let store = try await self.store(provider, uploading: plan.snapshot.vaultID)
+                    var owners: [UUID: UUID] = [:]
+                    for item in vault.items where plan.itemIDs.contains(item.id) {
+                        owners[item.id] = item.id
+                        if let thumbnail = item.thumbnailID { owners[thumbnail] = item.id }
+                        if let motion = item.companionID { owners[motion] = item.id }
+                    }
+                    let transferOrder = plan.snapshot.records.map { owners[$0.id] }
                     let catalogSHA256 = try await CloudTransfer.upload(plan, store: store, scratch: scratch,
                         previouslyVerified: verifyAll || previous.vaultID != plan.snapshot.vaultID ? [] : previous.objects,
                         requireSpace: { bytes in try await MainActor.run { try StoragePreflight.require(bytes: bytes) } },
                         verified: { name in await self.recordObject(name, provider: provider) },
-                        progress: { value in await self.showProgress(value, provider: provider) })
+                        progress: { value in await self.showProgress(value, provider: provider, order: transferOrder) })
                     try Task.checkCancellation()
                     var receipt = self.receipts[provider] ?? .init()
                     receipt.objects.formIntersection(plan.snapshot.records.flatMap { [$0.filename, $0.partsReceipt] })
@@ -335,8 +353,10 @@ final class CloudBackupModel: ObservableObject {
         receipt.objects.insert(name)
         receipts[provider] = receipt; persist(provider)
     }
-    func showProgress(_ value: CloudTransferProgress, provider: CloudProvider) {
+    func showProgress(_ value: CloudTransferProgress, provider: CloudProvider, order: [UUID?] = []) {
         guard !Task.isCancelled else { return }
+        let active = order.indices.contains(value.completed) ? order[value.completed] : nil
+        if transferringItem != active { transferringItem = active }
         phase = provider.title + " · " + value.phase + " (\(value.completed)/\(value.total))"
         if value.totalBytes > 0 {
             phase += " · " + ByteCountFormatter.string(fromByteCount: value.completedBytes, countStyle: .file)
@@ -369,7 +389,7 @@ final class CloudBackupModel: ObservableObject {
         snapshots.sort { $0.created > $1.created }
     }
     private func skippedSnapshot() { if !Task.isCancelled { skippedCatalogs += 1 } }
-    func restore(_ summary: CloudSnapshotSummary, provider: CloudProvider, recovery: String, code: String, vault: VaultModel, testOnly: Bool, newRecovery: String? = nil, backupCodeEnabled: Bool = false) {
+    func restore(_ summary: CloudSnapshotSummary, provider: CloudProvider, recovery: String, code: String, vault: VaultModel, testOnly: Bool, newRecovery: String? = nil) {
         guard listingProvider == provider, snapshots.contains(summary) else { return }
         guard testOnly ? vault.unlocked : !vault.exists else { return }
         guard testOnly || (newRecovery.map(VaultCode.validRecovery) == true) else { error = VaultError.invalidRecovery.localizedDescription; return }
@@ -396,8 +416,7 @@ final class CloudBackupModel: ObservableObject {
             } else {
                 guard let newRecovery else { throw VaultError.invalidRecovery }
                 self.phase = "Copying into your new encrypted library…"
-                try await vault.finishCloudRestore(archive, recovery: recovery, newRecovery: newRecovery, code: code,
-                                                  backupCodeEnabled: backupCodeEnabled)
+                try await vault.finishCloudRestore(archive, recovery: recovery, newRecovery: newRecovery, code: code)
                 self.phase = "Library created. Future backups use the new recovery key you saved."
             }
         }

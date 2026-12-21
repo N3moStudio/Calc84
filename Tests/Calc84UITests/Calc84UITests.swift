@@ -172,29 +172,22 @@ final class Calc84UITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 10), .completed)
     }
 
-    private func verifyBackupCodePreference() {
-        func setBackupCode(_ enabled: Bool) {
-            tap("Settings"); tap("Privacy & Access")
-            let setting = app.switches["access.backup-code"]
-            reveal(setting)
-            XCTAssertEqual(setting.value as? String, enabled ? "0" : "1")
-            let control = setting.switches.firstMatch.exists ? setting.switches.firstMatch : setting
-            control.tap()
-            let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", enabled ? "1" : "0"), object: setting)
-            XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 10), .completed)
-            back(); tap("Done")
-        }
-        setBackupCode(true)
+    private func verifyPersonalCodeRequired() {
+        tap("Settings"); tap("Privacy & Access")
+        XCTAssertFalse(app.switches["access.backup-code"].exists)
+        tap("Change Calculator Code")
+        XCTAssertTrue(app.secureTextFields["Current calculator code"].waitForExistence(timeout: 5))
+        back()
+        let replace = app.buttons["privacy.replaceKey"]
+        reveal(replace)
+        replace.tap()
+        XCTAssertTrue(app.navigationBars["Replace Recovery Key"].waitForExistence(timeout: 5))
+        back(); back(); tap("Done")
         tap("Lock & Return to Calculator")
         app.terminate(); app.launch()
         enter("160160"); holdEquals()
-        XCTAssertTrue(app.buttons["Add to Library"].waitForExistence(timeout: 15))
-        tap("Settings"); tap("Privacy & Access"); tap("Change Calculator Code")
-        XCTAssertFalse(app.secureTextFields["Current calculator code"].exists)
-        XCTAssertTrue(app.secureTextFields["6\u{2013}12 digits"].waitForExistence(timeout: 5))
-        back(); back(); tap("Done")
-        setBackupCode(false)
-        tap("Lock & Return to Calculator")
+        XCTAssertFalse(app.buttons["Add to Library"].exists)
+        XCTAssertFalse(app.navigationBars["Recovery"].exists)
         enter("963852"); holdEquals()
         XCTAssertTrue(app.buttons["Add to Library"].waitForExistence(timeout: 15))
     }
@@ -323,7 +316,7 @@ final class Calc84UITests: XCTestCase {
         // CI runs each setup case in a freshly installed disposable simulator app.
         app.launch()
         XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 15))
-        enter("160160"); holdEquals()
+        enter(""); holdEquals()
         XCTAssertTrue(app.staticTexts["A space of your own."].waitForExistence(timeout: 15))
         let key = app.staticTexts["setup.newRecoveryKey"]
         revealSetup(key)
@@ -463,7 +456,7 @@ final class Calc84UITests: XCTestCase {
         // already have created this same test library through its setup journey.
         enter("963852"); holdEquals()
         if !app.buttons["Add to Library"].waitForExistence(timeout: 3) {
-            enter("160160"); holdEquals()
+            enter(""); holdEquals()
             XCTAssertTrue(app.staticTexts["A space of your own."].waitForExistence(timeout: 15))
             createDisposableLibrary()
         }
@@ -559,8 +552,9 @@ final class Calc84UITests: XCTestCase {
         enter("160160"); tap("Equals"); holdEquals()
         XCTAssertFalse(app.staticTexts["A space of your own."].exists)
         XCTAssertFalse(app.staticTexts["Recover access."].exists)
-        for digit in "160160" { tap(String(digit)) }
-        holdEquals()
+        enter("160160"); holdEquals()
+        XCTAssertFalse(app.staticTexts["A space of your own."].exists)
+        enter(""); holdEquals()
         XCTAssertTrue(app.staticTexts["A space of your own."].waitForExistence(timeout: 15))
 
         createDisposableLibrary()
@@ -745,9 +739,9 @@ final class Calc84UITests: XCTestCase {
         if app.buttons["Cancel"].exists { tap("Cancel") }
         tap("Lock & Return to Calculator")
         XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 10))
-        // Default-off backup access still reaches recovery. Cancelling reset
+        // An empty hold reaches recovery. Cancelling reset
         // must dismiss its keyboard/dialog without touching imported content.
-        enter("160160"); holdEquals()
+        enter(""); holdEquals()
         XCTAssertTrue(app.navigationBars["Recovery"].waitForExistence(timeout: 15), app.debugDescription)
         let eraseNavigation = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Erase and Start Over")).firstMatch
         reveal(eraseNavigation)
@@ -769,7 +763,7 @@ final class Calc84UITests: XCTestCase {
         enter("963852"); holdEquals()
         XCTAssertTrue(app.buttons["Add to Library"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["1 Snap"].waitForExistence(timeout: 10))
-        verifyBackupCodePreference()
+        verifyPersonalCodeRequired()
         app.terminate()
 
         app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]

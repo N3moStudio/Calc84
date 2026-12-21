@@ -24,8 +24,6 @@ final class VaultModel: ObservableObject {
     @Published var cloudPreferences = CloudPreferences()
     @Published var albumPreferences: [String: AlbumPreference] = [:]
     @Published var unlocked = false
-    @Published private(set) var backupCodeEnabled = false
-    @Published private(set) var mayResetCalculatorCode = false
     @Published var exists = false
     @Published private(set) var busy = false
     private var operationGate = VaultOperationGate()
@@ -33,8 +31,10 @@ final class VaultModel: ObservableObject {
     @Published var status = ""
     @Published var progress = 0.0
     @Published var importing = false
+    @Published private(set) var importCount = ""
     @Published var failedImportCount = 0
     private var importTask: Task<Void, Never>?
+    private var replacementTask: Task<URL, Error>?
     private var setupTask: Task<Void, Never>?
     private var automaticBackupTask: Task<Void, Never>?
     private var automaticFolderWakeTask: Task<Void, Never>?
@@ -117,23 +117,17 @@ final class VaultModel: ObservableObject {
         await lockTask?.value
         guard ticket == generation else { return false }
         exists = await engine.exists()
-        if !exists { return code == VaultCode.starter }
+        // An empty hold presents setup or authenticated recovery. It never unlocks a library.
+        if code.isEmpty { return true }
+        guard exists, VaultCode.valid(code) else { return false }
         do {
             let id = try await engine.identifier()
-            let configured = try await deviceAccess.configured(for: id)
-            guard ticket == generation else { return false }
-            if !configured { return code == VaultCode.starter }
-            let allowsBackupCode = try await deviceAccess.backupCodeEnabled(for: id)
-            guard ticket == generation else { return false }
-            if code == VaultCode.starter && !allowsBackupCode { return true }
             guard let credential = try await deviceAccess.unlock(code: code, id: id), ticket == generation else { return false }
             let result = try await engine.unlock(credential: credential)
             guard ticket == generation else { await engine.lock(); return false }
             let preferences = try await engine.cloudPreferences()
             let libraryIdentifier = try await engine.identifier()
             guard ticket == generation else { await engine.lock(); return false }
-            backupCodeEnabled = allowsBackupCode
-            mayResetCalculatorCode = code == VaultCode.starter
             authenticatedLibrary = libraryIdentifier
             cloudPreferences = preferences; items = result; cloud.setLibrary(libraryIdentifier); unlocked = true; scheduleAutomaticBackup(); return true
         } catch {
@@ -141,7 +135,7 @@ final class VaultModel: ObservableObject {
             return false
         }
     }
-    func open(password: String, code: String, creating: Bool, backups: [QueuedSetupBackup] = [], backupCodeEnabled: Bool = false) {
+    func open(password: String, code: String, creating: Bool, backups: [QueuedSetupBackup] = []) {
         guard !busy, VaultCode.valid(code) else { message = VaultError.invalidCode.localizedDescription; return }
         let operationToken = beginOperation(); let ticket = generation
         setupTask = Task {
@@ -172,13 +166,11 @@ final class VaultModel: ObservableObject {
                 // Creation/restore commits before enrollment. A failed Keychain save is recoverable with the saved recovery secret.
                 exists = await engine.exists()
                 guard ticket == generation else { await engine.lock(); return }
-                try await deviceAccess.enroll(code: code, credential: engine.credential(), backupCodeEnabled: backupCodeEnabled)
+                try await deviceAccess.enroll(code: code, credential: engine.credential())
                 guard ticket == generation else { await engine.lock(); return }
                 let preferences = try await engine.cloudPreferences()
                 let libraryIdentifier = try await engine.identifier()
                 guard ticket == generation else { await engine.lock(); return }
-                self.backupCodeEnabled = backupCodeEnabled
-                mayResetCalculatorCode = false
                 authenticatedLibrary = libraryIdentifier
                 cloudPreferences = preferences; items = result; cloud.setLibrary(libraryIdentifier); unlocked = true; changed()
             } catch {
@@ -188,6 +180,51 @@ final class VaultModel: ObservableObject {
             }
         }
     }
+    func replaceRecoveryKey(code: String, recovery: String, in folder: BackupSelection) async throws -> URL {
+        guard unlocked, !busy, replacementTask == nil, VaultCode.valid(code),
+              VaultCode.validRecovery(recovery) else { throw VaultError.invalidCode }
+        let ticket = generation
+        let token = beginOperation()
+        let operation = Task<URL, Error> { @MainActor in
+            let current = try await engine.credential()
+            guard let fresh = try await deviceAccess.unlock(code: code, id: current.id, reportThrottle: true),
+                  VaultCode.equal(current.key, fresh.key) else {
+                throw MediaBridge.failure("Check your personal calculator code and try again.")
+            }
+            try Task.checkCancellation()
+            guard unlocked, ticket == generation else { throw VaultError.locked }
+            let bytes = items.reduce(Int64(0)) { $0 + Int64($1.byteCount) }
+            try StoragePreflight.require(bytes: 3 * bytes)
+            let temporary = try TemporaryFiles.fresh(extension: "calc84backup")
+            defer { try? FileManager.default.removeItem(at: temporary); withExtendedLifetime(folder) {} }
+            status = "Creating and testing the replacement backup…"
+            let plan = try await engine.prepareReplacement(recovery: recovery, archive: temporary)
+            try Task.checkCancellation()
+            guard unlocked, ticket == generation else { throw VaultError.locked }
+            status = "Saving and checking the new file…"
+            let saving = Task.detached(priority: .userInitiated) {
+                try BackupFolder.saveReplacement(temporary, in: folder.url, expected: plan.digest)
+            }
+            let saved = try await withTaskCancellationHandler { try await saving.value } onCancel: { saving.cancel() }
+            try Task.checkCancellation()
+            guard unlocked, ticket == generation else { throw VaultError.locked }
+            try await engine.finishReplacement(plan, saved: saved)
+            let digest = plan.digest.map { String(format: "%02x", $0) }.joined()
+            cloud.resetReceipts()
+            recordBackup(saved, digest: digest, libraryID: plan.libraryID)
+            recordRecoveryEvidence(source: "Files", snapshotID: digest, items: items.filter(\.visible).count)
+            if ticket == generation, unlocked { scheduleAutomaticBackup() }
+            return saved
+        }
+        replacementTask = operation
+        defer {
+            replacementTask = nil
+            if generation == ticket { status = "" }
+            endOperation(token)
+        }
+        return try await withTaskCancellationHandler { try await operation.value } onCancel: { operation.cancel() }
+    }
+
     func changeCode(old: String, new: String) async -> Bool {
         guard unlocked, !busy else { return false }
         let operationToken = beginOperation(); defer { endOperation(operationToken) }
@@ -195,30 +232,11 @@ final class VaultModel: ObservableObject {
         do {
             let credential = try await engine.credential()
             guard ticket == generation, unlocked else { return false }
-            if mayResetCalculatorCode {
-                try await deviceAccess.replaceCode(new: new, credential: credential)
-            } else {
-                try await deviceAccess.change(old: old, new: new, id: credential.id)
-            }
+            try await deviceAccess.change(old: old, new: new, id: credential.id)
             guard ticket == generation else { return false }
-            mayResetCalculatorCode = false
             status = "Calculator code changed. Your recovery key and backups still work."
             return true
         } catch { if ticket == generation { message = error.localizedDescription }; return false }
-    }
-    func setBackupCodeEnabled(_ enabled: Bool) async {
-        guard unlocked, !busy, enabled != backupCodeEnabled else { return }
-        let operationToken = beginOperation(); defer { endOperation(operationToken) }
-        let ticket = generation
-        do {
-            let credential = try await engine.credential()
-            guard ticket == generation, unlocked else { return }
-            try await deviceAccess.setBackupCodeEnabled(enabled, credential: credential)
-            guard ticket == generation else { return }
-            backupCodeEnabled = enabled
-        } catch {
-            if ticket == generation { message = error.localizedDescription }
-        }
     }
     func lock(forBackground: Bool = false) {
         let continuing = forBackground && manualRun?.runtime.canContinue == true && manualRun?.cancelled == false
@@ -235,8 +253,8 @@ final class VaultModel: ObservableObject {
             retainedBackup?.discard(); retainedBackup = nil
         }
         backupActivity = nil
-        backupCodeEnabled = false; mayResetCalculatorCode = false
         automaticBackupPending = false
+        replacementTask?.cancel()
         setupTask?.cancel(); importTask?.cancel(); automaticBackupTask?.cancel(); automaticFolderWakeTask?.cancel()
         folderBackupWork?.cancel(); folderBackupWork = nil; fileDeletionTask?.cancel()
         fileImportReview = nil; failedFileAccess = nil
@@ -310,19 +328,33 @@ final class VaultModel: ObservableObject {
     }
     func cancelImport() { importTask?.cancel(); status = "Cancelling import…" }
     func addFromBackup(root: URL, credential: VaultCredential, selected: Set<UUID>, completion: @escaping (Result<BackupImportResult, Error>) -> Void) {
-        guard unlocked, !busy, !selected.isEmpty else { return }
+        guard !selected.isEmpty else { return }
+        performBackupImport(completion: completion) { [engine] in
+            try await engine.importBackup(from: root, credential: credential, selected: selected)
+        }
+    }
+    func addReviewed(_ plan: ImportReview, selected: Set<ReviewItemID>, skip: Bool,
+                     completion: @escaping (Result<BackupImportResult, Error>) -> Void) {
+        guard !selected.isEmpty else { return }
+        performBackupImport(completion: completion) { [engine] in
+            try await engine.importReview(plan, selected: selected, skipDuplicates: skip)
+        }
+    }
+    private func performBackupImport(completion: @escaping (Result<BackupImportResult, Error>) -> Void,
+                                     operation: @escaping @MainActor () async throws -> BackupImportResult) {
+        guard unlocked, !busy else { return }
         let operationToken = beginOperation(); importing = true; progress = 0; status = "Adding encrypted items…"
         let ticket = generation
         importTask = Task {
-            defer { endOperation(operationToken); importing = false; importTask = nil }
+            defer { endOperation(operationToken); importing = false; importCount = ""; importTask = nil }
             do {
-                let result = try await engine.importBackup(from: root, credential: credential, selected: selected)
+                let result = try await operation()
                 guard ticket == generation else { return }
                 items = result.items; cloudPreferences = try await engine.cloudPreferences()
                 let preferences = try await engine.albumPreferences()
                 guard ticket == generation else { return }
                 albumPreferences = preferences
-                changed(); status = "Added \(result.added) items. Skipped \(result.skipped) exact duplicates."
+                changed(); status = "Added \(result.added) items. Left out \(result.skipped)."
                 completion(.success(result)); scheduleAutomaticBackup()
             } catch {
                 if ticket == generation {
@@ -355,7 +387,7 @@ final class VaultModel: ObservableObject {
                 let worker = Task.detached { try ImportFileList.expand(selections) }
                 urls = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
             } catch {
-                endOperation(operationToken); importing = false; importTask = nil
+                endOperation(operationToken); importing = false; importCount = ""; importTask = nil
                 if ticket == generation { message = error.localizedDescription }
                 return
             }
@@ -367,7 +399,8 @@ final class VaultModel: ObservableObject {
             var lastPublication = -Double.infinity
             for (position, url) in urls.enumerated() {
                 guard ticket == generation, !Task.isCancelled else { failures += urls.dropFirst(position); break }
-                status = "Importing file \(position + 1) of \(urls.count)…"
+                importCount = "\(position + 1) of \(urls.count)"
+                status = "Importing \(importCount)…"
                 do {
                     let bytes = Int64(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
                     guard bytes <= VaultLimits.fileBytes else { throw VaultError.limit }
@@ -400,7 +433,7 @@ final class VaultModel: ObservableObject {
                 }
                 progress = Double(position + 1) / Double(max(urls.count, 1))
             }
-            endOperation(operationToken); importing = false; importTask = nil
+            endOperation(operationToken); importing = false; importCount = ""; importTask = nil
             guard ticket == generation, unlocked else { return }
             items = latestItems
             failedFiles = failures; failedImportCount = failures.count
@@ -466,7 +499,8 @@ final class VaultModel: ObservableObject {
             let assets = MediaBridge.selectedAssets(selections.compactMap(\.itemIdentifier))
             for (position, selection) in selections.enumerated() {
                 guard ticket == generation, !Task.isCancelled else { failures += selections.dropFirst(position); break }
-                status = "Importing \(position + 1) of \(selections.count)…"
+                importCount = "\(position + 1) of \(selections.count)"
+                status = "Importing \(importCount)…"
                 do {
                     let media = try await MediaBridge.prepare(selection, asset: selection.itemIdentifier.flatMap { assets[$0] })
                     defer { media.clean() }
@@ -502,7 +536,7 @@ final class VaultModel: ObservableObject {
                 }
                 progress = Double(position + 1) / Double(selections.count)
             }
-            endOperation(operationToken); importing = false; importTask = nil
+            endOperation(operationToken); importing = false; importCount = ""; importTask = nil
             guard ticket == generation, unlocked else { return }
             items = latestItems
             failedPhotos = failures; failedImportCount = failures.count
@@ -626,19 +660,18 @@ final class VaultModel: ObservableObject {
             self.scheduleAutomaticBackup()
         }
     }
-    func finishCloudRestore(_ archive: URL, recovery: String, newRecovery: String, code: String, backupCodeEnabled: Bool = false) async throws {
+    func finishCloudRestore(_ archive: URL, recovery: String, newRecovery: String, code: String) async throws {
         guard !exists, VaultCode.valid(code) else { throw VaultError.exists }
         let ticket = generation
         let result = try await engine.initializeFromBackups([.init(url: archive, recovery: recovery)], recovery: newRecovery)
         exists = await engine.exists()
         guard ticket == generation, !Task.isCancelled else { await engine.lock(); throw CancellationError() }
-        do { try await deviceAccess.enroll(code: code, credential: engine.credential(), backupCodeEnabled: backupCodeEnabled) }
+        do { try await deviceAccess.enroll(code: code, credential: engine.credential()) }
         catch { await engine.lock(); throw error }
         guard ticket == generation, !Task.isCancelled else { await engine.lock(); throw CancellationError() }
         let preferences = try await engine.cloudPreferences()
         let libraryIdentifier = try await engine.identifier()
         guard ticket == generation, !Task.isCancelled else { await engine.lock(); throw CancellationError() }
-        self.backupCodeEnabled = backupCodeEnabled; mayResetCalculatorCode = false
         cloudPreferences = preferences; items = result; cloud.setLibrary(libraryIdentifier); unlocked = true; changed()
     }
     func updateMany(_ chosen: [VaultItem], album: String? = nil, deleted: Bool? = nil, permanently: Bool = false) async {

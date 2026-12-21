@@ -263,17 +263,24 @@ private struct LibraryPane: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 15).padding(.vertical, 6)
             }
             if vault.busy {
-                let progressLayout = textSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-                    : AnyLayout(HStackLayout(spacing: 10))
-                progressLayout {
-                    OperationProgressView(title: vault.importing ? "Importing into Your Library" : cloud.running ? "Backing Up" : "Working",
-                        detail: cloud.running ? cloud.phase : vault.status,
-                        progress: vault.importing && vault.progress > 0 ? vault.progress : nil)
-                    if vault.importing { Button("Cancel") { vault.cancelImport() }.frame(minHeight: 44) }
-                    if vault.cloud.running { Button("Pause") { vault.cloud.pause() }.frame(minHeight: 44) }
+                if vault.importing || cloud.running {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 8) {
+                            Text(vault.importing ? "Importing" : (cloud.activeProvider?.title ?? "Cloud"))
+                                .fontWeight(.semibold)
+                            if vault.importing { Text(vault.importCount).monospacedDigit() }
+                            Spacer(minLength: 0)
+                            if vault.importing { Button("Cancel") { vault.cancelImport() }.frame(minHeight: 44) }
+                            else { Button("Pause") { cloud.pause() }.frame(minHeight: 44) }
+                        }.font(.subheadline)
+                        ProgressView(value: vault.importing ? vault.progress : cloud.progress)
+                            .progressViewStyle(.linear)
+                            .accessibilityLabel(vault.importing ? "Importing" : cloud.phase)
+                    }.padding(.horizontal, 15).padding(.bottom, 6)
+                } else {
+                    OperationProgressView(title: "Working", detail: vault.status, progress: nil)
+                        .padding(12).background(Calc84Palette.color(.surface, theme: theme))
                 }
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(12).background(Calc84Palette.color(.surface, theme: theme))
             }
             if vault.failedImportCount > 0 && !vault.busy {
                 Button("Retry \(vault.failedImportCount) Unimported Items") { vault.retryImports() }.frame(minHeight: 44)
@@ -287,7 +294,7 @@ private struct LibraryPane: View {
                     style: style == .albumsFirst ? .photoLibrary : style, grouping: "Snaps", selection: selection, selecting: selecting,
                     busy: vault.busy, setSelection: { selection = $0; selecting = !$0.isEmpty },
                     identity: filter + "|" + search + "|" + dateSource + "|" + String(newestFirst), open: open, action: itemAction,
-                    viewerVault: vault, contentRevision: content.revision, beginSelection: { item in selection = [item.id]; selecting = true }, theme: theme, jump: monthJump)
+                    viewerVault: vault, contentRevision: content.revision, beginSelection: { item in selection = [item.id]; selecting = true }, theme: theme, jump: monthJump, indicators: cloud.indicators)
                     .opacity(visible.isEmpty ? 0 : 1)
                     .overlay {
                         // Keep the presentation owner alive if unfavoriting the

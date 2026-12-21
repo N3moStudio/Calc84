@@ -53,7 +53,7 @@ void *c84mega_create(const char *key, const char *cacheDirectory) {
     if (!key || !*key || !cacheDirectory || *cacheDirectory != '/') return nullptr;
     try {
         MegaApi::setLogLevel(-1);
-        auto client = std::make_unique<MegaApi>(key, cacheDirectory, "Calc84/0.16.0");
+        auto client = std::make_unique<MegaApi>(key, cacheDirectory, "Calc84/0.17.0");
         // SDK 10.20 always uses HTTPS. Its old useHttpsOnly setter is a no-op.
         client->setPublicKeyPinning(true); client->retrySSLerrors(false);
         return client.release();

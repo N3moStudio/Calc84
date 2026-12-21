@@ -51,6 +51,19 @@ final class BackupInputModel: ObservableObject {
             error = failure.localizedDescription
         }
     }
+    @Published private(set) var remaining = [BackupSelection]()
+    func pickedCopies(_ copies: [BackupSelection], for presented: Request) {
+        guard request?.id == presented.id else { return }
+        remaining = Array(copies.dropFirst()) + remaining
+        pickedCopy(copies.first, for: presented)
+    }
+    func nextCopy() {
+        guard !working, !isChoosing else { return }
+        clearSelection()
+        guard !remaining.isEmpty else { return }
+        let next = remaining.removeFirst()
+        prepare(next.url, scope: next)
+    }
     func pickedCopy(_ selection: BackupSelection?, for presented: Request) {
         guard request?.id == presented.id else { return }
         isChoosing = false
@@ -156,6 +169,7 @@ struct BackupInputSection: View {
 /// Attach once to the Form, outside conditional sections and rows.
 private struct BackupPickerPresentation: ViewModifier {
     @ObservedObject var input: BackupInputModel
+    var multiple: Bool
     func body(content: Content) -> some View {
         let request = input.request
         let folder = Binding(get: { input.isChoosing && input.request?.kind == .folder },
@@ -173,8 +187,8 @@ private struct BackupPickerPresentation: ViewModifier {
         }
         .fileDialogBrowserOptions(.displayFileExtensions)
         .sheet(item: file, onDismiss: input.fileSheetClosed) { presented in
-            FilesImportPicker(allowsMultipleSelection: false) { copies in
-                input.pickedCopy(copies.first, for: presented)
+            FilesImportPicker(allowsMultipleSelection: multiple) { copies in
+                input.pickedCopies(copies, for: presented)
             }
             .ignoresSafeArea()
         }
@@ -182,8 +196,8 @@ private struct BackupPickerPresentation: ViewModifier {
     }
 }
 extension View {
-    func backupPicker(_ input: BackupInputModel) -> some View {
-        modifier(BackupPickerPresentation(input: input))
+    func backupPicker(_ input: BackupInputModel, multiple: Bool = false) -> some View {
+        modifier(BackupPickerPresentation(input: input, multiple: multiple))
     }
 }
 #endif

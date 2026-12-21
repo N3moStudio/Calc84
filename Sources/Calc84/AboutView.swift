@@ -15,7 +15,7 @@ struct AboutView: View {
             Section("Help") {
                 Link(destination: AppBrand.support) { SettingsRow("Support & source", symbol: "arrow.up.right.square") }
                 NavigationLink {
-                    ThemedList { Section { Text("Open with your code and hold =. On a fresh install use 160160, then choose Files or Cloud Recovery. Use the recovery key belonging to that backup. Save and test an external backup before updating or removing the app. Use Check a Backup to verify the file and key. Earlier backup formats remain readable.") } }
+                    ThemedList { Section { Text("Open with your code and hold =. On a fresh install clear the calculator and hold =, then choose Files or Cloud Recovery. Use the recovery key belonging to that backup. Save and test an external backup before updating or removing the app. Use Check a Backup to verify the file and key. Earlier backup formats remain readable.") } }
                         .navigationTitle("Recovery Guide").navigationBarTitleDisplayMode(.inline)
                 } label: { SettingsRow("Recovery guide", symbol: "arrow.counterclockwise") }
                 NavigationLink {

@@ -38,9 +38,9 @@ struct PrivacyAccessView: View {
         ThemedList {
             Section {
                 NavigationLink { ChangeCodeView() } label: { SettingsRow("Change Calculator Code", symbol: "lock.rotation") }
-                BackupCodeToggle(enabled: Binding(get: { vault.backupCodeEnabled }, set: { enabled in
-                    Task { await vault.setBackupCodeEnabled(enabled) }
-                })).disabled(vault.busy)
+                NavigationLink { ReplaceRecoveryKeyView() } label: {
+                    SettingsRow("Replace Recovery Key", symbol: "key.fill", detail: "Save and verify a new backup")
+                }.accessibilityIdentifier("privacy.replaceKey")
                 NavigationLink { RecoveryKeyHelpView() } label: { SettingsRow("Forgot Your Calculator Code?", symbol: "key") }
                 NavigationLink { PrivateSearchSettings(search: vault.textSearch) } label: { SettingsRow("Photo Indexing", symbol: "text.viewfinder") }
             }
@@ -57,12 +57,8 @@ struct RecoveryKeyHelpView: View {
     var body: some View {
         ThemedList {
             Section("Recover access on this installation") {
-                Text("Return to the calculator and clear the entry. Type \(VaultCode.starter), then hold Equals for half a second. With VoiceOver, use the Equals button’s Hold Equals action.")
-                if vault.backupCodeEnabled {
-                    Text("Your original code is enabled as a backup. It opens the library, where Change Calculator Code lets you set a new personal code.")
-                } else {
-                    Text("Enter this library’s recovery key or its original password. Choose and confirm a new calculator code, then tap Recover Access.")
-                }
+                Text("Clear the calculator with AC and hold Equals. With VoiceOver, use the Hold Equals action.")
+                Text("Enter the current recovery key or original password and confirm a new personal code.")
             }
             Section("Restore after reinstalling") {
                 Text("To restore your library after reinstalling, you need an encrypted backup and the recovery key or original password for that backup.")

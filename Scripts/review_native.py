@@ -59,22 +59,39 @@ def export_screens(folder, target):
     return hashes
 
 
-def baseline_project():
+DIRECT = {
+    '32': '4ec5ca71ae8951b5d1460ae0e9154684359ae468',
+    '33': 'f6ebe18c66dbb01567a29a008c85433ac5652c33',
+    '34': 'bc254cc2ceea15017965c3fad3aae6fb066c31e4',
+    '35': '77f70afb7adceb53566e1c9869aa8a8508264fb3',
+    '36': 'afba352db6e3b73790c9b4375f17638bd04b2f39',
+}
+
+
+def baseline_project(build=None):
     """Prepare the unmodified app from the pinned public revision with candidate tests only."""
-    old = ROOT / '.build/before'
+    ref = DIRECT[build] if build else BASE
+    old = ROOT / ('.build/before' + (build or ''))
     old.mkdir()
     def git(*args):
         return subprocess.check_output(['git', *args], cwd=old, text=True).strip()
     git('init', '-q')
-    git('fetch', '--depth=1', 'https://github.com/N3moStudio/Calc84.git', BASE)
+    git('fetch', '--depth=1', 'https://github.com/N3moStudio/Calc84.git', ref)
     git('checkout', '--detach', '-q', 'FETCH_HEAD')
-    require(git('rev-parse', 'HEAD') == BASE, 'Wrong baseline revision')
+    require(git('rev-parse', 'HEAD') == ref, 'Wrong baseline revision')
     (old / 'Vendor').symlink_to(ROOT / 'Vendor', target_is_directory=True)
     product = json.loads((old / 'Brand.json').read_text())['productName']
     seed = 'UpgradeContinuityTests.swift'
     test = (ROOT / 'Tests' / APP / seed).read_text()
     (old / 'Tests' / (product + 'AppTests') / seed).write_text(
         test.replace('@testable import Calc84', '@testable import ' + product))
+    if build:
+        require(product == 'Calc84' and json.loads((old / 'Brand.json').read_text())['build'] == build,
+                'Wrong source build')
+        # Only the test target is instrumented. Keep this version's application and storage code.
+        subprocess.run([sys.executable, 'Scripts/prepare_simulator.py', '--build-only'], cwd=old, check=True)
+        require(not git('diff', '--name-only', '--', 'Sources', 'Brand.json'), 'Previous sources changed')
+        return product, old / '.build/simulator'
     review = (ROOT / 'Tests' / UI / 'ReviewScreenshots.swift').read_text()
     with (old / 'Tests' / (product + 'UITests') / (product + 'UITests.swift')).open('a') as file:
         file.write('\n' + review.replace(UI, product + 'UITests') + '\n')
@@ -138,7 +155,7 @@ class Review:
                    '-destination', 'platform=iOS Simulator,id=' + self.device, '-derivedDataPath',
                    self.path / 'DerivedData', '-parallel-testing-enabled', 'NO',
                    'CODE_SIGN_IDENTITY=-', 'CODE_SIGNING_ALLOWED=YES']
-        if self.product != 'Calc84':
+        if self.product != 'Calc84' or self.path != SIM:
             command.append('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CALC84_BASELINE')
         if not building:
             command.extend(['-testLanguage', 'en', '-testRegion', 'US'])
@@ -187,10 +204,61 @@ class Review:
         check_summary(summary, methods)
         verify_methods(log, methods)
         self.report['runs'][name] = len(methods)
-        if self.product == 'Calc84':
+        if self.product == 'Calc84' and self.path == SIM:
             self.report['passed'].extend(sorted(methods))
         print(name, 'passed', len(methods), flush=True)
+        if self.phase == 'compatibility' and name == 'calculator':
+            # The older-runtime matrix also checks the previous app, then upgrades
+            # this same simulator to the latest available iOS runtime.
+            simctl('shutdown', self.device)
+            with self.fresh('com.apple.CoreSimulator.SimDeviceType.iPhone-15'):
+                self.direct_update('36')
+                self.runtime_update()
         return result
+
+    def runtime_update(self):
+        available = json.loads(simctl('list', 'runtimes', '--json'))['runtimes']
+        versions = {tuple(map(int, r['version'].split('.'))): r['identifier'] for r in available
+                    if r['isAvailable'] and '.iOS-' in r['identifier']}
+        previous = next(v for v, name in versions.items() if name == self.runtime)
+        if max(versions) <= previous:
+            print('Runtime update unavailable: no later iOS installed', flush=True)
+            return
+        target = versions[max(versions)]
+        simctl('shutdown', self.device)
+        changed = subprocess.run(['xcrun', 'simctl', 'upgrade', self.device, target],
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if changed.returncode:
+            print('Host does not support this simulator update', self.runtime, target, changed.returncode, flush=True)
+            return
+        boot(self.device)
+        devices = json.loads(simctl('list', 'devices', '--json'))['devices']
+        require(any(d['udid'] == self.device for d in devices.get(target, [])), 'Update not applied')
+        self.check_opt_outs('after runtime update')
+        self.xcode('after-ios-update', {SEED})
+        print('Same simulator retained original library after iOS update', self.runtime, target, flush=True)
+
+    def direct_update(self, build):
+        old = baseline_project(build)
+        self.product, self.path = old
+        self.xcode('build-before-' + build)
+        self.xcode('seed-' + build, {APP + '/UpgradeContinuityTests/testWriteSeed'})
+        def installed(version):
+            directory = Path(simctl('get_app_container', self.device, BUNDLE, 'app'))
+            info = plistlib.loads((directory / 'Info.plist').read_bytes())
+            require(info['CFBundleVersion'] == version and info['CFBundleIdentifier'] == BUNDLE,
+                    'Installed version mismatch')
+        installed(build)
+        self.check_opt_outs('before ' + build)
+        self.product, self.path = 'Calc84', SIM
+        simctl('install', self.device, self.product_path(self.product))
+        installed(json.loads((ROOT / 'Brand.json').read_text())['build'])
+        self.check_opt_outs('installed over ' + build)
+        self.xcode('read-' + build, {SEED})
+        self.check_opt_outs('reopened ' + build)
+        self.report.setdefault('directUpdates', {})[build] = DIRECT[build]
+        print('Verified photo, movie, document, deleted item, personal code and archives from', build, flush=True)
+        shutil.rmtree(old[1] / 'DerivedData')
 
     def capture(self, variant):
         for mode in ('light', 'dark'):
@@ -225,6 +293,9 @@ class Review:
             time.sleep(0.25)
 
     def upgrade(self):
+        for build in reversed(DIRECT):
+            with self.fresh():
+                self.direct_update(build)
         baseline = baseline_project()
         self.product, self.path = baseline
         self.xcode('build-before')
@@ -351,10 +422,11 @@ def collect(folder):
         result['phases'][phase] = data['runs']
         result['passed'].extend(data['passed'])
         result['captures'].update(data['captures'])
-        for name in ('installed', 'baseline', 'upgraded', 'loopback', 'highBitrate', 'devices'):
+        for name in ('installed', 'baseline', 'directUpdates', 'upgraded', 'loopback', 'highBitrate', 'devices'):
             if data.get(name):
                 result[name] = data[name]
     result['passed'] = sorted(set(result['passed']))
+    require(result.get("directUpdates") == DIRECT, "Missing direct version check")
     check_native(result)
     (OUT / 'native-review.json').write_text(json.dumps(result, indent=2) + '\n')
     print('Verified', len(result['passed']), 'distinct native XCTest methods across', len(PHASES), 'phases')

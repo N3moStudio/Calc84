@@ -1,5 +1,12 @@
 # Native Settings Kit adoption - Calc84
 
+## Build 37
+
+- Privacy & Access → Replace Recovery Key requires the current personal calculator code and an external verified archive. Existing backups still use their original keys.
+- Backups → Import Backup keeps authenticated sources in one review until cancellation, import or lock. Exact matches share a row. The Library original always stays.
+- Library → import progress and per-item cloud activity respect current accounts, receipts and exclusions. Photo selection remains separate from backup review.
+
+
 ## Calc84 build 32 review
 
 Starting commit `5774c88`, build 31. This plan precedes the presentation changes.
@@ -203,8 +210,8 @@ No setting/action moved or removed. Existing cloud connections and recovery copi
 
 | Action | Owner and storage | Location and behavior |
 | --- | --- | --- |
-| Use Original Code as Backup | DeviceAccess installation Keychain record, optional `backupCodeEnabled` field | Choice alongside calculator-code setup and below Change Calculator Code in Privacy & Access. Explicit enabled choice allows starter `160160` to unlock. Older records decode with the option disabled. |
-| Replace a forgotten personal code | VaultModel authenticated session and DeviceAccess credential check | Change Calculator Code permits replacement after a successful backup-code unlock. The authority ends on lock or after replacement. Ordinary personal-code sessions still supply their current code. |
+| Personal calculator code | DeviceAccess local record | Setup and restore require a confirmed personal code. The former shared unlock and its preference are retired, including for existing installs. |
+| Recover access | Recovery screen | Clear the calculator and hold Equals. Recovery requires the library key or legacy password and a new code. Change Code requires the current personal code. |
 
 ## Backup operation feedback (December 2026)
 

@@ -49,6 +49,76 @@ final class BackupReviewTests: XCTestCase {
         XCTAssertTrue(review.items.isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: review.root.path))
     }
+    func testBatchKeepsEarlierFileThroughCancellationWrongKeyAndAdditionalSelection() async throws {
+        let engine = VaultEngine(root: root.appendingPathComponent("live"))
+        _ = try await engine.create(password: VaultCode.generateRecovery())
+        let picker = BackupInputModel(), review = BackupReviewModel(), batch = BackupBatch()
+        let first = BackupSelection(try archive(damaged: false))
+        let second = BackupSelection(try archive(damaged: false))
+        review.prepare(first, key: secret)
+        try await settle(review)
+        try await batch.append(XCTUnwrap(review.takeVerified(file: first)), to: engine)
+        let saved = batch.selected
+        XCTAssertEqual(saved.count, 2)
+        picker.choose(.file)
+        picker.pickedCopies([], for: try XCTUnwrap(picker.request))
+        XCTAssertEqual(batch.selected, saved)
+        review.prepare(second, key: "unrelated test key")
+        try await settle(review)
+        XCTAssertFalse(review.readyToImport)
+        XCTAssertEqual(batch.selected, saved)
+        try await clear(review)
+        review.prepare(second, key: secret)
+        try await settle(review)
+        try await batch.append(XCTUnwrap(review.takeVerified(file: second)), to: engine)
+        let plan = try XCTUnwrap(batch.plan)
+        XCTAssertEqual(plan.incoming.count, 4)
+        XCTAssertEqual(batch.selected, saved)
+        let match = try XCTUnwrap(plan.matches.first)
+        let copy = try XCTUnwrap(match.copies.last)
+        batch.toggle(copy, in: match)
+        XCTAssertEqual(batch.selected, saved)
+        batch.setSkipping(false)
+        XCTAssertEqual(batch.selected, saved)
+        batch.toggle(copy, in: match)
+        XCTAssertEqual(batch.selected.count, 3)
+        batch.setSkipping(true)
+        XCTAssertEqual(batch.selected, saved)
+        let result = try await engine.importReview(plan, selected: batch.selected, skipDuplicates: true)
+        XCTAssertEqual(result.added, 2)
+        batch.clear()
+        XCTAssertNil(batch.plan)
+        XCTAssertTrue(batch.files.isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: first.url.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: second.url.path))
+    }
+
+    func testMultiplePickerCopiesStayQueuedUntilIndividuallyProcessed() async throws {
+        let picker = BackupInputModel()
+        let first = BackupSelection(try archive(damaged: false))
+        let second = BackupSelection(try archive(damaged: false))
+        picker.choose(.file)
+        picker.pickedCopies([first, second], for: try XCTUnwrap(picker.request))
+        for _ in 0..<600 where picker.working { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(picker.backup?.sourceURL, first.url)
+        XCTAssertEqual(picker.remaining.map(\.url), [second.url])
+        picker.nextCopy()
+        for _ in 0..<600 where picker.working { try await Task.sleep(nanoseconds: 20_000_000) }
+        XCTAssertEqual(picker.backup?.sourceURL, second.url)
+        XCTAssertTrue(picker.remaining.isEmpty)
+    }
+
+    func testOnlyUnverifiedAndActivePhotosShowBackupIndicators() {
+        let a = UUID(), b = UUID(), c = UUID()
+        var status = BackupIndicators(enabled: true, verified: [a], transferring: b)
+        XCTAssertEqual(status.status(a), .none)
+        XCTAssertEqual(status.status(b), .transferring)
+        XCTAssertEqual(status.status(c), .waiting)
+        status.enabled = false
+        XCTAssertEqual(status.status(b), .none)
+        XCTAssertEqual(status.status(c), .none)
+    }
+
     func testNormalVerifiedRestoreBecomesReady() async throws {
         let url = try archive(damaged: false), original = try Data(contentsOf: url)
         let review = BackupReviewModel(); defer { review.clear() }

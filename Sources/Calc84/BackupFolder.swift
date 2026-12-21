@@ -151,6 +151,17 @@ enum BackupFolder {
         }
         return SaveResult(url: destination, digest: digest, cleanupDeferred: false)
     }
+    /// One-time folder access. Never replace a prior archive or the user's
+    /// connected folder. No bookmark is persisted for a recovery-key change.
+    static func saveReplacement(_ source: URL, in folder: URL, expected: Data) throws -> URL {
+        try requireExternalLocation(folder)
+        let destination = folder.appendingPathComponent(filename())
+        try coordinatedWrite(destination) {
+            try BackupCopy.copyCancellable(source, to: $0, expected: expected)
+        }
+        try verifyExport(destination, expected: expected)
+        return destination
+    }
     static func verifyExport(_ destination: URL, expected: Data, progress: @Sendable (Int64, Int64) -> Void = { _, _ in }) throws {
         try requireExternalLocation(destination)
         var coordinationError: NSError?

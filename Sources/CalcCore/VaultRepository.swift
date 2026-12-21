@@ -517,6 +517,63 @@ public final class VaultRepository {
         return (header, VaultCredential(id: header.id, key: key.withUnsafeBytes { Data($0) }), manifest.items)
     }
 
+
+    /// Only the key envelope changes. The library ID, media key, encrypted
+    /// resources, index and local device credential remain identical.
+    func prepareReplacement(recovery: String, archive: URL) throws -> RecoveryReplacement {
+        guard let header, let key, let manifest else { throw VaultError.locked }
+        guard header.version == 2 else { throw ReplacementError.legacy }
+        guard VaultCode.validRecovery(recovery) else { throw VaultError.invalidRecovery }
+        let original = try Self.read(root.appendingPathComponent("header.json"), limit: 4096)
+        let disk = try readHeader()
+        guard disk.id == header.id, disk.salt == header.salt, disk.wrappedKey == header.wrappedKey,
+              !manifest.items.contains(where: { $0.pendingImport == true }) else { throw VaultError.changed }
+        let index = try Self.read(root.appendingPathComponent("index.enc"), limit: VaultLimits.manifestBytes)
+        let committed = try Self.decodeManifest(index, header: header, key: key)
+        guard committed.items == manifest.items, committed.version == manifest.version,
+              committed.albumPreferences == manifest.albumPreferences,
+              committed.cloudPreferences == manifest.cloudPreferences else { throw VaultError.changed }
+        var candidate = VaultHeader(version: 2, id: header.id, salt: VaultCrypto.random(32), rounds: VaultCrypto.rounds)
+        let wrapper = try VaultCrypto.derive(password: VaultCode.normalizeRecovery(recovery),
+            salt: candidate.salt, rounds: candidate.rounds)
+        candidate.wrappedKey = try VaultCrypto.seal(key.withUnsafeBytes { Data($0) }, key: wrapper,
+                                                     context: Self.context(candidate, "key"))
+        try candidate.validate()
+        let replacement = try JSONEncoder().encode(candidate)
+        try Task.checkCancellation()
+        let resources = Dictionary(uniqueKeysWithValues: items.map { ($0.id, assetURL($0.id)) })
+        try VaultBackupExport(header: candidate, key: key, index: index, items: items,
+                              resources: resources).write(to: archive)
+        // Restore into a separate temporary library, authenticating every byte.
+        let test = VaultRepository(root: archive.deletingLastPathComponent()
+            .appendingPathComponent("check-" + UUID().uuidString, isDirectory: true))
+        defer { test.lock(); try? fm.removeItem(at: test.root) }
+        try test.restore(from: archive, password: recovery)
+        guard !test.restorationRecoveredMetadata, test.items == items,
+              test.header?.wrappedKey == candidate.wrappedKey,
+              test.manifest?.albumPreferences == manifest.albumPreferences,
+              test.manifest?.cloudPreferences == manifest.cloudPreferences else { throw VaultError.invalidBackup }
+        return RecoveryReplacement(libraryID: header.id, digest: try BackupCopy.digest(archive),
+            original: original, indexDigest: Data(SHA256.hash(data: index)), replacement: replacement)
+    }
+
+    func finishReplacement(_ proposal: RecoveryReplacement, saved: URL) throws {
+        guard let header, key != nil, header.id == proposal.libraryID else { throw VaultError.locked }
+        try BackupCopy.verify(saved, expected: proposal.digest)
+        let target = root.appendingPathComponent("header.json")
+        let index = try Self.read(root.appendingPathComponent("index.enc"), limit: VaultLimits.manifestBytes)
+        guard try Self.read(target, limit: 4096) == proposal.original,
+              Data(SHA256.hash(data: index)) == proposal.indexDigest else { throw VaultError.changed }
+        let updated = try JSONDecoder().decode(VaultHeader.self, from: proposal.replacement)
+        try updated.validate()
+        guard updated.id == header.id else { throw VaultError.changed }
+        try Task.checkCancellation()
+        // The only publication point. An interruption before this atomic write
+        // leaves the original envelope valid. No fallible work follows it.
+        try Self.write(proposal.replacement, to: target)
+        self.header = updated
+    }
+
     public func exportBackup(to url: URL, progress: @Sendable (BackupProgress) -> Void = { _ in }) throws {
         guard let header, let key, let manifest else { throw VaultError.locked }
         // Authenticate the committed index before blessing a new backup. Media
@@ -754,112 +811,231 @@ public final class VaultRepository {
         header = destination.header; key = destination.key; manifest = destination.manifest
     }
 
+
+    private func reviewRevision() throws -> Data {
+        let bytes = try Self.read(root.appendingPathComponent("index.enc"), limit: VaultLimits.manifestBytes)
+        return Data(SHA256.hash(data: bytes))
+    }
+
+    func review(_ sources: [ReviewSource]) throws -> ImportReview {
+        guard let header, key != nil else { throw VaultError.locked }
+        guard !sources.isEmpty, sources.count <= 32, Set(sources.map(\.id)).count == sources.count else {
+            throw VaultError.invalidBackup
+        }
+        let revision = try reviewRevision()
+        var matches: [String: [ReviewCopy]] = [:]
+        var incomingSizes = Set<Int>()
+        for input in sources {
+            try Task.checkCancellation()
+            let source = VaultRepository(root: input.root)
+            defer { source.lock() }
+            try source.unlock(credential: input.credential)
+            let policy = try source.cloudPreferences()
+            for item in source.items where item.visible && item.deletedAt == nil {
+                try Task.checkCancellation()
+                let signature = try source.importSignature(item)
+                incomingSizes.insert(item.byteCount)
+                matches[signature, default: []].append(ReviewCopy(
+                    id: ReviewItemID(source: input.id, item: item.id), item: item,
+                    blocked: Set(CloudProvider.allCases.filter { policy[$0].blocked.contains(item.id) })))
+            }
+        }
+        // Prefer an active local copy over a deleted one. A match in Recently
+        // Deleted stays there until the user explicitly restores it.
+        let local = try cloudPreferences()
+        for item in items where item.visible && incomingSizes.contains(item.byteCount) {
+            try Task.checkCancellation()
+            let signature = try importSignature(item)
+            guard var copies = matches[signature] else { continue }
+            if let current = copies.first, current.local {
+                guard current.item.deletedAt != nil && item.deletedAt == nil else { continue }
+                copies.removeFirst()
+            }
+            copies.insert(ReviewCopy(id: ReviewItemID(source: nil, item: item.id), item: item,
+                blocked: Set(CloudProvider.allCases.filter { local[$0].blocked.contains(item.id) })), at: 0)
+            matches[signature] = copies
+        }
+        let sorted = matches.map { ReviewMatch(id: $0.key, copies: $0.value) }
+            .sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }
+        return ImportReview(matches: sorted, sources: sources, destination: header.id, revision: revision)
+    }
+
+    private struct ImportPart {
+        let repository: VaultRepository
+        let selection: Set<UUID>
+        var explicitCopies = false
+        var mergeOnly = false
+    }
+
+    func applyReview(_ review: ImportReview, selected: Set<ReviewItemID>, skipDuplicates: Bool) throws -> BackupImportResult {
+        guard let header, key != nil, header.id == review.destination,
+              try reviewRevision() == review.revision else { throw VaultError.changed }
+        let incoming = review.incoming
+        guard !selected.isEmpty, selected.isSubset(of: incoming),
+              !skipDuplicates || selected == review.limitingDuplicates(selected) else { throw VaultError.invalidBackup }
+        var additions = [ImportPart](), merges = [ImportPart]()
+        var skipped = Set<ReviewItemID>()
+        if skipDuplicates {
+            for group in review.matches where group.hasLocal || group.copies.contains(where: { selected.contains($0.id) }) {
+                for copy in group.copies where !copy.local && !selected.contains(copy.id) {
+                    skipped.insert(copy.id)
+                }
+            }
+        }
+        defer { for part in additions + merges { part.repository.lock() } }
+        for input in review.sources {
+            let ids = Set(selected.filter { $0.source == input.id }.map(\.item))
+            let merge = Set(skipped.filter { $0.source == input.id }.map(\.item))
+            guard !ids.isEmpty || !merge.isEmpty else { continue }
+            let source = VaultRepository(root: input.root)
+            try source.unlock(credential: input.credential)
+            if !ids.isEmpty { additions.append(ImportPart(repository: source, selection: ids, explicitCopies: !skipDuplicates)) }
+            if !merge.isEmpty { merges.append(ImportPart(repository: source, selection: merge, mergeOnly: true)) }
+        }
+        let applied = try importParts(additions + merges, includingDeleted: false, review: review)
+        return BackupImportResult(items: applied.items, added: applied.added, skipped: incoming.count - applied.added)
+    }
+
     /// Resources commit before one atomic index write. On failure the old index and
     /// old files remain untouched. A crash can leave only unreferenced ciphertext.
     public func importBackup(_ source: VaultRepository, selected: Set<UUID>) throws -> BackupImportResult {
         try importBackup(source, selected: selected, includingDeleted: false)
     }
     private func importBackup(_ source: VaultRepository, selected: Set<UUID>, includingDeleted: Bool) throws -> BackupImportResult {
-        guard let key, let header, var next = manifest,
-              let sourceKey = source.key, let sourceHeader = source.header else { throw VaultError.locked }
-        guard !selected.isEmpty, root.standardizedFileURL != source.root.standardizedFileURL else { throw VaultError.invalidBackup }
-        let roots = source.items.filter { selected.contains($0.id) && $0.visible && (includingDeleted || $0.deletedAt == nil) }
-        guard roots.count == selected.count else { throw VaultError.invalidBackup }
+        try importParts([ImportPart(repository: source, selection: selected)], includingDeleted: includingDeleted)
+    }
+    private func importParts(_ parts: [ImportPart], includingDeleted: Bool,
+                             review: ImportReview? = nil) throws -> BackupImportResult {
+        guard let key, let header, var next = manifest else { throw VaultError.locked }
+        guard !parts.isEmpty else { throw VaultError.invalidBackup }
+        let expected = Dictionary(uniqueKeysWithValues: (review?.matches ?? []).flatMap { group in
+            group.copies.filter { !$0.local }.map { ($0.id, group.id) }
+        })
         let stage = try stagingDirectory()
         defer { try? fm.removeItem(at: stage) }
         var moved: [URL] = []
         var committed = false
         defer { if !committed { for url in moved { try? fm.removeItem(at: url) } } }
-        let candidates = next.items.filter(\.visible)
+        let candidates = Dictionary(grouping: next.items.filter(\.visible), by: \.byteCount)
         var known: [String: UUID] = [:]
         var scanned = Set<String>()
         var added = 0, skipped = 0
-        var mapping: [UUID: UUID] = [:]
-        var claimed = Set<UUID>()
-        for item in roots {
-            try Task.checkCancellation()
-            let resources = try source.importResources(for: item)
-            guard claimed.isDisjoint(with: Set(resources.map(\.id))) else { throw VaultError.invalidBackup }
-            claimed.formUnion(resources.map(\.id))
-            let signature = try source.importSignature(item) + (includingDeleted && item.deletedAt != nil ? "|deleted" : "")
-            let group = "\(item.contentType)|\(item.byteCount)|\(item.companionID != nil)"
-            if scanned.insert(group).inserted {
-                for candidate in candidates where candidate.byteCount == item.byteCount && candidate.contentType == item.contentType && (candidate.companionID == nil) == (item.companionID == nil) {
-                    let candidateSignature = try importSignature(candidate) + (includingDeleted && candidate.deletedAt != nil ? "|deleted" : "")
-                    known[candidateSignature] = candidate.id
+        var protectedCopies = [String: Set<CloudProvider>]()
+        if let review {
+            for match in review.matches {
+                for copy in match.copies where !copy.blocked.isEmpty {
+                    protectedCopies[match.id, default: []].formUnion(copy.blocked)
                 }
             }
-            if let existing = known[signature] {
-                mapping[item.id] = existing; skipped += 1
-                if let index = next.items.firstIndex(where: { $0.id == existing }) {
-                    let names = LibraryOrganization.names(next.items[index].albumNames + item.albumNames)
-                    let tags = LibraryOrganization.names((next.items[index].tags ?? []) + (item.tags ?? []), limit: 64)
-                    guard names.count <= 24, tags.count <= 32 else { throw VaultError.limit }
-                    next.items[index].albums = names; next.items[index].album = names.first; next.items[index].tags = tags
-                    // The signature covers the original and any paired motion.
-                    // Fill missing capture dates only. Keep local adjustments,
-                    // import times and location choices, including removed GPS.
-                    if next.items[index].captured == nil { next.items[index].captured = item.captured }
-                    if next.items[index].isScreenshot == nil { next.items[index].isScreenshot = item.isScreenshot }
-                    if let sourceID = item.companionID,
-                       let date = resources.first(where: { $0.id == sourceID })?.captured,
-                       let localID = next.items[index].companionID,
-                       let motion = next.items.firstIndex(where: { $0.id == localID }),
-                       next.items[motion].captured == nil {
-                        next.items[motion].captured = date
+        }
+        for part in parts {
+            let source = part.repository, selected = part.selection
+            guard let sourceKey = source.key, let sourceHeader = source.header else { throw VaultError.locked }
+            guard !selected.isEmpty, root.standardizedFileURL != source.root.standardizedFileURL else { throw VaultError.invalidBackup }
+            let roots = source.items.filter { selected.contains($0.id) && $0.visible && (includingDeleted || $0.deletedAt == nil) }
+            guard roots.count == selected.count else { throw VaultError.invalidBackup }
+            var mapping: [UUID: UUID] = [:]
+            var claimed = Set<UUID>()
+            for item in roots {
+                try Task.checkCancellation()
+                let resources = try source.importResources(for: item)
+                guard claimed.isDisjoint(with: Set(resources.map(\.id))) else { throw VaultError.invalidBackup }
+                claimed.formUnion(resources.map(\.id))
+                let signature = try source.importSignature(item) + (includingDeleted && item.deletedAt != nil ? "|deleted" : "")
+                if let input = review?.sources.first(where: { $0.root == source.root }) {
+                    guard expected[ReviewItemID(source: input.id, item: item.id)] == signature else { throw VaultError.changed }
+                }
+                let group = "\(item.contentType)|\(item.byteCount)|\(item.companionID != nil)"
+                if scanned.insert(group).inserted {
+                    for candidate in candidates[item.byteCount] ?? [] where candidate.contentType == item.contentType && (candidate.companionID == nil) == (item.companionID == nil) {
+                        let candidateSignature = try importSignature(candidate) + (includingDeleted && candidate.deletedAt != nil ? "|deleted" : "")
+                        if known[candidateSignature] == nil || candidate.deletedAt == nil {
+                            known[candidateSignature] = candidate.id
+                        }
                     }
                 }
-                continue
+                if part.mergeOnly && known[signature] == nil { throw VaultError.changed }
+                if !part.explicitCopies, let existing = known[signature] {
+                    mapping[item.id] = existing; skipped += 1
+                    if let index = next.items.firstIndex(where: { $0.id == existing }) {
+                        let names = LibraryOrganization.names(next.items[index].albumNames + item.albumNames)
+                        let tags = LibraryOrganization.names((next.items[index].tags ?? []) + (item.tags ?? []), limit: 64)
+                        guard names.count <= 24, tags.count <= 32 else { throw VaultError.limit }
+                        next.items[index].albums = names; next.items[index].album = names.first; next.items[index].tags = tags
+                        // The signature covers the original and any paired motion.
+                        // Fill missing capture dates only. Keep local adjustments,
+                        // import times and location choices, including removed GPS.
+                        if next.items[index].captured == nil { next.items[index].captured = item.captured }
+                        if next.items[index].isScreenshot == nil { next.items[index].isScreenshot = item.isScreenshot }
+                        if let sourceID = item.companionID,
+                           let date = resources.first(where: { $0.id == sourceID })?.captured,
+                           let localID = next.items[index].companionID,
+                           let motion = next.items.firstIndex(where: { $0.id == localID }),
+                           next.items[motion].captured == nil {
+                            next.items[motion].captured = date
+                        }
+                    }
+                    continue
+                }
+                guard next.items.count + resources.count <= VaultLimits.itemCount,
+                      next.items.reduce(0, { $0 + $1.byteCount }) + resources.reduce(0, { $0 + $1.byteCount }) < VaultLimits.libraryBytes else { throw VaultError.limit }
+                let ids = Dictionary(uniqueKeysWithValues: resources.map { ($0.id, UUID()) })
+                for resource in resources {
+                    try Task.checkCancellation()
+                    let id = ids[resource.id]!
+                    let url = stage.appendingPathComponent(id.uuidString + ".enc")
+                    let context = Self.context(header, id.uuidString)
+                    if resource.storageVersion == 2 {
+                        try VaultStream.reencrypt(source.assetURL(resource.id), to: url, size: resource.byteCount,
+                            sourceKey: sourceKey, sourceContext: Self.context(sourceHeader, resource.id.uuidString), key: key, context: context)
+                    } else { try VaultStream.encrypt(source.contents(of: resource.id), to: url, key: key, context: context) }
+                    try VaultStream.decrypt(url, to: nil, size: resource.byteCount, key: key, context: context)
+                    var copy = VaultItem(id: id, name: resource.name, contentType: resource.contentType, byteCount: resource.byteCount, added: resource.added)
+                    copy.captured = resource.captured; copy.duration = resource.duration
+                    copy.isScreenshot = resource.isScreenshot
+                    copy.latitude = resource.latitude; copy.longitude = resource.longitude
+                    copy.favorite = resource.favorite; copy.album = resource.album; copy.storageVersion = 2
+                    copy.albums = resource.albums; copy.tags = resource.tags
+                    copy.deletedAt = includingDeleted ? resource.deletedAt : nil
+                    copy.companionID = resource.companionID.flatMap { ids[$0] }; copy.companionType = resource.companionType
+                    copy.thumbnailID = resource.thumbnailID.flatMap { ids[$0] }
+                    copy.isCompanion = resource.isCompanion; copy.isThumbnail = resource.isThumbnail
+                    next.items.append(copy)
+                }
+                mapping[item.id] = ids[item.id]!
+                // Respect exclusions even when the user deliberately adds another copy.
+                if let blocked = protectedCopies[signature] {
+                    var policy = next.cloudPreferences ?? .init()
+                    for provider in blocked {
+                        policy[provider].blocked.insert(ids[item.id]!)
+                        policy[provider].selected.remove(ids[item.id]!)
+                    }
+                    next.cloudPreferences = policy
+                }
+                known[signature] = ids[item.id]!
+                added += 1
             }
-            guard next.items.count + resources.count <= VaultLimits.itemCount,
-                  next.items.reduce(0, { $0 + $1.byteCount }) + resources.reduce(0, { $0 + $1.byteCount }) < VaultLimits.libraryBytes else { throw VaultError.limit }
-            let ids = Dictionary(uniqueKeysWithValues: resources.map { ($0.id, UUID()) })
-            for resource in resources {
-                try Task.checkCancellation()
-                let id = ids[resource.id]!
-                let url = stage.appendingPathComponent(id.uuidString + ".enc")
-                let context = Self.context(header, id.uuidString)
-                if resource.storageVersion == 2 {
-                    try VaultStream.reencrypt(source.assetURL(resource.id), to: url, size: resource.byteCount,
-                        sourceKey: sourceKey, sourceContext: Self.context(sourceHeader, resource.id.uuidString), key: key, context: context)
-                } else { try VaultStream.encrypt(source.contents(of: resource.id), to: url, key: key, context: context) }
-                try VaultStream.decrypt(url, to: nil, size: resource.byteCount, key: key, context: context)
-                var copy = VaultItem(id: id, name: resource.name, contentType: resource.contentType, byteCount: resource.byteCount, added: resource.added)
-                copy.captured = resource.captured; copy.duration = resource.duration
-                copy.isScreenshot = resource.isScreenshot
-                copy.latitude = resource.latitude; copy.longitude = resource.longitude
-                copy.favorite = resource.favorite; copy.album = resource.album; copy.storageVersion = 2
-                copy.albums = resource.albums; copy.tags = resource.tags
-                copy.deletedAt = includingDeleted ? resource.deletedAt : nil
-                copy.companionID = resource.companionID.flatMap { ids[$0] }; copy.companionType = resource.companionType
-                copy.thumbnailID = resource.thumbnailID.flatMap { ids[$0] }
-                copy.isCompanion = resource.isCompanion; copy.isThumbnail = resource.isThumbnail
-                next.items.append(copy)
+            // Source permissions never opt items in. Source exclusions remain exclusions,
+            // including when an exact duplicate is already in the destination library.
+            var policies = next.cloudPreferences ?? .init()
+            let originalPolicies = try source.cloudPreferences()
+            for provider in CloudProvider.allCases {
+                for (old, new) in mapping where originalPolicies[provider].blocked.contains(old) {
+                    policies[provider].blocked.insert(new); policies[provider].selected.remove(new)
+                }
             }
-            mapping[item.id] = ids[item.id]!
-            known[signature] = ids[item.id]!
-            added += 1
+            next.cloudPreferences = policies
+            let selectedNames = Set(roots.flatMap(\.albumNames))
+            var albumPreferences = next.albumPreferences ?? [:]
+            for (name, preference) in source.manifest?.albumPreferences ?? [:] where selectedNames.contains(name) {
+                if albumPreferences[name] == nil {
+                    albumPreferences[name] = AlbumPreference(pinned: preference.pinned, coverID: preference.coverID.flatMap { mapping[$0] })
+                }
+            }
+            next.albumPreferences = albumPreferences
         }
-        // Source permissions never opt items in. Source exclusions remain exclusions,
-        // including when an exact duplicate is already in the destination library.
-        var policies = next.cloudPreferences ?? .init()
-        let originalPolicies = try source.cloudPreferences()
-        for provider in CloudProvider.allCases {
-            for (old, new) in mapping where originalPolicies[provider].blocked.contains(old) {
-                policies[provider].blocked.insert(new); policies[provider].selected.remove(new)
-            }
-        }
-        next.cloudPreferences = policies
-        let selectedNames = Set(roots.flatMap(\.albumNames))
-        var albumPreferences = next.albumPreferences ?? [:]
-        for (name, preference) in source.manifest?.albumPreferences ?? [:] where selectedNames.contains(name) {
-            if albumPreferences[name] == nil {
-                albumPreferences[name] = AlbumPreference(pinned: preference.pinned, coverID: preference.coverID.flatMap { mapping[$0] })
-            }
-        }
-        next.albumPreferences = albumPreferences
         cleanAlbumCovers(&next)
-        try policies.validate(items: next.items)
+        try next.cloudPreferences?.validate(items: next.items)
         for url in try fm.contentsOfDirectory(at: stage, includingPropertiesForKeys: nil) {
             try Task.checkCancellation()
             let destination = root.appendingPathComponent(url.lastPathComponent)
