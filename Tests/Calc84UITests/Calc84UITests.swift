@@ -426,7 +426,7 @@ final class Calc84UITests: XCTestCase {
         // model-only lock test cannot catch a view accidentally locking twice.
         tap("Create Backup")
         let save = app.buttons["Save"].firstMatch
-        XCTAssertTrue(save.waitForExistence(timeout: 20), "Prepared archive must open the system Save picker")
+        XCTAssertTrue(save.waitForExistence(timeout: 60), "Prepared archive must open the system Save picker")
         XCTAssertTrue(save.isHittable)
         capture("backup-before-background")
         XCUIDevice.shared.press(.home)

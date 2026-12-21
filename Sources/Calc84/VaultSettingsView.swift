@@ -64,7 +64,7 @@ struct RecoveryKeyHelpView: View {
                 Text("To restore your library after reinstalling, you need an encrypted backup and the recovery key or original password for that backup.")
             }
             Section("Keep your key") {
-                Text("Use the recovery key saved during this library’s setup. Starting a new library from a backup in version 0.7.0 or later gives it a new key. Earlier restored libraries keep their original key. Updates do not change existing keys.")
+                Text("Use the latest recovery key saved for this library. If you can still unlock, use Replace Recovery Key to save and verify a new backup. Starting a new library from a backup in version 0.7.0 or later gives it a new key. Earlier restored libraries keep their original key. Updates do not change existing keys.")
                 Text("The app does not keep a viewable copy of your recovery key. The old key for a source backup cannot open a newer library created with a different key.")
                 Text("Your calculator code opens this installation. It cannot decrypt a backup by itself.")
             }

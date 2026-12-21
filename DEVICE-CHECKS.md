@@ -9,7 +9,7 @@ This is a test plan. Record results per device, runtime, revision and build. Mar
 1. Use a clean simulator or spare device and a second disposable installation of the preceding build. Keep installations isolated. Verify the Home Screen, icon, permission prompts, About and installed executable use Calc84 on the candidate.
 2. In the older build, seed disposable stills, a video, paired Live Photo, document, exact duplicate, album, favorite, metadata edit, cloud exclusion and a Recently Deleted item. Set a nondefault theme and record access preferences. Keep a protected manifest of counts, file hashes, dates, offsets, albums and selections. Create an external encrypted backup and check recovery before upgrading.
 3. Upgrade that installation in place using the same identity and data container. Never uninstall first. Check locked launch, prior code, decryption, media playback, original bytes, album membership, metadata, preferences, legacy appearance migration and recovery with the earlier backup. Stop on any discrepancy. Preserve the original and copies before investigating.
-4. Repeat fresh setup on the clean device. Enter **160160** and hold **=** for half a second. Exercise cancellation, invalid confirmation and incompatible code lengths, then confirm the generated key and choose a new code. Keep the key and code off screen recordings, out of logs and separate from backups.
+4. Repeat fresh setup on the clean device. Verify **160160** cannot open setup. Tap **AC** and hold **=** for half a second. Exercise cancellation, invalid confirmation and incompatible code lengths, then confirm the generated key and choose a new code. Keep the key and code off screen recordings, out of logs and separate from backups.
 
 ## Calculator, entry and privacy
 

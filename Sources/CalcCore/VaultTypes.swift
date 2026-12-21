@@ -13,7 +13,7 @@ public enum VaultError: Error, LocalizedError {
         case .locked: return "Unlock your library again."
         case .missing: return "The encrypted file could not be found."
         case .changed: return "The library changed. Create a fresh backup."
-        case .invalidCode: return "Choose 6–12 digits, different from the starter code 160160."
+        case .invalidCode: return "Choose a personal code with 6–12 digits. The shared code is retired."
         }
     }
 }

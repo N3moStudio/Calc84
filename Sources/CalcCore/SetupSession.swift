@@ -19,7 +19,7 @@ public struct SetupSession: Sendable {
     }
     public static func calculatorCodeIssue(_ code: String, confirmation: String) -> String? {
         guard !code.isEmpty else { return "Enter a new calculator code with 6-12 digits." }
-        guard VaultCode.valid(code) else { return "Use 6-12 digits, different from 160160." }
+        guard VaultCode.valid(code) else { return "Choose a personal code with 6-12 digits. The original shared code is retired." }
         guard !confirmation.isEmpty else { return "Enter your calculator code again in Confirm calculator code." }
         guard code == confirmation else { return "The calculator codes do not match yet." }
         return nil

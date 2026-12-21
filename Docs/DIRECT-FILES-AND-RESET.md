@@ -18,7 +18,7 @@ If a particular signature/profile or file provider prevents the picker working, 
 
 ## Recovery and reset
 
-The existing calculator code opens the existing library when its device credential remains accessible. The starter entry 160160 only opens recovery/setup; it cannot reveal photos. Existing recovery-key authentication is unchanged. New codes remain 6–12 digits and cannot equal 160160.
+The existing calculator code opens the existing library when its device credential remains accessible. From build 37 the shared entry is retired. Clear the calculator with AC and hold Equals to open setup or authenticated recovery. Existing recovery-key authentication is unchanged. New codes remain 6–12 digits and cannot equal 160160.
 
 Erase and Start Over is available only while locked and idle. It requires typed ERASE and a second destructive confirmation. Erasure checks the library UUID, deletes only its app-owned directory, clears temporary files and the matching device credential, and disconnects automatic folder backup. External backups and originals are untouched. Fresh setup generates a new recovery key; the previous code/key cannot open that new vault. Confirmation prevents mistakes; it does not authenticate someone holding an unlocked phone. This is logical file deletion, not a claim of forensic secure erasure.
 

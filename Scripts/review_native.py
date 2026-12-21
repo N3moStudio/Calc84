@@ -33,7 +33,7 @@ def boot(device):
     simctl('bootstatus', device, '-b')
 
 
-def export_screens(folder, target):
+def export_screens(folder, target, approved=SCREEN_NAMES):
     """Allowlist named screenshots only. Discard all automatic and failure attachments."""
     target.mkdir(parents=True, exist_ok=True)
     hashes = {}
@@ -41,7 +41,7 @@ def export_screens(folder, target):
         for entry in record.get('attachments', []):
             suggested = entry.get('suggestedHumanReadableName', '')
             match = re.fullmatch(r'(review-[a-z-]+)(?:_[^/]*)?\.(?:png|jpe?g|heic)', suggested, re.I)
-            if not match or match[1] not in SCREEN_NAMES:
+            if not match or match[1] not in approved:
                 continue
             name = match[1]
             path = (folder / entry['exportedFileName']).resolve()
@@ -155,7 +155,7 @@ class Review:
                    '-destination', 'platform=iOS Simulator,id=' + self.device, '-derivedDataPath',
                    self.path / 'DerivedData', '-parallel-testing-enabled', 'NO',
                    'CODE_SIGN_IDENTITY=-', 'CODE_SIGNING_ALLOWED=YES']
-        if self.product != 'Calc84' or self.path != SIM:
+        if self.product != 'Calc84' or name.startswith('build-before-'):
             command.append('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CALC84_BASELINE')
         if not building:
             command.extend(['-testLanguage', 'en', '-testRegion', 'US'])
@@ -204,7 +204,7 @@ class Review:
         check_summary(summary, methods)
         verify_methods(log, methods)
         self.report['runs'][name] = len(methods)
-        if self.product == 'Calc84' and self.path == SIM:
+        if self.product == 'Calc84' and not name.startswith('seed-'):
             self.report['passed'].extend(sorted(methods))
         print(name, 'passed', len(methods), flush=True)
         if self.phase == 'compatibility' and name == 'calculator':
@@ -259,6 +259,16 @@ class Review:
         self.report.setdefault('directUpdates', {})[build] = DIRECT[build]
         print('Verified photo, movie, document, deleted item, personal code and archives from', build, flush=True)
         shutil.rmtree(old[1] / 'DerivedData')
+
+    def record_extra(self, name, result, allow):
+        folder = self.path / (name + '-raw')
+        subprocess.run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', result,
+                        '--output-path', folder], stdout=subprocess.DEVNULL, check=True)
+        approved = {'review-' + key for key in allow}
+        hashes = export_screens(folder, OUT / 'screens' / name, approved)
+        require(set(hashes) == approved, 'Missing review pictures for ' + name)
+        self.report.setdefault('extraScreens', {})[name] = hashes
+        print('Recorded', name, len(hashes), 'synthetic PNGs', flush=True)
 
     def capture(self, variant):
         for mode in ('light', 'dark'):
@@ -346,7 +356,15 @@ class Review:
         for method in sorted(remaining - keypad):
             with self.fresh():
                 simctl('addmedia', self.device, ROOT / 'AppIcon.png')
-                self.xcode(method.rsplit('/', 1)[1], {method})
+                if method.endswith('/testManualBackupAcrossBackground'):
+                    # Initialize the local Files provider before testing its export picker,
+                    # matching the setup of the full import/export journey.
+                    simctl('launch', self.device, 'com.apple.DocumentsApp')
+                    time.sleep(5)
+                result = self.xcode(method.rsplit('/', 1)[1], {method})
+                if method.endswith('/testSettingsAndRecoveryMenusReturnWithoutChangingTheLibrary'):
+                    self.record_extra('settings', result, ['folder', 'reminders', 'help', 'copies',
+                                                           'access', 'replace', 'about'])
         boot(self.device)
         simctl('spawn', self.device, 'defaults', 'write', 'com.apple.Accessibility',
                'ReduceMotionEnabled', '-bool', 'true')
@@ -371,7 +389,10 @@ class Review:
             methods.remove(HEAVY)
             self.report['highBitrate'] = 'unavailable: requires 28 GiB free'
             print('::warning::4 GiB media case unavailable, requires 28 GiB free.', flush=True)
-        self.xcode('integration', methods)
+        review_layout = {m for m in methods if '/BackupReviewLayoutTests/' in m}
+        layout = self.xcode('review-layout', review_layout)
+        self.record_extra('bloom', layout, ['bloom-default', 'bloom-manual'])
+        self.xcode('integration', methods - review_layout)
         subprocess.run([sys.executable, 'Scripts/cloud_probe.py', 'loopback'], check=True)
         self.report['loopback'] = True
         self.report['passed'].append(PROBE)
@@ -422,6 +443,7 @@ def collect(folder):
         result['phases'][phase] = data['runs']
         result['passed'].extend(data['passed'])
         result['captures'].update(data['captures'])
+        result.setdefault('extraScreens', {}).update(data.get('extraScreens', {}))
         for name in ('installed', 'baseline', 'directUpdates', 'upgraded', 'loopback', 'highBitrate', 'devices'):
             if data.get(name):
                 result[name] = data[name]

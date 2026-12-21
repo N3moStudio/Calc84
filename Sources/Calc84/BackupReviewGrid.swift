@@ -8,6 +8,7 @@ final class VerifiedBackup: Identifiable, Sendable {
     let id: UUID
     let source: ReviewSource
     let name: String
+    let shortDate: String?
     let engine: VaultEngine
     let partial: Bool
     let spare: Bool
@@ -17,6 +18,16 @@ final class VerifiedBackup: Identifiable, Sendable {
         id = token
         source = ReviewSource(id: token, root: root, credential: access)
         name = file.displayName
+        // A provider's modification date may just be the date it downloaded the file.
+        // Use a date only when the original Calc84 export name includes one.
+        let pieces = file.displayName.split(separator: "-")
+        if pieces.count >= 5, pieces.first == "Library" {
+            let date = DateFormatter()
+            date.locale = Locale(identifier: "en_US_POSIX")
+            date.calendar = Calendar(identifier: .gregorian)
+            date.dateFormat = "yyyy-MM-dd"
+            shortDate = date.date(from: pieces[1...3].joined(separator: "-"))?.formatted(.dateTime.month(.abbreviated).day())
+        } else { shortDate = nil }
         self.engine = engine
         self.partial = partial
         self.spare = spare
@@ -58,13 +69,18 @@ final class BackupBatch: ObservableObject {
         var errorDescription: String? { "This backup has no active items to import." }
     }
     func setSkipping(_ enabled: Bool) {
-        if enabled, let plan { selected = plan.limitingDuplicates(selected) }
+        if enabled, let plan {
+            selected = Set(plan.matches.compactMap { match in
+                guard !match.hasLocal, match.copies.contains(where: { selected.contains($0.id) }) else { return nil }
+                return match.copies.first?.id
+            })
+        }
         skip = enabled
     }
     func toggle(_ copy: ReviewCopy, in match: ReviewMatch) {
         guard !copy.local else { return }
         if selected.remove(copy.id) != nil { return }
-        if skip && (match.hasLocal || match.copies.contains { selected.contains($0.id) }) { return }
+        if skip && (match.hasLocal || match.copies.first?.id != copy.id) { return }
         selected.insert(copy.id)
     }
     func clear() {
@@ -83,25 +99,39 @@ struct BackupReviewGrid: View {
     @Environment(\.calc84Theme) private var theme
     @Environment(\.dynamicTypeSize) private var type
     private var accent: Color { Calc84Palette.color(.accent, theme: theme) }
-    private var columns: Int { type.isAccessibilitySize ? 2 : 4 }
+    @State private var filter = ""
+    @State private var newest = true
+    private var canvas: Color { Calc84Palette.color(.canvas, theme: theme) }
+    private var ink: Color { Calc84Palette.color(.text, theme: theme) }
+    private var muted: Color { Calc84Palette.color(.muted, theme: theme) }
 
     private struct Row: Identifiable {
         let id: String
         let date: Date?
         var groups: [ReviewMatch]
         var count: Int { groups.reduce(0) { $0 + $1.copies.count } }
+        var importing = 0
     }
-    private func rows() -> [Row] {
+    private func visible(_ match: ReviewMatch) -> Bool {
+        if filter.isEmpty { return true }
+        if filter == "Favs" { return match.copies.contains { !$0.local && $0.item.favorite == true } }
+        guard let first = match.copies.first, let kind = UTType(first.item.contentType) else { return false }
+        return kind.conforms(to: filter == "Videos" ? .movie : .image)
+    }
+    private func rows(columns: Int) -> [Row] {
         var output = [Row]()
         let calendar = Calendar.current
         var lastDay: Date?
-        for match in plan.matches {
+        var start = 0
+        for match in (newest ? plan.matches : Array(plan.matches.reversed())) where visible(match) {
             let day = calendar.startOfDay(for: match.date)
+            if day != lastDay { start = output.count }
             if let last = output.last, day == lastDay, last.count + match.copies.count <= columns {
                 output[output.count - 1].groups.append(match)
             } else {
                 output.append(Row(id: match.id, date: day == lastDay ? nil : day, groups: [match]))
             }
+            output[start].importing += match.copies.filter { batch.selected.contains($0.id) }.count
             lastDay = day
         }
         return output
@@ -109,102 +139,192 @@ struct BackupReviewGrid: View {
 
     var body: some View {
         GeometryReader { size in
-            let side = max(44, (size.size.width - 32 - CGFloat(columns - 1) * 6) / CGFloat(columns))
+            let columns = type.isAccessibilitySize ? 2 : max(4, Int(size.size.width / 124))
+            let side = max(44, (size.size.width - CGFloat(columns - 1)) / CGFloat(columns))
+            let sections = rows(columns: columns)
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
-                    ViewThatFits(in: .horizontal) {
-                        HStack { summary; Spacer(); addButton }
-                        VStack(alignment: .leading) { summary; addButton }
+                LazyVStack(alignment: .leading, spacing: 1) {
+                    filters
+                    if sections.isEmpty {
+                        ContentUnavailableView("No matching items", systemImage: "photo.on.rectangle",
+                            description: Text("Tap the selected filter to show all items."))
                     }
-                    ForEach(Array(batch.files.enumerated()), id: \.element.id) { index, file in
-                        Text("\(index + 1)  \(file.name)").font(.caption).foregroundStyle(.secondary)
-                            .lineLimit(2).truncationMode(.middle)
-                    }
-                    ForEach(rows()) { row in
+                    ForEach(sections) { row in
                         if let date = row.date {
-                            Text(date.formatted(date: .abbreviated, time: .omitted))
-                                .font(.headline).padding(.top, 4).accessibilityAddTraits(.isHeader)
+                            HStack {
+                                Text(date.formatted(date: .long, time: .omitted))
+                                    .font(.headline).accessibilityAddTraits(.isHeader)
+                                Spacer(minLength: 6)
+                                Text("\(row.importing) to import").font(.footnote).foregroundStyle(muted)
+                            }.padding(.horizontal, 14).frame(minHeight: 44)
                         }
                         if row.count > columns {
                             ScrollView(.horizontal) { strip(row, side: side) }
                         } else { strip(row, side: side) }
                     }
-                    Button("Cancel Review", role: .cancel, action: cancel).frame(minHeight: 44)
-                }.padding(.horizontal, 16).padding(.vertical, 10)
+                    Button("Cancel Review", role: .cancel, action: cancel)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                    if type.isAccessibilitySize || size.height < 300 { dock }
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !type.isAccessibilitySize && size.height >= 300 { dock }
             }
         }
-        .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 8) {
-                Toggle("Skip exact duplicates", isOn: Binding(get: { batch.skip }, set: batch.setSkipping))
-                    .font(.subheadline.weight(.semibold)).tint(accent)
-                    .accessibilityIdentifier("backup.skip")
-                if batch.selected.isEmpty {
-                    Text("Nothing selected. Turn off skipping to keep extra copies.").font(.footnote)
-                }
-                Button(batch.selected.count == 1 ? "Import 1 item" : "Import \(batch.selected.count) items", action: apply)
-                    .buttonStyle(ImportButtonStyle()).accessibilityIdentifier("backup.apply")
-                    .disabled(batch.selected.isEmpty)
-            }.padding(14)
-                .modifier(Calc84Glass(tint: .rose, shape: RoundedRectangle(cornerRadius: 26), interactive: false))
-                .padding(.horizontal, 12).padding(.bottom, 4)
+        .background(canvas.ignoresSafeArea())
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("Add another backup", systemImage: "plus", action: add)
+                        .disabled(batch.files.count >= 32)
+                    Section("In this review") {
+                        ForEach(Array(batch.files.enumerated()), id: \.element.id) { index, file in
+                            Text("\(index + 1)  \(file.name)")
+                        }
+                    }
+                } label: {
+                    Text(batch.files.count == 1 ? "1 backup" : "\(batch.files.count) backups")
+                        .font(.subheadline.bold()).frame(minHeight: 44)
+                }.accessibilityIdentifier("backup.more")
+            }
         }
     }
 
-    private var summary: some View {
-        Text(batch.files.count == 1 ? "1 backup" : "\(batch.files.count) backups")
-            .font(.title3.bold()).fixedSize(horizontal: true, vertical: false)
+    private var filters: some View {
+        let total = plan.matches.filter { visible($0) }.reduce(0) { $0 + $1.copies.filter { !$0.local }.count }
+        let count = Text(total == 1 ? "1 Snap" : "\(total) Snaps").font(.subheadline.weight(.semibold))
+        let order = Button {
+            newest.toggle()
+        } label: {
+            Image(systemName: "arrow.up.arrow.down").font(.title3).frame(width: 44, height: 44)
+        }.accessibilityLabel(newest ? "Sort oldest first" : "Sort newest first")
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                count.fixedSize(); Spacer(minLength: 0); filterButtons.fixedSize(); order
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                HStack { count; Spacer(); order }
+                ScrollView(.horizontal) { filterButtons.fixedSize() }
+            }
+        }.foregroundStyle(ink).padding(.horizontal, 14).padding(.vertical, 4)
+            .overlay(alignment: .bottom) { Rectangle().fill(ink.opacity(0.12)).frame(height: 0.5) }
     }
-    private var addButton: some View {
-        Button("Add another", systemImage: "plus", action: add)
-            .frame(minHeight: 44).accessibilityIdentifier("backup.more").disabled(batch.files.count >= 32)
+
+    private var filterButtons: some View {
+        HStack(spacing: Calc84Layout.filterSpacing) {
+            ForEach(["Photos","Videos","Favs"], id: \.self) { label in
+                let active = filter == label
+                Button { filter = active ? "" : label } label: {
+                    Text(label).font(.subheadline.weight(active ? .bold : .medium))
+                        .padding(.horizontal, 9).padding(.vertical, 6)
+                        .foregroundStyle(Calc84Palette.color(active ? .onAccent : .text, theme: theme))
+                        .background(Calc84Palette.color(active ? .accent : .surface, theme: theme), in: Capsule())
+                        .overlay { Capsule().strokeBorder(ink.opacity(active ? 0 : 0.22)) }
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(CalcKeyStyle()).accessibilityAddTraits(active ? .isSelected : [])
+            }
+        }
     }
+
+    private var dock: some View {
+        let existing = plan.matches.filter(\.hasLocal).count
+        let repeats = plan.matches.reduce(0) { $0 + max(0, $1.copies.count - 1) } - existing
+        return VStack(spacing: 6) {
+            Toggle(isOn: Binding(get: { batch.skip }, set: batch.setSkipping)) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Skip exact duplicates").font(.headline)
+                    if !batch.skip {
+                        Text("Tap each copy you want to keep.").font(.footnote).foregroundStyle(muted)
+                    } else if existing + repeats > 0 {
+                        Text("\(repeats) duplicates · \(existing) already on device")
+                            .font(.footnote).foregroundStyle(muted)
+                    }
+                }.fixedSize(horizontal: false, vertical: true)
+            }.tint(accent).frame(minHeight: 44).padding(.horizontal, 8)
+                .accessibilityIdentifier("backup.skip")
+            Button(batch.selected.count == 1 ? "Import 1 item" : "Import \(batch.selected.count) items", action: apply)
+                .buttonStyle(ImportButtonStyle()).accessibilityIdentifier("backup.apply")
+                .disabled(batch.selected.isEmpty)
+        }.padding(11)
+            .modifier(Calc84Glass(tint: .rose, shape: RoundedRectangle(cornerRadius: 30), interactive: false))
+            .padding(.horizontal, 12).padding(.vertical, 6)
+    }
+
     private func strip(_ row: Row, side: CGFloat) -> some View {
-        HStack(alignment: .top, spacing: 6) {
+        HStack(alignment: .top, spacing: 1) {
             ForEach(row.groups) { group in
-                ForEach(group.copies) { copy in
-                    tile(copy, group: group, side: side)
+                HStack(alignment: .top, spacing: 1) {
+                    ForEach(group.copies) { copy in
+                        tile(copy, group: group, side: side)
+                    }
+                }.overlay(alignment: .top) {
+                    if group.copies.count > 1 {
+                        let local = group.copies.first?.item.deletedAt == nil ? "Already in Library" : "Recently Deleted"
+                        Text(group.hasLocal ? local : "Duplicate")
+                            .font(.caption.weight(.bold)).foregroundStyle(ink)
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(canvas.opacity(0.95), in: Capsule())
+                            .padding(.top, 8).allowsHitTesting(false)
+                    }
                 }
             }
         }
     }
+
+    private func sourceName(_ file: VerifiedBackup, number: Int) -> String {
+        if let date = file.shortDate, batch.files.filter({ $0.shortDate == date }).count == 1 {
+            return date + " backup"
+        }
+        return "Backup \(number)"
+    }
+
     private func tile(_ copy: ReviewCopy, group: ReviewMatch, side: CGFloat) -> some View {
         let index = batch.files.firstIndex { $0.id == copy.id.source }
-        let source = index.map { "Backup \($0 + 1)" } ?? (copy.item.deletedAt == nil ? "Already in Library" : "Recently Deleted")
+        let source = index.map { sourceName(batch.files[$0], number: $0 + 1) } ?? "Your Library"
         let selected = copy.local || batch.selected.contains(copy.id)
-        let locked = copy.local || (batch.skip && !selected && (group.hasLocal || group.copies.contains { batch.selected.contains($0.id) }))
+        let locked = copy.local || (batch.skip && group.copies.first?.id != copy.id)
         let kind = UTType(copy.item.contentType)
         let movie = kind?.conforms(to: .movie) == true
         let media = movie || kind?.conforms(to: .image) == true
-        return VStack(alignment: .leading, spacing: 4) {
+        let height = side / 0.62
+        return VStack(alignment: .center, spacing: 0) {
             Button { batch.toggle(copy, in: group) } label: {
-                ZStack(alignment: .topTrailing) {
+                ZStack(alignment: .bottomTrailing) {
                     if media {
                         LibraryThumbnail(item: copy.item, engine: index.map { batch.files[$0].engine } ?? engine)
-                            .frame(width: side, height: side)
+                            .frame(width: side, height: height)
                     } else {
-                        Image(systemName: "doc.fill").font(.title2).frame(width: side, height: side)
+                        Image(systemName: "doc.fill").font(.title2).frame(width: side, height: height)
                             .background(Calc84Palette.color(.surface, theme: theme))
                     }
                     if movie {
-                        Image(systemName: "play.fill").font(.caption).foregroundStyle(.white)
-                            .shadow(radius: 2).padding(7).frame(width: side, height: side, alignment: .bottomLeading)
+                        Text(duration(copy.item.duration)).font(.caption.bold()).foregroundStyle(.white)
+                            .shadow(radius: 2).padding(6).frame(width: side, height: height, alignment: .bottomLeading)
                     }
-                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 21, weight: .semibold)).symbolRenderingMode(.palette)
-                        .foregroundStyle(.white, copy.local ? Color.green : accent)
-                        .background(.black.opacity(0.22), in: Circle()).shadow(radius: 2).padding(5)
-                }.clipShape(RoundedRectangle(cornerRadius: 12))
+                    if group.copies.count == 1 && copy.item.favorite == true {
+                        Image(systemName: "heart.fill").font(.subheadline).foregroundStyle(.white)
+                            .shadow(radius: 2).padding(7).frame(width: side, height: height, alignment: .topLeading)
+                    }
+                    Image(systemName: "checkmark").opacity(selected ? 1 : 0)
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.white).frame(width: 22, height: 22)
+                        .background(selected ? accent : Color.black.opacity(0.35), in: Circle())
+                        .overlay { Circle().strokeBorder(.white, lineWidth: 1) }.shadow(radius: 1).padding(9)
+                }.clipped().contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(locked)
                 .accessibilityLabel("\(copy.item.name), \(source)")
                 .accessibilityValue(copy.local ? "Kept" : selected ? "Selected" : "Not selected")
-            if !media { Text(copy.item.name).lineLimit(3).truncationMode(.middle) }
             if group.copies.count > 1 {
-                Text(source).fontWeight(.semibold)
-                if !copy.local && (group.hasLocal || group.copies.first?.id != copy.id) {
-                    Text("Duplicate").foregroundStyle(.secondary)
-                }
+                Text(source).fontWeight(selected ? .bold : .medium).foregroundStyle(copy.local ? accent : ink)
+                    .frame(minHeight: 26).multilineTextAlignment(.center)
             }
-        }.font(.caption2).frame(width: side, alignment: .leading)
+            if !media { Text(copy.item.name).lineLimit(3).truncationMode(.middle).padding(.vertical, 4) }
+        }.font(.caption).frame(width: side)
+    }
+
+    private func duration(_ value: Double?) -> String {
+        guard let value, value.isFinite, value >= 0, value < Double(Int.max) else { return "Video" }
+        return String(format: "%d:%02d", Int(value) / 60, Int(value) % 60)
     }
 }
 #endif

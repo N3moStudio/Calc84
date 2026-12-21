@@ -2,11 +2,19 @@
 
 ## Open your library
 
-On a fresh installation, enter **160160** and hold **= for half a second**. Save the generated recovery key somewhere separate from the app, confirm its last eight characters, and choose your own 6–12 digit calculator code.
+On a fresh installation, tap **AC** to clear the display and hold **= for half a second**. Save the generated recovery key somewhere separate from the app, confirm its last eight characters, and choose your own 6–12 digit calculator code.
 
-For normal access, type your own code and hold **=**. A short press evaluates the number. Holding an already evaluated result cannot unlock the library. Retype the code. The starter code opens setup/recovery only and never decrypts an existing library.
+For normal access, type your own code and hold **=**. A short press evaluates the number. Holding an already evaluated result cannot unlock the library. Retype the code. The former shared code no longer works, including on installations that once opted in. With a clear display, holding **=** opens recovery for an existing library. Recovery requires its recovery key or legacy password and a new personal code.
 
 Install updates into the same app identity/data container. A normal update keeps the library and its keys. If access is lost, recovery requires the matching recovery key. Erase and Start Over is a separately confirmed destructive action. It does not recover forgotten keys or old photos.
+
+If your previous installation only opens with the former shared code, set a working personal code there before updating. Lock and test it first. Keep the original installation if you cannot unlock it.
+
+## Replace a lost recovery key while you can still unlock
+
+Open **Settings → Privacy & Access → Replace Recovery Key**. Save the new key separately, confirm its last eight characters and enter your personal calculator code. Choose a private folder outside Calc84. For an offline copy, choose On My iPhone. Leave the app open while it tests a restore and checks the saved file. A cancelled operation can leave an additional backup in Files. Keep its key, too.
+
+Every earlier backup still needs its original key. Replacement changes the key protecting the current library and future backups. It does not revoke copies already held by someone else or recover missing files. The original password-only library format does not support this in-place change.
 
 ## Add photos, videos and files
 
@@ -31,15 +39,19 @@ The indexed archive stores encrypted resources with two authenticated recovery c
 
 ## Import another backup
 
-Open **Settings → Backups → Import Backup** or **+ → From a Backup**. Tap **Import** and choose the archive in Files. Enter its original recovery key and tap **Review Backup**. Review the item count and names. Tap **Add to Library** to merge, or **Cancel Review** to leave the library as it was. A backup selected through **+ → Import from Files** opens the same review.
+Open **Settings → Backups → Import Backup** or **+ → From a Backup**. Choose one or several files. For each, enter its own key and tap **Review Backup**. The backup count menu lets you add another file. A cancelled picker or wrong key leaves earlier verified selections in place. Closing the review, locking Calc84 or leaving the app clears the temporary review. Your source files stay in Files.
 
-The current library is preserved. Added items are encrypted under its current key. Exact duplicate originals are skipped. Source Never Upload exclusions carry over. Newly created libraries, including setup from backups, receive a new key which must be saved separately. Every older archive still needs the key that belongs to it.
+Review all active items by date. Photos, Videos and Favs only change what is visible. The import count includes selected items outside the current filter. **Skip exact duplicates** keeps the existing local copy or one copy across the selected backups. The local copy never counts as a new import. A match in Recently Deleted stays there. To choose extra copies, turn off skipping and tap the specific thumbnails. Turning off the switch alone adds nothing.
+
+Tap **Import** with the selected count. The batch is added under your current key. Existing content stays in place. Source Never Upload exclusions carry over. Creating a new library from backups is separate. It requires a new key and personal code.
 
 If a new-format backup is damaged, **Recover Intact Files** checks for whole authenticated originals. Re-enter the source key and review the counts before choosing **Import Intact Items**. This is explicitly partial recovery. Missing or damaged media cannot be recreated. The source backup stays unchanged. If an intact spare catalog restores the whole library, create a fresh backup afterward.
 
 Removing a copy received by an older version leaves the original in Files. If Files cannot grant access to an online archive, download a local copy and select it from inside Calc84. Use **Connected Folder** to choose a persistent backup location.
 
 ## Cloud copies
+
+With a provider approved for backup, a white dot means there is no verified copy on an approved account. A spinner marks the current transfer. A verified copy on at least one approved account has no marker. Without an approved account all markers are hidden. Check item details for each provider’s status and Never Upload setting.
 
 Open **Settings → Cloud Copies**, choose MEGA or Koofr, and configure manual selection or automatic eligible items. **Never Upload** excludes selected items for that provider. Sign in, review the account and choose **Allow Backups** before uploading. See [the cloud guide](Docs/CLOUD-BACKUP.md).
 

@@ -94,6 +94,34 @@ final class DeviceAccessTests: XCTestCase {
         } catch is DeviceAccess.RetryDelay {}
     }
 
+    func testReplacementRejectsWrongCodeAndDestinationInsideApp() async throws {
+        let engine = VaultEngine(root: root.appendingPathComponent("library"))
+        let old = VaultCode.generateRecovery()
+        _ = try await engine.create(password: old)
+        let bytes = Data("unchanged original".utf8)
+        let items = try await engine.add(data: bytes, name: "note.txt", contentType: "public.plain-text")
+        let item = try XCTUnwrap(items.first)
+        try await access.enroll(code: personalCode, credential: engine.credential())
+        await engine.lock()
+        let model = VaultModel(engine: engine, deviceAccess: access)
+        let entered = await model.enter(code: personalCode)
+        XCTAssertTrue(entered)
+        for code in ["654321", VaultCode.starter, personalCode] {
+            do {
+                _ = try await model.replaceRecoveryKey(code: code, recovery: VaultCode.generateRecovery(),
+                                                       in: BackupSelection(root))
+                XCTFail("Must not publish a new header")
+            } catch {}
+            XCTAssertFalse(model.busy)
+            XCTAssertTrue(model.unlocked)
+            let copy = try await engine.contents(id: item.id)
+            XCTAssertEqual(copy, bytes)
+        }
+        let reloaded = try await engine.unlock(password: old)
+        XCTAssertEqual(reloaded, items)
+        model.lock()
+    }
+
     func testRetiredCodeCannotEnrollAndEmptyHoldCannotUnlock() async throws {
         let engine = VaultEngine(root: root.appendingPathComponent("library"))
         _ = try await engine.create(password: "disposable access recovery key")

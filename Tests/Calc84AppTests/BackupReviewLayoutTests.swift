@@ -1,0 +1,94 @@
+import XCTest
+import SwiftUI
+import UIKit
+import CalcCore
+@testable import Calc84
+
+/// Only this test window is drawn. All items are synthetic and the view has no key fields.
+@MainActor
+final class BackupReviewLayoutTests: XCTestCase {
+    private func picture(_ n: Int) -> Data {
+        let size = CGSize(width: 100, height: 160)
+        return UIGraphicsImageRenderer(size: size).pngData { context in
+            let hue = CGFloat(n % 9) / 10
+            UIColor(hue: hue, saturation: 0.48, brightness: 0.8, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            UIColor.systemYellow.setFill()
+            context.cgContext.fillEllipse(in: CGRect(x: 15, y: 30 + n, width: 28, height: 28))
+            for layer in 0...2 {
+                UIColor(hue: hue, saturation: 0.65, brightness: 0.50 - CGFloat(layer) * 0.12, alpha: 1).setFill()
+                let path = UIBezierPath()
+                path.move(to: CGPoint(x: 0, y: 160))
+                for column in 0...5 {
+                    path.addLine(to: CGPoint(x: column * 20, y: 65 + layer * 19 + (column * 19 + n * 7) % 25))
+                }
+                path.addLine(to: CGPoint(x: 100, y: 160))
+                path.close(); path.fill()
+            }
+        }
+    }
+
+    func testReviewWithRealEncryptedThumbnailsAndDuplicateSelection() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let batch = BackupBatch()
+        let engine = VaultEngine(root: root.appendingPathComponent("current"))
+        _ = try await engine.create(password: VaultCode.generateRecovery())
+        let images = (0..<16).map { picture($0) }
+        for index in [1,12] {
+            _ = try await engine.add(data: images[index], name: "local.png", contentType: "public.png")
+        }
+        for (number, values) in [[0,1,2,3,4,5,6,7],[0,8,9,10,11,12],[8,9,11,13,14,15]].enumerated() {
+            let library = VaultRepository(root: root.appendingPathComponent("source\(number)"))
+            let key = VaultCode.generateRecovery()
+            try library.create(password: key)
+            for index in values {
+                let day = index < 5 ? 0 : 86400
+                let item = try library.add(data: images[index], name: "sample\(index).png", contentType: "public.png",
+                    details: .init(captured: Date(timeIntervalSince1970: Double(1781265600 - day - index))))
+                if index == 3 { try library.update(id: item.id, favorite: true) }
+            }
+            let file = root.appendingPathComponent("Library-2026-06-\(13 + number)-120000-test.calc84backup")
+            try library.exportBackup(to: file)
+            let selection = BackupSelection(file)
+            let review = BackupReviewModel()
+            review.prepare(selection, key: key)
+            for _ in 0..<1000 where review.working { try await Task.sleep(nanoseconds: 30_000_000) }
+            let verified = try XCTUnwrap(review.takeVerified(file: selection))
+            try await batch.append(verified, to: engine)
+        }
+        let plan = try XCTUnwrap(batch.plan)
+        XCTAssertEqual(plan.incoming.count, 20)
+        XCTAssertEqual(batch.selected.count, 14)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let content = NavigationStack {
+            BackupReviewGrid(batch: batch, plan: plan, engine: engine, add: {}, apply: {}, cancel: {})
+                .navigationTitle("Review Import").navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") {} } }
+        }.modifier(AppearanceRoot())
+        let host = UIHostingController(rootView: content)
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil; batch.clear() }
+        for mode in ["default", "manual"] {
+            if mode == "manual" {
+                batch.setSkipping(false)
+                let pair = try XCTUnwrap(plan.matches.first { !$0.hasLocal && $0.copies.count == 2 })
+                batch.toggle(try XCTUnwrap(pair.copies.last), in: pair)
+                XCTAssertEqual(batch.selected.count, 15)
+            }
+            try await Task.sleep(nanoseconds: 1_200_000_000)
+            host.view.layoutIfNeeded()
+            XCTAssertGreaterThan(window.bounds.width, 250)
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = "review-bloom-" + mode
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+}

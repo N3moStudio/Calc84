@@ -124,7 +124,7 @@ struct OfflineTransferView: View {
                     Text("Save and confirm the new recovery key, set a calculator code and tap Create Library from Backups. The received file still uses its original key.")
                 }
                 DisclosureGroup("Adding to an existing library") {
-                    Text("Open Settings → Backups → Import Backup. Choose the file, enter its original key and tap Review Backup. Add to Library merges active items and keeps your current key.")
+                    Text("Open Settings → Backups → Import Backup. Choose the file, enter its original key and tap Review Backup. Review the selected items, then tap Import. Your current key stays the same.")
                 }
             }
             Section("Already received the file here?") {

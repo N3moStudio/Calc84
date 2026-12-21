@@ -121,7 +121,7 @@ struct BackupImportView: View {
             } else if batch.checking || vault.importing {
                 VStack(spacing: 14) {
                     ProgressView(batch.checking ? "Comparing original files…" : "Importing selected items…")
-                    if vault.importing { Button("Cancel Import") { vault.cancelImport() } }
+                    if vault.importing { Text("Keep Calc84 open until the import finishes.").font(.footnote) }
                 }
             } else if let plan = batch.plan, input.backup == nil, !input.working, input.error == nil {
                 BackupReviewGrid(batch: batch, plan: plan, engine: vault.engine,
