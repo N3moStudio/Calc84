@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Calc84 Four keys">
+  <title>Calc84 · Four keys</title>
+  <path fill="#ff612e" d="M0 0H1024V1024H0Z"/>
+  <g fill="#fff6e8">
+    <path d="M180 305a125 125 0 0 1 125-125h128a48 48 0 0 1 48 48v253H228a48 48 0 0 1-48-48Z"/>
+    <path d="M844 305a125 125 0 0 0-125-125H591a48 48 0 0 0-48 48v253h253a48 48 0 0 0 48-48Z"/>
+    <path d="M180 719a125 125 0 0 0 125 125h128a48 48 0 0 0 48-48V543H228a48 48 0 0 0-48 48Z"/>
+  </g>
+  <circle cx="693.5" cy="693.5" r="150.5" fill="#2a1921"/>
+  <path d="M632 651h123m-123 85h123" fill="none" stroke="#ffefdf" stroke-width="42" stroke-linecap="round"/>
+</svg>

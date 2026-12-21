@@ -12,6 +12,27 @@ from review_native import PHOTO, MOTION, JOURNEY, export_screens
 
 
 class ReviewTests(unittest.TestCase):
+    def test_icon_catalog_contains_all_exports(self):
+        from home_icons import catalog, SOURCES, PRIMARY, ALTERNATES, validate
+        with tempfile.TemporaryDirectory() as tmp:
+            root = catalog(Path(tmp))
+            self.assertEqual({p.stem for p in root.glob("*.appiconset")}, set(SOURCES))
+            for name, path in SOURCES.items():
+                group = root/(name + ".appiconset")
+                image, = json.loads((group/"Contents.json").read_text())["images"]
+                self.assertEqual(image["size"], "1024x1024")
+                self.assertEqual((group/image["filename"]).read_bytes(), path.read_bytes())
+        entry = lambda key: dict(CFBundleIconName=key)
+        icons = dict(CFBundlePrimaryIcon=entry(PRIMARY),
+                     CFBundleAlternateIcons={k:entry(k) for k in ALTERNATES})
+        metadata = {"CFBundleIcons":icons, "CFBundleIcons~ipad":icons}
+        validate(metadata, {"Assets.car"}, True)
+        with self.assertRaises(AssertionError):
+            validate(metadata, set(), True)
+        del icons["CFBundleAlternateIcons"]["Classic"]
+        with self.assertRaises(AssertionError):
+            validate(metadata, {"Assets.car"}, True)
+
     def test_expected_targets(self):
         app, ui = expected(APP), expected(UI)
         self.assertTrue(expected('CalcCoreTests'))

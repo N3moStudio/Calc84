@@ -5,6 +5,7 @@
 | --- | --- |
 | Unlocked Library → Settings | Appearance first. Search matches only fixed destination names, theme names and related terms, including provider names and recovery actions. The existing Lock & Return action stays available. |
 | Appearance → Text & spacing | Seven levels saved in the app's personal.studio.interfaceSize.v1 key. Ultra compact is the initial value. Reset to Standard only changes size. |
+| Appearance → App Icon | Division is primary. Folded 84, Four Keys, C Equals, Twin Bars, Split 84 and Original 84 are alternate icons. Both the calculator and Library route use the system selection. |
 | Appearance → Theme | Keep all seven choices and add Sand, Alpine and Petal. Keep Bloom as default. Reset Appearance keeps its original theme-only behavior. |
 | Backups & privacy | Backups, Cloud Copies and Privacy & Access retain all of their pushed pages and checks. |
 | Library | Largest Items and Storage Optimizer stay connected to the vault and its busy state. |

@@ -10,6 +10,7 @@ import argparse
 import plistlib
 import shutil
 import subprocess
+from home_icons import catalog, ALTERNATES, PRIMARY
 
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
@@ -95,6 +96,16 @@ spec = {'name': 'Calc84Simulator', 'options': {'deploymentTarget': {'iOS': '17.0
                                      'GENERATE_INFOPLIST_FILE': 'YES', 'TEST_TARGET_NAME': 'Calc84'}}}},
         'schemes': {'Calc84': {'build': {'targets': {'Calc84': 'all', 'FilesSampleExporter': ['test'], 'Calc84UITests': ['test'], 'Calc84AppTests': ['test']}},
                     'test': {'targets': ['Calc84AppTests', 'Calc84UITests'], 'gatherCoverageData': False}}}}
+# Build the same icon sets that the device package compiles with actool.
+target = spec['targets']['Calc84']
+target['sources'].append({'path': str(catalog(output)), 'buildPhase': 'resources'})
+target['settings']['base'].update(ASSETCATALOG_COMPILER_APPICON_NAME=PRIMARY,
+                                  ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES=' '.join(ALTERNATES))
+# Use the same synthetic picker fixture as the old app independently of its Home Screen icon.
+fixture = output / 'Picker' / 'AppIcon.png'
+fixture.parent.mkdir()
+shutil.copyfile(root / 'Icons/Classic.png', fixture)
+spec['targets']['Calc84UITests']['sources'][-1]['path'] = str(fixture)
 if options.variant == 'B':
     # Isolate the comparison style to simulator builds only.
     spec['targets']['Calc84']['settings']['base']['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) CALC84_REVIEW_B'

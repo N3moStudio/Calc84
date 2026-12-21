@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1254 1254">
+  <path fill="#3909F4" d="M0 0H1254V1254H0Z"/>
+  <defs>
+    <linearGradient id="end" x1="0" y1="1" x2="1" y2="0">
+      <stop stop-color="#b0bafa"/><stop offset="1" stop-color="#98a6fc"/>
+    </linearGradient>
+    <linearGradient id="fold"><stop stop-color="#e4d5fd"/><stop offset="1" stop-color="#c9b6fc"/></linearGradient>
+    <path id="dot" d="M570 211Q615 170 660 211L746 297Q785 339 746 382L658 470Q615 509 572 470L484 382Q445 339 484 297Z"/>
+  </defs>
+  <g fill="white">
+    <use href="#dot"/>
+    <use href="#dot" transform="translate(12 589)"/>
+  </g>
+  <path fill="url(#end)" d="M231 743Q231 689 280 670L944 400Q973 390 999 407Q1023 423 1023 460V530Q1023 579 990 591L304 869Q273 881 249 862Q231 849 231 819Z"/>
+  <path fill="url(#fold)" d="M800 668L876 542L994 589Z"/>
+  <path fill="#fff" d="M235 719Q245 683 283 669L888 423V543Q888 627 807 664L430 817Q412 815 384 800Z"/>
+</svg>

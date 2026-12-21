@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1254 1254">
+  <path fill="#BF003A" d="M0 0H1254V1254H0Z"/>
+  <defs>
+    <linearGradient id="blush" x2=".85" y2="1"><stop stop-color="#ffa9ca"/><stop offset="1" stop-color="#ffbad1"/></linearGradient>
+  </defs>
+  <g fill="#fffaf1" fill-rule="evenodd">
+    <path d="M365 355H648L705 440L673 562L596 634L654 715L629 806L529 899H228L169 817L202 686L276 626L233 562L263 447ZM392 465L364 561H548L571 465ZM333 684L309 780H491L516 684Z"/>
+    <path d="M613 655L923 355H1080L1017 626H1086L1058 742H990L946 899H814L852 742H647ZM780 626H901L936 469Z"/>
+  </g>
+  <path fill="url(#blush)" d="M202 686L364 560L673 562L596 634L524 686ZM647 742L780 625H1086L1058 742Z"/>
+</svg>

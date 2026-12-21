@@ -1,6 +1,6 @@
 # Calc84 identity and compatibility
 
-The candidate uses **Calc84** for the product, display name, app, modules, tests and support links. The original two-tone 84 mark uses rounded counters and a hand-built four on ink. Run `python3 Scripts/create_icon.py --check` to verify both sizes. The artwork and website are pending owner review.
+The candidate uses **Calc84** for the product, display name, app, modules, tests and support links. Division is the primary icon in build 38. Settings → Appearance → App Icon also offers Folded 84, Four Keys, C Equals, Twin Bars, Split 84 and Original 84. The last choice preserves the prior mint and navy artwork unchanged. Run `python3 Scripts/create_icon.py --check` to verify the artwork and its previews. The website remains separate.
 
 The visible product is independent of its stored identity. Keep `studio.n3mo.calc84`, entitlements, existing Keychain names, app data container, original preference keys, backup inbox paths, recovery contexts and the cloud prefix `c84/v1/` unchanged. Existing backups still require their original keys. Select an older file in Files or use the independent recovery utility. The file probe relies on actual archive contents. A changed suffix alone neither upgrades nor authenticates an archive.
 

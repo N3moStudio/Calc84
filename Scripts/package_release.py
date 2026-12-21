@@ -8,6 +8,7 @@ import shutil
 import struct
 import zipfile
 from review_gates import check_native
+from home_icons import ALTERNATES, validate as validate_icons
 from verify_release import ROOT, source_manifest, sha
 
 def packed_version(value):
@@ -30,7 +31,7 @@ def main():
     check_native(result['nativeReview'])
     for group in ('coreTests', 'independentRecoveryTests'):
         assert result[group]['passed'] > 0 and not result[group].get('skipped') and not result[group]['failed']
-    for name in ('core-tests','recovery-tests','ios-build','brand-check'):
+    for name in ('core-tests','recovery-tests','ios-build','icon-catalog','brand-check'):
         assert result['steps'][name]['exitCode']==0, name
         assert sha(evidence.parent/(name+'.log'))==result['steps'][name]['logSHA256'], name
     brand=json.loads((ROOT/'Brand.json').read_text())
@@ -53,6 +54,12 @@ def main():
         assert any(n.endswith('PrivacyInfo.xcprivacy') for n in archive.namelist()), 'Privacy manifest absent'
         assert info['CFBundleIconFile']=='AppIcon'
         assert archive.read(app+'AppIcon.png')==(ROOT/'AppIcon.png').read_bytes(), 'Home Screen icon differs from approved export'
+        validate_icons(info, {n[len(app):] for n in archive.namelist() if n.startswith(app)},
+                       result['buildEnvironment']['host']=='Darwin')
+        for icon in ALTERNATES:
+            preview='/Resources/Icons/'+icon+'.png'
+            icon_files=[n for n in archive.namelist() if n.endswith(preview)]
+            assert len(icon_files)==1 and archive.read(icon_files[0])==(ROOT/('Sources/Calc84'+preview)).read_bytes()
         identity_icons=[n for n in archive.namelist() if n.endswith('/Resources/Calc84Icon.png')]
         assert len(identity_icons)==1, 'Expected one packaged Calc84 identity icon'
         assert archive.read(identity_icons[0])==(ROOT/'Sources/Calc84/Resources/Calc84Icon.png').read_bytes()

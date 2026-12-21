@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Calc84 Twin bars">
+  <title>Calc84 · Twin bars</title>
+  <path fill="#161330" d="M0 0H1024V1024H0Z"/>
+  <g transform="translate(-8)">
+    <path d="M692 281A286 286 0 1 0 692 743" fill="none" stroke="#faf6ff" stroke-width="135" stroke-linecap="round"/>
+    <path d="M481 389H887L829 486H423Z" fill="#c1adff"/>
+    <path d="M481 538H887L829 635H423Z" fill="#aa89ff"/>
+  </g>
+</svg>

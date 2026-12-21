@@ -1,4 +1,4 @@
-"""Rebuild the two original, opaque Calc84 sRGB icons. Requires Node.js 20+."""
+"""Verify the icon suite, or export it with Node.js 20+ and @resvg/resvg-js 2.6.2."""
 from pathlib import Path
 import argparse
 import subprocess

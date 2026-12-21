@@ -26,7 +26,7 @@ def sha(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 def source_manifest():
-    paths = [p for directory in ('Sources', 'Tests', 'Scripts') for p in (ROOT / directory).rglob('*')
+    paths = [p for directory in ('Sources', 'Tests', 'Scripts', 'Icons') for p in (ROOT / directory).rglob('*')
              if p.is_file() and '__pycache__' not in p.parts]
     paths += [ROOT / p for p in ('Package.swift','xtool.yml','AppIcon.png','Brand.json')]
     paths += [ROOT / p for p in ('LICENSE', 'NOTICE.md', 'Docs/LEGACY-MIT-LICENSE.txt',
@@ -114,6 +114,7 @@ def main():
         brand = json.loads((ROOT/'Brand.json').read_text())
         ipa = ROOT/'xtool'/(brand['productName']+'.ipa')
         if not ipa.is_file(): raise SystemExit('Native build did not produce the expected IPA')
+        step('icon-catalog',[sys.executable,str(ROOT/'Scripts/home_icons.py'),str(ipa)])
         step('brand-check',[sys.executable,str(ROOT/'Scripts/check_brand.py'),'--ipa',str(ipa)])
         info['ipaSHA256'] = sha(ipa)
     if source_manifest() != before: raise SystemExit('Source changed during verification; run again with stable source')

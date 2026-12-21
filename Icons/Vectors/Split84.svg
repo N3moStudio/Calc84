@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Calc84 Split 84">
+  <title>Calc84 · Split 84</title>
+  <path fill="#10283b" d="M0 0H1024V1024H0Z"/>
+  <g transform="translate(512 512) skewX(-7) translate(-493 -512)">
+    <path fill="#ecfff9" fill-rule="evenodd" d="M304 227c110 0 177 58 177 151 0 55-26 99-69 121 50 20 81 67 81 128 0 107-74 170-189 170S115 734 115 627c0-61 31-108 81-128-43-22-69-66-69-121 0-93 67-151 177-151Zm0 108a62 62 0 1 0 0 124 62 62 0 0 0 0-124Zm0 226a65 65 0 1 0 0 130 65 65 0 0 0 0-130Z"/>
+    <path fill="#5de4d8" d="M694 241H822L640 550H714V472L826 307V550H891V654H826V783H714V654H523V548Z"/>
+    <path fill="#28b6b2" d="M714 654h112v43l-112 36Z"/>
+  </g>
+</svg>

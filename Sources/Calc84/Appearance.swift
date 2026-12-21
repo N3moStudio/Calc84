@@ -144,6 +144,7 @@ struct AppearanceSettingsView: View {
         ThemedList {
             StudioSizeSection(surface: Calc84Palette.color(.surface, theme: selectedTheme),
                               symbolColor: Calc84Palette.color(.secondary, theme: selectedTheme))
+            Section { HomeIconLink() }
             Section {
                 LazyVGrid(columns: columns, spacing: 12) {
                     ForEach(Calc84Theme.allCases) { choice in

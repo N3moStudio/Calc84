@@ -1,16 +1,11 @@
 #if os(iOS)
 import SwiftUI
 
+@MainActor
 struct Calc84Artwork: View {
-    private static let image: UIImage? = {
-        guard let url = Bundle.module.url(forResource: "Calc84Icon", withExtension: "png", subdirectory: "Resources") else { return nil }
-        return UIImage(contentsOfFile: url.path)
-    }()
+    @ObservedObject private var icons = HomeIconSelection.shared
     var body: some View {
-        if let image = Self.image {
-            Image(uiImage: image).resizable().scaledToFit()
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-        }
+        IconPreview(icon: icons.selected).onAppear { icons.refresh() }
     }
 }
 struct Calc84Identity: View {

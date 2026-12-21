@@ -10,8 +10,9 @@ struct VaultSettingsView: View {
 
     var body: some View {
         let query = StudioQuery(search)
+        let icons = HomeIcon.allCases.map(\.title).joined(separator: " ")
         let themes = Calc84Theme.allCases.map(\.title).joined(separator: " ")
-        let look = query.matches("Appearance theme text spacing interface size ultra extra compact small standard large largest font color \(themes)")
+        let look = query.matches("Appearance theme text spacing interface size ultra extra compact small standard large largest font color app icon \(icons) \(themes)")
         let backups = query.matches("Backups import export restore folder reminder recovery transfer AirDrop check status")
         let cloud = query.matches("Cloud Copies backups MEGA Koofr sync")
         let privacy = query.matches("Privacy & Access change calculator code replace recovery key photo indexing lock security")

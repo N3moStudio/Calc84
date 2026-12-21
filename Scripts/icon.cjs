@@ -33,7 +33,7 @@ const render = (size)=>{
  }
  return buf
 };
-const png = (n,data)=>{
+const png = (n,data,compress=false)=>{
  const big=n=>[n>>>24,(n>>>16)&255,(n>>>8)&255,n&255];
  const crc=(d)=>{let c=-1;for(const b of d){c^=b;for(let i=0;i<8;i++)c=(c>>>1)^((c&1)?0xedb88320:0)}return (~c)>>>0};
  const chunk=(t,d)=>{let body=[...t].map(c=>c.charCodeAt(0)).concat([...d]);return big(d.length).concat(body,big(crc(body)))};
@@ -51,12 +51,50 @@ const png = (n,data)=>{
    put(reverse(2,5),5);i+=m
  }
  lit(256);if(bits)z.push(acc&255);let a=1,b=0;for(let d of data){a=(a+d)%65521;b=(b+a)%65521}z=z.concat(big((b<<16)|a))
+ if (compress) z = require('node:zlib').deflateSync(data, { level: 9 });
  return new Uint8Array([137,80,78,71,13,10,26,10].concat(chunk('IHDR',[...big(n),...big(n),8,2,0,0,0]),chunk('sRGB',[0]),chunk('IDAT',z),chunk('IEND',[])))
 };
-for (const [n,name] of [[1024, 'AppIcon.png'], [256,'Sources/Calc84/Resources/Calc84Icon.png']]) {
+for (const [n,name] of [[1024, 'Icons/Classic.png'], [256,'Sources/Calc84/Resources/Icons/Classic.png']]) {
     const target = path.join(__dirname, '..', name);
     const data = png(n, render(n));
     if (process.argv.includes('--check')) {
         if (!fs.readFileSync(target).equals(data)) throw Error('Regenerate ' + name);
     } else fs.writeFileSync(target, data);
 }
+
+// The approved PNGs are tracked so CI verification and building have no renderer dependency.
+// Only developers intentionally regenerating the exports need @resvg/resvg-js 2.6.2.
+const root=path.join(__dirname, '..');
+const check=process.argv.includes('--check');
+const manifestPath=path.join(root,'Icons','checksums.json');
+const known=check ? JSON.parse(fs.readFileSync(manifestPath,'utf8')) : {};
+const hashes={};
+function record(file) {
+    const data=fs.readFileSync(path.join(root,file));
+    hashes[file]=require('node:crypto').createHash('sha256').update(data).digest('hex');
+    if(check && known[file] !== hashes[file]) throw Error('Review changed artwork: '+file);
+    return data;
+}
+for(const icon of ['Division','Folded84','FourKeys','CEquals','TwinBars','Split84']) {
+    const svg=record('Icons/Vectors/'+icon+'.svg');
+    for(const n of [1024,256]) {
+        const file=icon==='Division'
+            ? (n===1024 ? 'AppIcon.png' : 'Sources/Calc84/Resources/Calc84Icon.png')
+            : (n===1024 ? 'Icons/' : 'Sources/Calc84/Resources/Icons/')+icon+'.png';
+        if (!check) {
+            const {Resvg}=require('@resvg/resvg-js');
+            const pixels=new Resvg(svg,{fitTo:{mode:'width',value:n}}).render().pixels;
+            const rgb=new Uint8Array(n*(3*n+1));
+            for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+                const src=(y*n+x)*4, dst=y*(3*n+1)+1+x*3;
+                if(pixels[src+3]!==255) throw Error('Transparent pixel in '+icon);
+                for(let channel=0;channel<3;channel++) rgb[dst+channel]=pixels[src+channel];
+            }
+            fs.writeFileSync(path.join(root,file),png(n,rgb,true));
+        }
+        const data=record(file);
+        if(data.readUInt32BE(16)!==n || data.readUInt32BE(20)!==n || data[25]!==2)
+            throw Error('Expected an opaque RGB export: '+file);
+    }
+}
+if(!check) fs.writeFileSync(manifestPath,JSON.stringify(hashes,null,2)+'\n');

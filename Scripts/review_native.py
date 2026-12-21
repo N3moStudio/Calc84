@@ -107,7 +107,7 @@ def baseline_project(build=None):
     require(original_generator.count('AppIcon.png') == 1 and
             'AppIcon.png' in original_generator.split("bundle.ui-testing", 1)[-1],
             'Unexpected baseline fixture placement')
-    shutil.copyfile(ROOT / 'AppIcon.png', old / 'AppIcon.png')
+    shutil.copyfile(ROOT / 'Icons/Classic.png', old / 'AppIcon.png')
     # Use the same test-only Photos adapter for both generations. The app, data
     # model and encrypted container are the original files at the pinned commit.
     directory = old / 'Tests' / (product + 'UITests')
@@ -286,8 +286,7 @@ class Review:
             name = variant + '-' + mode
             with self.fresh():
                 simctl('ui', self.device, 'appearance', mode)
-                source = ROOT / '.build/before' if variant == 'before' else ROOT
-                simctl('addmedia', self.device, source / 'AppIcon.png')
+                simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
                 result = self.xcode(name, {REVIEW.replace(UI, self.product + 'UITests')})
                 folder = self.path / (name + '-raw')
                 subprocess.run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', result,
@@ -352,7 +351,7 @@ class Review:
 
     def journey(self):
         simctl('launch', self.device, 'com.apple.DocumentsApp')
-        simctl('addmedia', self.device, ROOT / 'AppIcon.png')
+        simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
         simctl('install', self.device, self.product_path('FilesSampleExporter'))
         self.xcode('journey', {JOURNEY})
 
@@ -366,13 +365,15 @@ class Review:
             self.xcode('calculator', keypad)
         for method in sorted(remaining - keypad):
             with self.fresh():
-                simctl('addmedia', self.device, ROOT / 'AppIcon.png')
+                simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
                 if method.endswith('/testManualBackupAcrossBackground'):
                     # Initialize the local Files provider before testing its export picker,
                     # matching the setup of the full import/export journey.
                     simctl('launch', self.device, 'com.apple.DocumentsApp')
                     time.sleep(5)
                 result = self.xcode(method.rsplit('/', 1)[1], {method})
+                if method.endswith('/testStudioIconSelectionAndRelaunch'):
+                    self.record_extra('icons', result, ['icons'])
                 if method.endswith('/testStudioSizeThemesAndRelaunch'):
                     self.record_extra('studio', result, ['size-ultra', 'size-standard', 'size-largest',
                                                          'sand', 'alpine', 'petal'])
@@ -393,7 +394,7 @@ class Review:
         self.xcode('motion', accessibility | {MOTION}, motion=True)
 
     def media(self):
-        simctl('addmedia', self.device, ROOT / 'AppIcon.png')
+        simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
         self.xcode('photo-access', {PHOTO})
         methods = {m for m in expected(APP) - {PROBE, SEED}
                    if '/NativeSelectionAccessibilityTests/' not in m}

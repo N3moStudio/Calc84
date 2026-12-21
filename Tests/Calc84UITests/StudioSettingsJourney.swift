@@ -93,6 +93,53 @@ extension Calc84UITests {
         XCTAssertTrue(scrollToTheme("Bloom").isSelected)
     }
 
+    func testStudioIconSelectionAndRelaunch() {
+        func picker() {
+            app.launch()
+            openCalculatorAppearance()
+            let link = app.buttons["appearance.appIcon"].firstMatch
+            XCTAssertTrue(link.waitForExistence(timeout: 10))
+            link.tap()
+            XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 10))
+        }
+        func choose(_ name: String) {
+            let row = app.buttons["icon." + name].firstMatch
+            reveal(row)
+            XCTAssertTrue(row.isEnabled)
+            row.tap()
+            // UIKit may display its change notification in either process.
+            let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            for host in [app, board] {
+                let alert = host.alerts.firstMatch
+                if alert.waitForExistence(timeout: 2) {
+                    XCTAssertFalse(alert.label.contains("Couldn’t Change"))
+                    let ok = alert.buttons["OK"].firstMatch
+                    if ok.exists { ok.tap() }
+                }
+            }
+            XCTAssertTrue(row.isSelected, name)
+        }
+        picker()
+        let division = app.buttons["icon.Division"].firstMatch
+        XCTAssertTrue(division.waitForExistence(timeout: 8))
+        XCTAssertTrue(division.isSelected)
+        capture("review-icons")
+        XCTAssertTrue(division.isEnabled, "Simulator does not support alternate icons")
+        for name in ["Folded84", "FourKeys", "CEquals", "TwinBars", "Split84", "Classic"] {
+            choose(name)
+        }
+        app.terminate()
+        picker()
+        let classic = app.buttons["icon.Classic"].firstMatch
+        reveal(classic)
+        XCTAssertTrue(classic.isSelected)
+        if !division.isHittable { app.swipeDown() }
+        choose("Division")
+        app.terminate()
+        picker()
+        XCTAssertTrue(division.isSelected)
+    }
+
     func testStudioAccessibilityLayout() {
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()

@@ -1,5 +1,6 @@
 import XCTest
 import SwiftUI
+import UIKit
 import CalcCore
 @testable import Calc84
 
@@ -31,6 +32,27 @@ final class StudioAppearanceTests: XCTestCase {
         }
         XCTAssertEqual(StudioSize.read(99), .ultraCompact)
         XCTAssertEqual(StudioSize.read(-99), .ultraCompact)
+    }
+
+    func testInstalledIconCatalogAndPreviews() throws {
+        XCTAssertEqual(HomeIcon.installed(nil), .division)
+        XCTAssertEqual(HomeIcon.installed("unrecognized"), .division)
+        XCTAssertNil(HomeIcon.division.alternateName)
+        let names = Set(HomeIcon.allCases.compactMap(\.alternateName))
+        XCTAssertEqual(names, ["Classic", "Folded84", "CEquals", "FourKeys", "TwinBars", "Split84"])
+        let icons = try XCTUnwrap(Bundle.main.infoDictionary?["CFBundleIcons"] as? [String: Any])
+        XCTAssertNotNil(icons["CFBundlePrimaryIcon"])
+        let alternates = try XCTUnwrap(icons["CFBundleAlternateIcons"] as? [String: Any])
+        XCTAssertEqual(Set(alternates.keys), names)
+        var artwork = Set<Data>()
+        for icon in HomeIcon.allCases {
+            XCTAssertEqual(HomeIcon.installed(icon.alternateName), icon)
+            let data = try Data(contentsOf: XCTUnwrap(icon.previewURL))
+            XCTAssertTrue(artwork.insert(data).inserted)
+            let image = try XCTUnwrap(UIImage(data: data)?.cgImage)
+            XCTAssertEqual(image.width, 256)
+            XCTAssertEqual(image.height, 256)
+        }
     }
 
     func testStudioSearchRequiresAllTerms() {
