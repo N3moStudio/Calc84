@@ -81,10 +81,19 @@ final class HomeIconSelection: ObservableObject {
                     try await app.setAlternateIconName(icon.alternateName)
                 }
             }
+            // SpringBoard can acknowledge the change before UIKit reflects the new name.
+            for _ in 0..<12 {
+                if app.alternateIconName == icon.alternateName { break }
+                try await Task.sleep(for: .milliseconds(150))
+            }
             guard app.alternateIconName == icon.alternateName else { throw IconError.notApplied }
         }
         // Save the choice only after a successful request or an explicit local-only tap.
         // A later system reset must not lose the artwork or silently trigger another change.
+        chooseArtwork(icon)
+    }
+
+    func chooseArtwork(_ icon: HomeIcon) {
         icon.remember(in: .standard)
         refresh()
     }
@@ -92,7 +101,13 @@ final class HomeIconSelection: ObservableObject {
     private enum IconError: Error { case notApplied }
 
     static func temporarilyUnavailable(_ error: NSError) -> Bool {
-        error.domain == NSPOSIXErrorDomain && error.code == Int(EAGAIN)
+        var cause: NSError? = error
+        for _ in 0..<4 {
+            guard let current = cause else { break }
+            if current.domain == NSPOSIXErrorDomain && current.code == Int(EAGAIN) { return true }
+            cause = current.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
     }
 }
 
@@ -138,6 +153,7 @@ struct HomeIconSettings: View {
     @Environment(\.calc84Theme) private var theme
     @State private var failed = false
     @State private var temporary = false
+    @State private var attempted: HomeIcon?
 
     var body: some View {
         ThemedList {
@@ -149,6 +165,7 @@ struct HomeIconSettings: View {
                             do { try await icons.choose(icon) }
                             catch {
                                 temporary = HomeIconSelection.temporarilyUnavailable(error as NSError)
+                                attempted = icon
                                 failed = true
                             }
                         }
@@ -196,12 +213,18 @@ struct HomeIconSettings: View {
         .navigationTitle("App Icon").navigationBarTitleDisplayMode(.inline)
         .onAppear { icons.refresh() }
         .onChange(of: phase) { _, value in if value == .active { icons.refresh() } }
-        .alert(temporary ? "Icon Service Unavailable" : "Couldn’t Change App Icon", isPresented: $failed) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(temporary
-                 ? "iOS is temporarily unable to change icons. Your current icon is unchanged. Try again later."
-                 : "iOS didn’t apply the change. Check that your installation supports alternate icons.")
+        .alert(temporary ? "Icon Service Unavailable" : "Couldn’t Change App Icon",
+               isPresented: $failed, presenting: attempted) { icon in
+            if icons.selected != icon {
+                Button("Use in Calc84 only") { icons.chooseArtwork(icon) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { icon in
+            if icons.selected == icon {
+                Text("iOS didn’t confirm the Home Screen change. Your selection in Calc84 is unchanged.")
+            } else {
+                Text("iOS didn’t confirm the Home Screen change. You can still use \(icon.title) inside Calc84.")
+            }
         }
     }
 }

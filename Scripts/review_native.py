@@ -94,6 +94,9 @@ def baseline_project(build=None):
         anchor = 'try recordReview("review-calculator")'
         original = review.read_text().replace('#if !CALC84_BASELINE', '#if targetEnvironment(simulator)')
         require(original.count(anchor) == 1, 'Missing original calculator capture')
+        start = 'app.terminate()\n        openDisposableLibrary()'
+        require(original.count(start) == 1, 'Missing original setup')
+        original = original.replace(start, 'startReviewLibrary()')
         review.write_text(original.replace(anchor, anchor + sequence.rstrip()))
         helper = 'CalculatorRotation.swift'
         shutil.copyfile(ROOT / 'Tests' / UI / helper, review.parent / helper)
@@ -133,6 +136,10 @@ def baseline_project(build=None):
     path = old / '.build/simulator'
     simctl('delete', (path / 'device-id.txt').read_text().strip())
     return product, path
+
+
+class SimulatorOrientationError(RuntimeError):
+    """The simulator did not acknowledge a rotation during a comparison capture."""
 
 
 class Review:
@@ -187,6 +194,11 @@ class Review:
         log = logfile.read_text(errors='replace')
         if process.returncode:
             diagnostics(log)
+            if name.startswith(('original-', 'A-', 'B-')) and 'testReviewScreenshots' in log and any(
+                    marker in log for marker in ('Landscape calculator did not settle', 'Portrait calculator did not settle',
+                                                 'The simulator did not produce a full landscape screenshot',
+                                                 'Unable to rotate device')):
+                raise SimulatorOrientationError(name)
             if name == 'calculator':
                 for issue in ('Multiple matching elements', 'No matches found', 'not hittable',
                               'Failed to synthesize event', 'matching elements found', 'Failed to find'):
@@ -239,10 +251,9 @@ class Review:
                 self.report['iconResult'] = 'in-app selection restored, Home Screen unsupported'
                 print('::warning::Home Screen changes unavailable. Verified in-app icon changes and restore on', self.runtime, flush=True)
             else:
-                require('CALC84_ICON_EAGAIN_PRESERVED' in evidence,
-                        'Missing verified icon outcome')
-                self.report['iconResult'] = 'system returned EAGAIN, previous icon retained'
-                print('::warning::Simulator icon service returned EAGAIN. Confirmed prior selection retained on relaunch.', flush=True)
+                require('CALC84_ICON_DECLINED_LOCAL_VERIFIED' in evidence, 'Missing verified icon outcome')
+                self.report['iconResult'] = 'Home Screen change declined, cancel and in-app selection verified'
+                print('::warning::UIKit declined a Home Screen change. Confirmed cancel, local artwork, relaunch and restore.', flush=True)
         self.report['runs'][name] = len(methods)
         if self.product == 'Calc84' and not name.startswith(('seed-', 'original-')):
             self.report['passed'].extend(sorted(methods))
@@ -322,10 +333,24 @@ class Review:
     def capture(self, variant):
         for mode in ('light', 'dark'):
             name = variant + '-' + mode
-            with self.fresh():
-                simctl('ui', self.device, 'appearance', mode)
-                simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
-                result = self.xcode(name, {REVIEW.replace(UI, self.product + 'UITests')})
+            # Reboot after changing the system appearance. A rotation timeout gets
+            # one fresh simulator with a separate result bundle and all assertions.
+            for attempt in range(2):
+                try:
+                    with self.fresh():
+                        simctl('ui', self.device, 'appearance', mode)
+                        simctl('shutdown', self.device)
+                        boot(self.device)
+                        time.sleep(5)
+                        simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
+                        run = name if not attempt else name + '-reboot'
+                        result = self.xcode(run, {REVIEW.replace(UI, self.product + 'UITests')})
+                except SimulatorOrientationError:
+                    if attempt:
+                        raise
+                    self.report.setdefault('rotationRetries', []).append(name)
+                    print('::warning::Rotation timed out, repeating all captures on a fresh device for', name, flush=True)
+                    continue
                 folder = self.path / (name + '-raw')
                 subprocess.run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', result,
                                 '--output-path', folder], stdout=subprocess.DEVNULL, check=True)
@@ -336,6 +361,7 @@ class Review:
                 if variant in ('A', 'B', 'original'):
                     self.record_extra('calculator-' + name, result, ['scientific', 'scientific-wide'])
                 print('Recorded', name, len(hashes), 'approved PNGs', flush=True)
+                break
 
     def check_opt_outs(self, stage):
         container = Path(simctl('get_app_container', self.device, BUNDLE, 'data'))

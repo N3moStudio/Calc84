@@ -22,8 +22,12 @@ extension Calc84UITests {
         enter("1234567890123"); try recordReview("review-long")
         enter("1"); tap("Divide"); tap("0"); tap("Equals")
         try recordReview("review-error")
+        #if CALC84_BASELINE
         app.terminate()
         openDisposableLibrary()
+        #else
+        startReviewLibrary()
+        #endif
         XCTAssertTrue(app.buttons["Add to Library"].waitForExistence(timeout: 25))
         try recordReview("review-empty")
         tap("Settings")

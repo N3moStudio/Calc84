@@ -1,6 +1,17 @@
 import XCTest
 
 extension Calc84UITests {
+    /// The review always uses a fresh simulator. Go straight to first setup.
+    func startReviewLibrary() {
+        enter("")
+        let screen = app.descendants(matching: .any).matching(identifier: "Calculator display").firstMatch
+        XCTAssertEqual(screen.value as? String, "0")
+        XCTAssertTrue(app.buttons["Equals"].isHittable)
+        holdEquals()
+        XCTAssertTrue(app.staticTexts["A space of your own."].waitForExistence(timeout: 30))
+        createDisposableLibrary()
+    }
+
     /// Capture the entire display. Cropping to the application can use a stale
     /// portrait rectangle even after the keypad and the app frame have rotated.
     func recordWideCalculator() {

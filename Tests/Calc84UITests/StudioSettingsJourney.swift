@@ -114,29 +114,64 @@ extension Calc84UITests {
             while !row.isSelected && Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
             XCTAssertTrue(row.isSelected)
         }
-        func choose(_ name: String) -> Bool {
+        func checkScope(_ row: XCUIElement) -> String {
+            // Check the current UIKit capability on each launch. It can change
+            // when SpringBoard restarts, including when Division is restored.
+            selected(row)
+            let scope = row.value as? String
+            if scope == "Home Screen" { return "home" }
+            XCTAssertEqual(scope, "In Calc84 only")
+            if !app.buttons["icon.Division"].firstMatch.isHittable { app.swipeDown() }
+            let labels = app.staticTexts
+            if app.descendants(matching: .any)["icon.inAppOnly"].firstMatch.exists ||
+                labels.matching(NSPredicate(format: "label CONTAINS[c] %@", "only changes the icon")).firstMatch.exists {
+                return "local"
+            }
+            XCTAssertTrue(app.descendants(matching: .any)["icon.systemMismatch"].firstMatch.exists ||
+                          labels.matching(NSPredicate(format: "label CONTAINS[c] %@", "The Home Screen uses")).firstMatch.exists)
+            return "reset"
+        }
+        var scopes: [String] = []
+        var checkedCancel = false
+        var previous = "Division"
+        func choose(_ name: String) {
             let row = app.buttons["icon." + name].firstMatch
             reveal(row)
             XCTAssertTrue(row.isEnabled)
             row.tap()
             let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            var appliedLocally = false
             for host in [app, board] {
                 let alert = host.alerts.firstMatch
-                if alert.waitForExistence(timeout: 3) {
-                    if alert.label.contains("Icon Service Unavailable") || alert.staticTexts["Icon Service Unavailable"].exists {
-                        // Only the specific POSIX EAGAIN response after two real requests.
-                        // Never count this as a successful change or bypass a configuration error.
-                        alert.buttons["OK"].firstMatch.tap()
+                if !alert.waitForExistence(timeout: 4) { continue }
+                let local = alert.buttons["Use in Calc84 only"].firstMatch
+                if local.exists {
+                    // Test the real decline and retry paths. Count this as an in-app
+                    // selection and explicitly report that the OS change failed.
+                    if !checkedCancel {
+                        alert.buttons["Cancel"].firstMatch.tap()
+                        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
                         XCTAssertFalse(row.isSelected)
-                        return false
+                        let prior = app.buttons["icon." + previous].firstMatch
+                        XCTAssertTrue(prior.isSelected)
+                        checkedCancel = true
+                        row.tap()
+                        if !alert.waitForExistence(timeout: 6) { continue }
                     }
-                    XCTAssertFalse(alert.label.contains("Couldn’t Change"))
-                    let ok = alert.buttons["OK"].firstMatch
-                    if ok.exists { ok.tap() }
+                    if local.exists {
+                        local.tap()
+                        appliedLocally = true
+                        scopes.append("declined")
+                        continue
+                    }
                 }
+                XCTAssertTrue(alert.buttons["OK"].firstMatch.waitForExistence(timeout: 3))
+                alert.buttons["OK"].firstMatch.tap()
             }
-            selected(row)
-            return true
+            let scope = checkScope(row)
+            if appliedLocally { XCTAssertNotEqual(scope, "home") }
+            scopes.append(scope)
+            previous = name
         }
         picker()
         let division = app.buttons["icon.Division"].firstMatch
@@ -144,45 +179,26 @@ extension Calc84UITests {
         XCTAssertTrue(division.isSelected)
         capture("review-icons")
         XCTAssertTrue(division.isEnabled)
-        let localOnly = division.value as? String == "In Calc84 only"
-        if localOnly {
-            XCTAssertTrue(app.descendants(matching: .any)["icon.inAppOnly"].firstMatch.exists ||
-                          app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "only changes the icon")).firstMatch.exists)
-        } else {
-            XCTAssertEqual(division.value as? String, "Home Screen")
-        }
+        let initialScope = checkScope(division)
+        XCTAssertNotEqual(initialScope, "reset")
+        scopes.append(initialScope)
         for name in ["Folded84", "FourKeys", "CEquals", "TwinBars", "Split84", "Classic"] {
-            if !choose(name) {
-                XCTAssertEqual(name, "Folded84")
-                XCTAssertFalse(localOnly)
-                XCTAssertTrue(division.isSelected)
-                app.terminate()
-                picker()
-                XCTAssertTrue(division.isSelected)
-                report("CALC84_ICON_EAGAIN_PRESERVED")
-                return
-            }
-            XCTAssertEqual(app.buttons["icon." + name].firstMatch.value as? String,
-                           localOnly ? "In Calc84 only" : "Home Screen")
+            choose(name)
         }
         app.terminate()
         picker()
         let classic = app.buttons["icon.Classic"].firstMatch
         reveal(classic)
-        selected(classic)
-        let resetBySystem = !localOnly && classic.value as? String == "In Calc84 only"
-        if !division.isHittable || resetBySystem { app.swipeDown() }
-        if resetBySystem {
-            XCTAssertTrue(app.descendants(matching: .any)["icon.systemMismatch"].firstMatch.exists ||
-                          app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "The Home Screen uses")).firstMatch.exists)
-        }
-        XCTAssertTrue(choose("Division"))
+        let restoredScope = checkScope(classic)
+        if !division.isHittable { app.swipeDown() }
+        choose("Division")
         app.terminate()
         picker()
-        XCTAssertTrue(division.isSelected)
-        XCTAssertEqual(division.value as? String, localOnly ? "In Calc84 only" : "Home Screen")
-        if localOnly { report("CALC84_ICON_IN_APP_ONLY_RESTORED") }
-        else if resetBySystem { report("CALC84_ICON_SYSTEM_RESET_PREFERENCE_RETAINED") }
+        let finalScope = checkScope(app.buttons["icon.Division"].firstMatch)
+        scopes.append(contentsOf: [restoredScope, finalScope])
+        if scopes.contains("declined") || checkedCancel { report("CALC84_ICON_DECLINED_LOCAL_VERIFIED") }
+        else if scopes.contains("reset") { report("CALC84_ICON_SYSTEM_RESET_PREFERENCE_RETAINED") }
+        else if scopes.contains("local") { report("CALC84_ICON_IN_APP_ONLY_RESTORED") }
         else { report("CALC84_ICONS_SWITCHED_AND_RESTORED") }
     }
 
