@@ -29,31 +29,17 @@ extension DynamicTypeSize {
 /// Interface size is independent of the simulator layout comparison.
 enum Calc84Layout {
     #if targetEnvironment(simulator) && CALC84_REVIEW_B
-    static let displayScale: CGFloat = 1
-    static let displayInset: CGFloat = 18
-    static let displayPadding: CGFloat = 14
-    static let keyHeightLimit: CGFloat = 60
+    static let themedCalculator = true
     static let sectionGap: CGFloat = 16
     static let headerInset: CGFloat = 2
     static let filterSpacing: CGFloat = 4
     static let headerFont: Font = .headline
-    static func keyShape(height: CGFloat) -> RoundedRectangle {
-        RoundedRectangle(cornerRadius: 16, style: .continuous)
-    }
-    static func displayBackground(theme: Calc84Theme) -> Color { Calc84Palette.color(.surface, theme: theme) }
     #else
-    static let displayScale: CGFloat = 64.0 / 52
-    static let displayInset: CGFloat = 6
-    static let displayPadding: CGFloat = 0
-    static let keyHeightLimit: CGFloat = .greatestFiniteMagnitude
+    static let themedCalculator = false
     static let sectionGap: CGFloat = 24
     static let headerInset: CGFloat = 8
     static let filterSpacing: CGFloat = 8
     static let headerFont: Font = .title2.bold()
-    static func keyShape(height: CGFloat) -> RoundedRectangle {
-        RoundedRectangle(cornerRadius: height / 2, style: .circular)
-    }
-    static func displayBackground(theme: Calc84Theme) -> Color { .clear }
     #endif
 }
 

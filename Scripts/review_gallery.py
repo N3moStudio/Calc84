@@ -55,7 +55,7 @@ section[hidden],figure[hidden]{display:none}footer{border-top:1px solid #344a56;
 <nav><button id="prev">← Previous</button><select id="screen" aria-label="Screen">OPTIONS</select><button id="next">Next →</button></nav>
 <main aria-live="polite">ROWS</main>
 <footer><strong>Recommendation · A</strong>
-<p>The larger display keeps results readable. The familiar keypad and prominent Add button suit one-handed use. B gives the grid more room on wider phones.</p>
+<p>A shows the default calculator. B enables Use theme colors with Glacier. Both have the same circular basic keys and scientific layout.</p>
 <small>Original 0.17.0 (37) · BASE_REV<br>Review 0.17.0 (38) · HEAD_REV<br>Images show simulator builds. The separate device package uses design A.</small></footer>
 <script>
 const s=document.querySelector('#screen'), sections=Array.from(document.querySelectorAll('section'));

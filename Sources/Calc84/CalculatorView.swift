@@ -50,16 +50,13 @@ private struct HistorySurface: ViewModifier {
 struct CalculatorView: View {
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var textSize
     @ScaledMetric(relativeTo: .largeTitle) private var scaledDisplaySize: CGFloat = 52
-    private var displaySize: CGFloat {
-        // Preserve the original caret metrics at accessibility sizes.
-        textSize.isAccessibilitySize ? scaledDisplaySize : scaledDisplaySize * Calc84Layout.displayScale
-    }
-    @AppStorage("calculatorGlassTint") private var glassTintValue = GlassTint.plum.rawValue
+    @AppStorage("calculator.useThemeColors") private var useThemeColors = Calc84Layout.themedCalculator
+    @State private var second = false
+    @State private var memory: Double?
     @Environment(\.calc84Theme) private var theme
     @State private var expression = ""
     @State private var entrySelection: NSRange?
@@ -80,8 +77,17 @@ struct CalculatorView: View {
     @State private var historyHeight: PresentationDetent = .medium
     @State private var showingSettings = false
     @State private var history: [CalculationRecord] = []
-    private var ink: Color { Calc84Palette.color(.text, theme: theme) }
-    private var glassTint: GlassTint { GlassTint(rawValue: glassTintValue) ?? .plum }
+    private var ink: Color { useThemeColors ? Calc84Palette.color(.text, theme: theme) : .white }
+    private var canvas: Color { useThemeColors ? Calc84Palette.color(.canvas, theme: theme) : .black }
+    private var functionFill: Color {
+        useThemeColors ? Calc84Palette.color(.surface, theme: theme) : Color(white: 0.102)
+    }
+    private var operatorFill: Color {
+        if useThemeColors { return Calc84Palette.color(.accent, theme: theme) }
+        if contrast == .increased { return Color(red: 0.75, green: 0.31, blue: 0) }
+        return Color(red: 1, green: 0.62, blue: 0)
+    }
+    private var operatorInk: Color { useThemeColors ? Calc84Palette.color(.onAccent, theme: theme) : .white }
     private var displayValue: String { calculationError ?? (didEvaluate || expression.isEmpty ? result : expression) }
     private var isEditingEntry: Bool { !didEvaluate && calculationError == nil && !expression.isEmpty }
     private var selection: NSRange {
@@ -97,12 +103,15 @@ struct CalculatorView: View {
         GeometryReader { geometry in
             let size = geometry.size
             Group {
-                if size.width >= 540, size.height >= 268, size.width > size.height * 1.25 {
+                if size.width >= 540, size.height >= 300, size.width > size.height * 1.25 {
                     wideCalculator(size)
                 } else {
                     uprightCalculator(size)
                 }
-            }.background { Calc84Palette.color(.canvas, theme: theme).ignoresSafeArea() }
+            }.foregroundStyle(ink)
+                .tint(ink)
+                .background { canvas.ignoresSafeArea() }
+                .environment(\.colorScheme, useThemeColors ? scheme : .dark)
         }
             .sheet(isPresented: $showingSettings) {
                 NavigationStack {
@@ -111,6 +120,7 @@ struct CalculatorView: View {
                         Section("Calculator") {
                             Toggle("Scientific buttons", isOn: $scientific)
                             Toggle("Use degrees", isOn: $degrees)
+                            Toggle("Use theme colors", isOn: $useThemeColors)
                         }
                         Section { LabeledContent(AppBrand.name, value: AppBrand.version) }
                     }.contentMargins(.top, 16, for: .scrollContent)
@@ -141,66 +151,56 @@ struct CalculatorView: View {
                     vault.lock(forBackground: true); access = false; showingHistory = false; showingSettings = false
                     expression = ""; result = "0"; didEvaluate = false; directCodeEntry = true; calculationError = nil; history = []
                     entrySelection = nil
+                    memory = nil
+                    second = false
                 }
             }
     }
 
-    @ViewBuilder private var calculatorToolbar: some View {
-        HStack(spacing: 8) {
-            toolbarButton("History", symbol: "clock.arrow.circlepath") {
-                historyHeight = textSize.isAccessibilitySize ? .large : .medium
-                showingHistory = true
-            }
-            Spacer(minLength: 2)
-            if !textSize.isAccessibilitySize { calculatorTitle }
-            Spacer(minLength: 2)
-            Menu {
-                Button(scientific ? "Basic Calculator" : "Scientific Calculator") { scientific.toggle() }
-                Button(degrees ? "Use Radians" : "Use Degrees") { degrees.toggle() }
-            } label: {
-                Image(systemName: "plus.forwardslash.minus").frame(width: 44, height: 44)
-                    .dynamicTypeSize(.xSmall ... .xxxLarge)
-                    .modifier(Calc84Glass(tint: glassTint, shape: Circle()))
-            }.accessibilityLabel("Calculator mode")
-            toolbarButton("Settings", symbol: "gearshape") { showingSettings = true }
-        }.font(.title3.weight(.medium)).padding(.top, 6)
-        if textSize.isAccessibilitySize { calculatorTitle.padding(.top, 8) }
+    private var calculatorToolbar: some View {
+        Calc84GlassGroup {
+            HStack(spacing: 8) {
+                toolbarButton("History", symbol: "list.bullet") {
+                    historyHeight = textSize.isAccessibilitySize ? .large : .medium
+                    showingHistory = true
+                }
+                Spacer(minLength: 2)
+                toolbarButton("Settings", symbol: "gearshape") { showingSettings = true }
+                Menu {
+                    Button(scientific ? "Basic Calculator" : "Scientific Calculator") { scientific.toggle() }
+                    Button(degrees ? "Use Radians" : "Use Degrees") { degrees.toggle() }
+                } label: {
+                    VStack(spacing: 1.5) {
+                        RoundedRectangle(cornerRadius: 0.8).frame(width: 10, height: 4)
+                        ForEach(0..<3, id: \.self) { _ in
+                            HStack(spacing: 1.5) {
+                                ForEach(0..<3, id: \.self) { _ in
+                                    Circle().frame(width: 2.3, height: 2.3)
+                                }
+                            }
+                        }
+                    }
+                    .frame(width: 14, height: 19)
+                    .overlay(RoundedRectangle(cornerRadius: 2.5).stroke(lineWidth: 1.5))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+                    .modifier(CalculatorToolbarSurface(ink: ink, fill: functionFill))
+                }.accessibilityLabel("Calculator mode")
+            }.font(.system(size: 20, weight: .regular))
+        }
     }
 
     private func scientificKeys(width: CGFloat, height: CGFloat, spacing: CGFloat) -> some View {
-        let columns = width >= 6 * 44 + 5 * spacing ? 6 : 4
-        let keys = ["(", ")", "sqrt", "^", "ln", "log", "sin", "cos", "tan", "e", "π", degrees ? "DEG" : "RAD"]
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: spacing), count: columns), spacing: spacing) {
-            ForEach(keys, id: \.self) { key in
-                Button {
-                    if key == "DEG" || key == "RAD" { degrees.toggle() } else { press(key) }
-                } label: {
-                    Text(key == "sqrt" ? "√" : key)
-                        .font(.system(size: min(19, height * 0.36), weight: .medium))
-                        .lineLimit(1).minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity).frame(height: height)
-                        .contentShape(Rectangle())
-                        .modifier(Calc84Glass(tint: glassTint, shape: Capsule()))
-                }
-            }
-        }.buttonStyle(CalcKeyStyle())
+        ScientificPad(width: width, height: height, spacing: spacing, degrees: degrees,
+                      second: second, hasMemory: memory != nil, ink: ink, fill: functionFill, action: press)
     }
 
     private func numberPad(width: CGFloat, height: CGFloat, spacing: CGFloat) -> some View {
         let side = (width - 3 * spacing) / 4
-        let shape = Calc84Layout.keyShape(height: height)
         return VStack(spacing: spacing) {
             HStack(spacing: spacing) {
-                Button { press("⌫") } label: {
-                    Image(systemName: "delete.left").font(.system(size: min(29, height * 0.39)))
-                        .frame(width: side, height: height)
-                        .modifier(Calc84Glass(tint: glassTint, shape: shape))
-                }.accessibilityLabel(entrySelection == nil ? "Delete last character" : "Delete at caret")
-                Button { press("AC") } label: {
-                    Text("AC").font(.system(size: min(30, height * 0.43), design: .rounded))
-                        .frame(width: side, height: height)
-                        .modifier(Calc84Glass(tint: glassTint, shape: shape))
-                }.accessibilityLabel("Clear all")
+                keyFace("⌫", side: side, height: height)
+                keyFace("AC", side: side, height: height)
                     .contextMenu { Button("Clear Current Entry") { press("C") } }
                 key("%", side: side, height: height)
                 key("÷", side: side, height: height)
@@ -214,55 +214,66 @@ struct CalculatorView: View {
     }
 
     private func uprightCalculator(_ size: CGSize) -> some View {
-        let width = min(390, max(min(size.width - 24, 294), size.width * 0.875))
-        let spacing = min(8, max(6, width * 0.022))
+        let width = min(430, max(min(size.width - 16, 304), size.width * 0.875))
+        let compact = size.height < 700
+        let spacing: CGFloat = scientific && compact ? 5 : 8
         let side = (width - 3 * spacing) / 4
-        let height = min(Calc84Layout.keyHeightLimit, scientific ? max(44, min(54, width * 0.132)) : side)
-        let bottom = min(36, max(12, (size.height - 570) * 0.15))
-        let panel = Calc84GlassGroup {
-            VStack(spacing: 0) {
-                calculatorToolbar
-                Spacer(minLength: 12)
-                calculatorDisplay(width: width - 2 * Calc84Layout.displayInset)
-                if scientific {
-                    scientificKeys(width: width, height: height, spacing: spacing).padding(.bottom, spacing)
-                }
-                numberPad(width: width, height: height, spacing: spacing).padding(.bottom, bottom)
-            }.foregroundStyle(ink).frame(width: width)
-                .frame(minHeight: size.height, alignment: .bottom).frame(maxWidth: .infinity)
-        }
+        let height = scientific ? max(44, min(54, floor(width * 0.132), floor((size.height - 215) / 10))) : side
+        let bottom = min(40, max(8, (size.height - 620) * 0.28))
+        let panel = VStack(spacing: 0) {
+            calculatorToolbar.padding(.top, compact ? 2 : 6)
+            Spacer(minLength: compact ? 2 : 8)
+            calculatorDisplay(width: width, compact: compact, landscape: false)
+                .padding(.bottom, compact ? 5 : 10)
+            if scientific {
+                scientificKeys(width: width, height: height, spacing: spacing).padding(.bottom, spacing)
+            }
+            numberPad(width: width, height: height, spacing: spacing).padding(.bottom, bottom)
+        }.frame(width: width)
+            .frame(minHeight: size.height, alignment: .bottom).frame(maxWidth: .infinity)
         return ViewThatFits(in: .vertical) {
             panel.fixedSize(horizontal: false, vertical: true)
-            ScrollView { panel }
+            ScrollView { panel }.scrollBounceBehavior(.basedOnSize)
         }
     }
 
-    private func wideCalculator(_ size: CGSize) -> some View {
-        // Reserve the full five rows, including four 7-point gaps and the bottom inset.
-        // Only the display column may need extra height for large type or scientific keys.
-        let side = max(44, min(88, floor((size.height - 42) / 5), floor((size.width - 306) / 4)))
-        let padWidth = side * 4 + 21
-        let columnWidth = min(390, size.width - padWidth - 56)
-        return Calc84GlassGroup {
+    @ViewBuilder private func wideCalculator(_ size: CGSize) -> some View {
+        if scientific {
+            let gap: CGFloat = size.height < 350 ? 5 : 8
+            let width = min(990, size.width - 32)
+            let cell = (width - gap * 9) / 10
+            let height = max(44, min(cell, 68, floor((size.height - 86 - gap * 4) / 5)))
+            let top = size.height - 5 * height - 4 * gap - 14
+            VStack(spacing: 6) {
+                HStack(spacing: 12) {
+                    calculatorToolbar.frame(width: 158)
+                    calculatorDisplay(width: width - 170, compact: top < 90, landscape: true)
+                }.frame(height: top)
+                HStack(spacing: gap) {
+                    scientificKeys(width: cell * 6 + gap * 5, height: height, spacing: gap)
+                    numberPad(width: cell * 4 + gap * 3, height: height, spacing: gap)
+                }
+            }.frame(width: width).padding(.bottom, 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            let side = max(44, min(88, floor((size.height - 42) / 5), floor((size.width - 306) / 4)))
+            let padWidth = side * 4 + 21
+            let columnWidth = min(390, size.width - padWidth - 56)
             HStack(spacing: 24) {
                 ScrollView {
                     VStack(spacing: 0) {
-                        calculatorToolbar
+                        calculatorToolbar.padding(.top, 6)
                         Spacer(minLength: 12)
-                        calculatorDisplay(width: columnWidth - 2 * Calc84Layout.displayInset)
-                        if scientific {
-                            scientificKeys(width: columnWidth, height: 44, spacing: 6).padding(.bottom, 8)
-                        }
+                        calculatorDisplay(width: columnWidth, compact: false, landscape: false).padding(.bottom, 10)
                     }
                     .frame(width: columnWidth)
                     .frame(minHeight: size.height)
                 }
                 .frame(width: columnWidth, height: size.height)
                 .scrollBounceBehavior(.basedOnSize)
-                numberPad(width: padWidth, height: min(side, Calc84Layout.keyHeightLimit), spacing: 7)
+                numberPad(width: padWidth, height: side, spacing: 7)
                     .frame(width: padWidth).padding(.bottom, 10)
             }
-            .foregroundStyle(ink)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
@@ -395,47 +406,45 @@ struct CalculatorView: View {
         UIAccessibility.post(notification: .announcement, argument: copyMessage)
     }
 
-    private func calculatorDisplay(width: CGFloat) -> some View {
-        VStack(alignment: .trailing, spacing: 6) {
-            let previous = (didEvaluate || calculationError != nil) && expression != displayValue ? expression : ""
-            if !previous.isEmpty {
+    private func calculatorDisplay(width: CGFloat, compact: Bool, landscape: Bool) -> some View {
+        let previous = (didEvaluate || calculationError != nil) && expression != displayValue ? expression : ""
+        let typeSize: CGFloat = scientific ? (compact ? 42 : 48) : 64
+        let readout = landscape ? (compact ? CGFloat(34) : 48) : textSize.isAccessibilitySize ? scaledDisplaySize : typeSize
+        let small = landscape ? CGFloat(27) : min(readout, max(34, scaledDisplaySize * 34 / 52))
+        let subSize: CGFloat = landscape ? 16 : scientific ? (compact ? 18 : 22) : 27
+        return VStack(alignment: .trailing, spacing: landscape || compact ? 2 : 5) {
+            if !previous.isEmpty && !(landscape && compact) {
                 ScrollView(.horizontal) {
-                    Text(previous).font(.title3).monospacedDigit().fixedSize()
-                        .foregroundStyle(Calc84Palette.color(.muted, theme: theme))
+                    Text(verbatim: previous).font(.system(size: subSize)).monospacedDigit().fixedSize()
+                        .foregroundStyle(ink.opacity(contrast == .increased ? 0.86 : 0.57))
                         .frame(minWidth: width, alignment: .trailing)
                 }.defaultScrollAnchor(.trailing).fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text(" ").font(.title3).accessibilityHidden(true)
             }
-            primaryDisplay(width: width)
-        }.frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.horizontal, Calc84Layout.displayInset)
-            .padding(.vertical, Calc84Layout.displayPadding)
-            .background(Calc84Layout.displayBackground(theme: theme), in: RoundedRectangle(cornerRadius: 24))
-            .padding(.bottom, 18)
+            primaryDisplay(width: width, displaySize: readout, smallSize: small)
+        }.frame(width: width, alignment: .trailing)
     }
 
-    private func primaryDisplay(width: CGFloat) -> some View {
+    private func primaryDisplay(width: CGFloat, displaySize: CGFloat, smallSize: CGFloat) -> some View {
         Group {
             if let calculationError {
                 Label(calculationError, systemImage: "exclamationmark.circle.fill")
                     .font(.title2.weight(.semibold)).multilineTextAlignment(.trailing)
-                    .foregroundStyle(Calc84Palette.warning(theme: theme))
+                    .foregroundStyle(useThemeColors ? Calc84Palette.warning(theme: theme) : Color(red: 1, green: 0.65, blue: 0.6))
                     .fixedSize(horizontal: false, vertical: true)
             } else if isEditingEntry {
                 let largeFont = entryFont(size: displaySize)
                 let largeWidth = (expression as NSString).size(withAttributes: [.font: largeFont]).width
-                let font = largeWidth + 2 <= width ? largeFont : entryFont(size: scaledDisplaySize * 34 / 52)
+                let font = largeWidth + 2 <= width ? largeFont : entryFont(size: smallSize)
                 CalculatorEntryView(expression: expression, width: width, font: font, ink: UIColor(ink), range: selection,
                                     selection: $entrySelection)
                     .frame(width: width, height: ceil(font.lineHeight) + 2)
             } else {
                 ViewThatFits(in: .horizontal) {
-                    Text(displayValue).font(.system(size: displaySize, design: .rounded)).fixedSize()
+                    Text(verbatim: displayValue).font(.system(size: displaySize, design: .default)).fixedSize()
                     ScrollViewReader { reader in
                         ScrollView(.horizontal) {
                             HStack(spacing: 0) {
-                                Text(displayValue).font(.system(size: scaledDisplaySize * 34 / 52, design: .rounded)).fixedSize()
+                                Text(verbatim: displayValue).font(.system(size: smallSize, design: .default)).fixedSize()
                                 Color.clear.frame(width: 1).id("resultEnd")
                             }
                         }.defaultScrollAnchor(.trailing)
@@ -456,6 +465,7 @@ struct CalculatorView: View {
 
     private func entryFont(size: CGFloat) -> UIFont {
         let font = UIFont.monospacedDigitSystemFont(ofSize: size, weight: .regular)
+        guard textSize.isAccessibilitySize else { return font }
         return UIFont(descriptor: font.fontDescriptor.withDesign(.rounded) ?? font.fontDescriptor, size: size)
     }
 
@@ -491,12 +501,7 @@ struct CalculatorView: View {
             Image(systemName: symbol).frame(width: 44, height: 44).contentShape(Rectangle())
                 .dynamicTypeSize(.xSmall ... .xxxLarge)
         }.accessibilityLabel(title)
-            .modifier(Calc84Glass(tint: glassTint, shape: Circle()))
-    }
-    private var calculatorTitle: some View {
-        Text(AppBrand.name).font(.headline.weight(.semibold))
-            .foregroundStyle(ink)
-            .fixedSize(horizontal: false, vertical: true)
+            .modifier(CalculatorToolbarSurface(ink: ink, fill: functionFill))
     }
     @ViewBuilder private func key(_ value: String, side: CGFloat, height: CGFloat) -> some View {
         if value == "=" {
@@ -507,11 +512,10 @@ struct CalculatorView: View {
                 // Keep the same appearance and give the native button both actions.
                 CalculatorEqualsButton(evaluate: { press("=") }, hold: unlockLibrary)
                     .frame(width: side, height: height)
-                    .background(Calc84Palette.color(.accent, theme: theme), in: Calc84Layout.keyShape(height: height))
+                    .background(operatorFill, in: Capsule())
                     .overlay {
-                        Text("=")
-                            .font(.system(size: min(36, side * 0.44, height * 0.50), weight: .semibold, design: .rounded))
-                            .foregroundStyle(Calc84Palette.color(.onAccent, theme: theme))
+                        keyLabel("=", side: side, height: height)
+                            .foregroundStyle(operatorInk)
                             .allowsHitTesting(false).accessibilityHidden(true)
                     }
             }
@@ -525,24 +529,43 @@ struct CalculatorView: View {
                 .onEnded { _ in unlockLibrary() })
             .accessibilityAction(named: "Hold Equals") { unlockLibrary() }
     }
+    private func keyFill(_ value: String) -> Color {
+        if ["÷", "×", "−", "+", "="].contains(value) { return operatorFill }
+        let utility = ["⌫", "AC", "%"].contains(value)
+        if useThemeColors {
+            return utility ? ink.opacity(0.18) : Calc84Palette.color(.surface, theme: theme)
+        }
+        return Color(white: utility ? 0.35 : scientific ? 0.16 : 0.185)
+    }
+
+    private func keyLabel(_ value: String, side: CGFloat, height: CGFloat) -> some View {
+        let symbol = ["÷": "divide", "×": "multiply", "−": "minus", "+": "plus", "=": "equal",
+                      "⌫": "delete.left", "+/−": "plus.forwardslash.minus", "%": "percent"][value]
+        let size = min(40, height * 0.43, side * 0.44)
+        return Group {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: size * (value == "⌫" ? 0.83 : 0.94), weight: value == "⌫" ? .light : .regular))
+            } else {
+                Text(verbatim: value)
+                    .font(.system(size: size, weight: contrast == .increased ? .medium : .regular, design: .default))
+                    .lineLimit(1).minimumScaleFactor(0.8)
+            }
+        }
+        .frame(width: side, height: height)
+        .overlay(Capsule().strokeBorder(ink.opacity(contrast == .increased ? 0.5 : 0.16), lineWidth: 0.8))
+        .contentShape(Rectangle())
+    }
+
     private func keyFace(_ value: String, side: CGFloat, height: CGFloat) -> some View {
         let operation = ["÷", "×", "−", "+", "="].contains(value)
-        let shape = Calc84Layout.keyShape(height: height)
-        let solid = value == "=" || (operation && (reduceTransparency || contrast == .increased))
         return Button { press(value) } label: {
-            let face = Text(value)
-                .font(.system(size: min(36, side * 0.44, height * 0.50), weight: operation ? .semibold : .regular, design: .rounded))
-                .frame(width: side, height: height)
-                .foregroundStyle(Calc84Palette.color(solid ? .onAccent : operation ? .accent : .text, theme: theme))
-            if solid {
-                face.background(Calc84Palette.color(.accent, theme: theme), in: shape)
-            } else {
-                face.modifier(Calc84Glass(tint: glassTint, shape: shape))
-                    .overlay(shape.strokeBorder(Calc84Palette.color(.accent, theme: theme)
-                        .opacity(operation ? 0.32 : 0), lineWidth: 1).allowsHitTesting(false))
-            }
-        }.accessibilityLabel(label(for: value))
+            keyLabel(value, side: side, height: height)
+                .foregroundStyle(operation ? operatorInk : ink)
+                .background(keyFill(value), in: Capsule())
+        }.accessibilityLabel(value == "⌫" && entrySelection != nil ? "Delete at caret" : label(for: value))
     }
+
     private func unlockLibrary() {
         guard directCodeEntry, !didEvaluate, expression.isEmpty || VaultCode.valid(expression),
               scenePhase == .active, !access, !unlockInFlight, !vault.busy else { return }
@@ -556,6 +579,8 @@ struct CalculatorView: View {
                 }
                 expression = ""; result = "0"; didEvaluate = false; directCodeEntry = true; calculationError = nil
                 entrySelection = nil
+                memory = nil
+                second = false
                 // Authentication stays unchanged; only the successful reveal skips the modal slide.
                 var reveal = Transaction(animation: nil)
                 reveal.disablesAnimations = true
@@ -563,7 +588,56 @@ struct CalculatorView: View {
             }
         }
     }
+    private func transformEntry(_ key: String) {
+        let text = didEvaluate ? result : expression
+        let range = didEvaluate ? NSRange(location: text.utf16.count, length: 0) : selection
+        let ns = text as NSString
+        let selected = range.length > 0
+        let operand = selected ? "(" + ns.substring(with: range) + ")" : ns.substring(to: range.location)
+        let transformed = Calculator.applying(key, to: operand)
+        let prefix = selected ? ns.substring(to: range.location) : ""
+        let next = prefix + transformed + ns.substring(from: NSMaxRange(range))
+        guard next.count <= 256 else { return }
+        expression = next
+        directCodeEntry = false
+        didEvaluate = false
+        if entrySelection != nil {
+            entrySelection = NSRange(location: (prefix + transformed).utf16.count, length: 0)
+        }
+    }
+
+    private func storeInMemory(subtract: Bool) {
+        do {
+            let value = try Calculator.evaluate(Calculator.closingGroups(displayValue), degrees: degrees)
+            let total = (memory ?? 0) + (subtract ? -value : value)
+            guard total.isFinite else { throw CalculationError.nonFinite }
+            memory = total
+            directCodeEntry = false
+            UIAccessibility.post(notification: .announcement, argument: "Memory updated")
+        } catch {
+            calculationError = error.localizedDescription
+            didEvaluate = false
+            UIAccessibility.post(notification: .announcement, argument: error.localizedDescription)
+        }
+    }
+
+    private func insertValue(_ token: String) {
+        if didEvaluate {
+            expression = ""
+            didEvaluate = false
+            entrySelection = nil
+        }
+        let before = (expression as NSString).substring(to: selection.location)
+        let afterNumber = before.last.map { $0.isNumber || ")!%πe".contains($0) } ?? false
+        let prefix = afterNumber && selection.length == 0 ? "×" : ""
+        guard expression.count + prefix.count + token.count <= 256 else { return }
+        directCodeEntry = false
+        replaceEntry(selection, with: prefix + token)
+    }
+
     private func press(_ value: String) {
+        if value == "2nd" { second.toggle(); return }
+        if value == "DEG" || value == "RAD" { degrees.toggle(); return }
         calculationError = nil
         switch value {
         case "AC":
@@ -585,11 +659,29 @@ struct CalculatorView: View {
                 result = "0"
                 directCodeEntry = true
             }
-        case "2nd": scientific.toggle()
+        case "mc": memory = nil
+        case "m+", "m−": storeInMemory(subtract: value == "m−")
+        case "mr":
+            let recalled = Calculator.display(memory ?? 0)
+            insertValue(recalled.hasPrefix("-") ? "(" + recalled + ")" : recalled)
+        case "Rand": insertValue(Calculator.display(Double.random(in: 0..<1)))
+        case "π", "e", "(": insertValue(value)
+        case "EE":
+            let source = didEvaluate ? result : expression
+            guard source.count < 248, source.last?.isNumber == true else { return }
+            if didEvaluate { expression = result; didEvaluate = false; entrySelection = nil }
+            directCodeEntry = false
+            replaceEntry(selection, with: "E")
+        case "square", "cube", "factorial", "exp", "ten", "two", "reciprocal", "root", "logbase",
+             "reversepower", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh",
+             "asinh", "acosh", "atanh", "sqrt", "cbrt", "ln", "log", "binarylog":
+            transformEntry(value)
         case "=":
             directCodeEntry = false
             do {
-                result = Calculator.display(try Calculator.evaluate(expression, degrees: degrees))
+                let complete = Calculator.closingGroups(expression)
+                result = Calculator.display(try Calculator.evaluate(complete, degrees: degrees))
+                expression = complete
                 if !VaultCode.isDirectEntry(expression, evaluated: false) {
                     let record = CalculationRecord(expression: expression, result: result, degrees: degrees, scientific: scientific)
                     history.insert(record, at: 0)
@@ -614,15 +706,30 @@ struct CalculatorView: View {
                 didEvaluate = false
             }
             directCodeEntry = directCodeEntry && value.count == 1 && "0123456789".contains(value)
-            let token = ["sin", "cos", "tan", "sqrt", "ln", "log"].contains(value) ? value + "(" : value
-            replaceEntry(selection, with: token)
+            replaceEntry(selection, with: value)
         }
     }
 
     private func label(for key: String) -> String {
-        ["2nd": "Scientific functions", "⌫": "Delete last character", "AC": "Clear all", "C": "Clear current entry", "+/−": "Change sign",
+        ["⌫": "Delete last character", "AC": "Clear all", "C": "Clear current entry", "+/−": "Change sign",
          "÷": "Divide", "×": "Multiply", "−": "Subtract", "+": "Add", "=": "Equals",
-         "^": "Power", "sqrt": "Square root", "π": "Pi", "%": "Percent" ][key] ?? key
+         "%": "Percent"][key] ?? key
+    }
+}
+
+private struct CalculatorToolbarSurface: ViewModifier {
+    let ink: Color
+    let fill: Color
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26.0, *), !reduceTransparency, contrast != .increased {
+            content.glassEffect(.regular.interactive(), in: Circle())
+        } else {
+            content.background(fill, in: Circle())
+                .overlay(Circle().strokeBorder(ink.opacity(contrast == .increased ? 0.5 : 0.18), lineWidth: 1))
+        }
     }
 }
 

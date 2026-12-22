@@ -61,6 +61,52 @@ extension Calc84UITests {
         XCTAssertEqual(calculatorReadout.value as? String, "7")
     }
 
+    func testCalculatorScientificFunctionsAndLandscape() {
+        app.launch()
+        tap("Calculator mode"); tap("Scientific Calculator")
+        let device = XCUIDevice.shared
+        defer { device.orientation = .portrait }
+        let keys = ["(", ")", "mc", "m+", "m−", "mr", "2nd", "square", "cube", "^", "exp", "ten",
+                    "reciprocal", "sqrt", "cbrt", "root", "ln", "log", "factorial", "sin", "cos", "tan",
+                    "e", "EE", "Rand", "sinh", "cosh", "tanh", "π", "DEG"]
+        func checkKeys() {
+            for name in keys {
+                let key = app.buttons[name].firstMatch
+                XCTAssertTrue(key.isHittable, name)
+                XCTAssertGreaterThanOrEqual(key.frame.width, 43.9, name)
+                XCTAssertGreaterThanOrEqual(key.frame.height, 43.9, name)
+            }
+        }
+        XCTAssertTrue(app.buttons["sin"].waitForExistence(timeout: 8))
+        checkKeys()
+        enter("30"); app.buttons["sin"].tap(); tap("Equals")
+        XCTAssertEqual(calculatorReadout.value as? String, "0.5")
+        app.buttons["2nd"].tap(); app.buttons["asin"].tap(); tap("Equals")
+        XCTAssertEqual(calculatorReadout.value as? String, "30")
+        app.buttons["2nd"].tap(); app.buttons["m+"].tap()
+        enter("2"); app.buttons["m−"].tap()
+        device.orientation = .landscapeLeft
+        let deadline = Date().addingTimeInterval(15)
+        while app.frame.width <= app.frame.height && Date() < deadline { Thread.sleep(forTimeInterval: 0.25) }
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        checkKeys()
+        XCTAssertEqual(app.buttons["("].frame.minY, app.buttons["Clear all"].frame.minY, accuracy: 1)
+        XCTAssertEqual(app.buttons["DEG"].frame.maxY, app.buttons["Equals"].frame.maxY, accuracy: 1)
+        XCTAssertLessThan(app.buttons["DEG"].frame.maxX, app.buttons["1"].frame.minX)
+        enter(""); app.buttons["mr"].tap(); tap("Equals")
+        XCTAssertEqual(calculatorReadout.value as? String, "28")
+        app.buttons["mc"].tap()
+        enter("5"); app.buttons["factorial"].tap(); tap("Equals")
+        XCTAssertEqual(calculatorReadout.value as? String, "120")
+        enter("27"); app.buttons["root"].tap(); tap("3"); tap("Equals")
+        XCTAssertEqual(calculatorReadout.value as? String, "3")
+        app.buttons["square"].tap(); tap("Equals")
+        XCTAssertEqual(calculatorReadout.value as? String, "9")
+        device.orientation = .portrait
+        XCTAssertTrue(app.buttons["sin"].waitForExistence(timeout: 8))
+        XCTAssertEqual(calculatorReadout.value as? String, "9")
+    }
+
     func testCalculatorEqualsDistinguishesEvaluationFromFreshSetup() {
         app.launch()
         let equals = app.buttons.matching(identifier: "Equals")
@@ -91,9 +137,9 @@ extension Calc84UITests {
     func testCalculatorNestedDivideByZeroShowsErrorAndAllowsCorrection() {
         app.launch()
         tap("Calculator mode"); tap("Scientific Calculator")
-        enter("1"); tap("Divide"); tap("("); tap("1"); tap("Divide"); tap("0"); tap(")"); tap("Equals")
+        enter("1"); tap("Divide"); app.buttons["("].tap(); tap("1"); tap("Divide"); tap("0"); app.buttons[")"].tap(); tap("Equals")
         XCTAssertEqual(calculatorReadout.value as? String, "Result is undefined.")
-        tap("Delete last character"); tap("Delete last character"); tap("4"); tap(")"); tap("Equals")
+        tap("Delete last character"); tap("Delete last character"); tap("4"); app.buttons[")"].tap(); tap("Equals")
         XCTAssertEqual(calculatorReadout.value as? String, "4")
     }
 }

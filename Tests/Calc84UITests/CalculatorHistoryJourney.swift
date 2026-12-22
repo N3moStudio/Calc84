@@ -52,7 +52,18 @@ extension Calc84UITests {
         XCTAssertGreaterThanOrEqual(sine.frame.width, 43.9)
         XCTAssertGreaterThanOrEqual(sine.frame.height, 43.9)
         XCTAssertEqual(sine.frame.height, one.frame.height, accuracy: 1)
-        XCTAssertEqual(sine.frame.minX, one.frame.minX, accuracy: 1)
+        let left = app.buttons["("].firstMatch
+        let right = app.buttons["mr"].firstMatch
+        XCTAssertTrue(left.isHittable && right.isHittable)
+        XCTAssertEqual(left.frame.minX, one.frame.minX, accuracy: 1)
+        XCTAssertEqual(sine.frame.minX, app.buttons[")"].frame.minX, accuracy: 1)
+        XCTAssertEqual(right.frame.maxX, degrees.frame.maxX, accuracy: 1)
+        let gap = app.buttons[")"].frame.minX - left.frame.maxX
+        XCTAssertEqual(degrees.frame.minY - left.frame.minY, 4 * (left.frame.height + gap), accuracy: 5)
+        XCTAssertEqual(left.frame.height, one.frame.height, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(one.frame.height, 43.9)
+        XCTAssertGreaterThanOrEqual(basic.width, min(76, app.frame.width * 0.19))
+        XCTAssertLessThanOrEqual(one.frame.height, 55)
         XCTAssertEqual(degrees.frame.maxX, app.buttons["Equals"].frame.maxX, accuracy: 1)
         XCTAssertLessThan(one.frame.height, basic.height)
         XCTAssertLessThan(sine.frame.width, one.frame.width)
@@ -125,9 +136,9 @@ extension Calc84UITests {
     func testCalculatorEditsHistoryInItsOriginalMode() {
         app.launch()
         tap("Calculator mode"); tap("Scientific Calculator")
-        tap("sin"); tap("3"); tap("0"); tap(")")
+        app.buttons["sin"].tap(); tap("3"); tap("0"); app.buttons[")"].tap()
         tap("Add"); tap("1"); tap("Equals")
-        tap("DEG")
+        app.buttons["DEG"].tap()
         tap("Calculator mode"); tap("Basic Calculator")
 
         tap("History")

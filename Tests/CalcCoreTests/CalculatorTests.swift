@@ -36,6 +36,42 @@ final class CalculatorTests: XCTestCase {
         XCTAssertEqual(try Calculator.evaluate("100×15%"), 15)
         XCTAssertEqual(try Calculator.evaluate("1e-3+2"), 2.001, accuracy: 1e-12)
     }
+    func testScientificPadPrefixAndPostfixInput() throws {
+        XCTAssertEqual(Calculator.applying("sin", to: "2+"), "2+sin(")
+        XCTAssertEqual(Calculator.applying("sin", to: "2+30"), "2+sin(30)")
+        XCTAssertEqual(Calculator.applying("cube", to: "3+1e-2"), "3+1e-2³")
+        XCTAssertEqual(Calculator.applying("square", to: "3×(1+2)"), "3×(1+2)²")
+        XCTAssertEqual(Calculator.closingGroups("sin(sqrt(900"), "sin(sqrt(900))")
+        XCTAssertEqual(Calculator.closingGroups(")1("), ")1(")
+        for (key, input, expected) in [("cube","-2",-8.0), ("square","-3",9.0), ("factorial","5",120.0),
+                                      ("ten","2",100.0), ("two","3",8.0), ("reciprocal","4",0.25),
+                                      ("log","1000",3.0), ("binarylog","8",3.0), ("cbrt","-8",-2.0),
+                                      ("exp","1",M_E), ("sqrt","5+4",7.0)] {
+            XCTAssertEqual(try Calculator.evaluate(Calculator.applying(key, to: input)), expected, accuracy: 1e-10, key)
+        }
+    }
+
+    func testScientificSecondFunctionsAndDomains() throws {
+        for pair in [("asin","sin"), ("acos","cos"), ("atan","tan"),
+                     ("asinh","sinh"), ("acosh","cosh"), ("atanh","tanh")] {
+            for degrees in [true, false] {
+                XCTAssertEqual(try Calculator.evaluate(pair.0 + "(" + pair.1 + "(0.5))", degrees: degrees),
+                               0.5, accuracy: 1e-8, pair.0)
+            }
+        }
+        for (key, x, y, expected) in [("root","-27","3",-3.0), ("logbase","81","3",4.0),
+                                      ("reversepower","3","2",8.0)] {
+            let input = Calculator.closingGroups(Calculator.applying(key, to: x) + y)
+            XCTAssertEqual(try Calculator.evaluate(input), expected, accuracy: 1e-12)
+        }
+        XCTAssertEqual(try Calculator.evaluate("0!+1!+3!²"), 38)
+        XCTAssertEqual(try Calculator.evaluate("1.5E−3"), 0.0015)
+        for input in ["171!", "(-1)!", "3.2!", "asin(2)", "atanh(1)", "root(-4,2)", "root(5,0)",
+                      "logbase(3,1)", "logbase(8,-2)", "logbase(3,)", "1÷(1e200²)", "1÷(171!)"] {
+            XCTAssertThrowsError(try Calculator.evaluate(input), input)
+        }
+    }
+
     func testRejectsInvalidOrUndefinedExpressions() {
         for input in ["", "2+", "1/0", "sqrt(-1)", "2(3)", "tan(90)", "foo(2)", "2..3", "(3+1", "2;4"] {
             XCTAssertThrowsError(try Calculator.evaluate(input), input)

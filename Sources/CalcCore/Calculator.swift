@@ -12,10 +12,8 @@ public enum CalculationError: Error, LocalizedError {
 
 /// A bounded recursive-descent parser. Never evaluates scripts or arbitrary code.
 public struct Calculator {
-    /// Toggle the last operand without changing the preceding calculation.
-    public static func toggleSign(_ expression: String) -> String {
+    private static func splitOperand(_ expression: String) -> (String, String) {
         let characters = Array(expression)
-        guard !characters.isEmpty else { return expression }
         var depth = 0
         var start = 0
         for index in characters.indices.reversed() {
@@ -25,18 +23,22 @@ public struct Calculator {
                 if depth > 0 { depth -= 1; continue }
                 start = index + 1; break
             }
-            guard depth == 0, "+−-×÷*/^".contains(character) else { continue }
+            guard depth == 0, "+−-×÷*/^,".contains(character) else { continue }
             // Signs following an operator or an opening parenthesis are unary;
             // signs immediately after a numeric exponent belong to the number.
             if character == "+" || character == "-" || character == "−" {
-                if index == 0 || "+−-×÷*/^(".contains(characters[index - 1]) { continue }
+                if index == 0 || "+−-×÷*/^(,".contains(characters[index - 1]) { continue }
                 if (characters[index - 1] == "e" || characters[index - 1] == "E"),
                    index >= 2, characters[index - 2].isNumber || characters[index - 2] == "." { continue }
             }
             start = index + 1; break
         }
-        let prefix = String(characters[..<start])
-        let operand = String(characters[start...])
+        return (String(characters[..<start]), String(characters[start...]))
+    }
+
+    /// Toggle the last operand without changing the preceding calculation.
+    public static func toggleSign(_ expression: String) -> String {
+        let (prefix, operand) = splitOperand(expression)
         guard !operand.isEmpty else { return expression }
         if operand.hasPrefix("-("), operand.hasSuffix(")") {
             return prefix + String(operand.dropFirst(2).dropLast())
@@ -44,8 +46,43 @@ public struct Calculator {
         return prefix + "-(" + operand + ")"
     }
 
+    /// Accept either sin → 30 or 30 → sin. Never rewrite earlier terms.
+    public static func applying(_ key: String, to expression: String) -> String {
+        let (prefix, operand) = splitOperand(expression)
+        let hasValue = !operand.isEmpty
+        let value = hasValue ? operand : "0"
+        switch key {
+        case "square", "cube", "factorial":
+            let suffix = key == "square" ? "²" : key == "cube" ? "³" : "!"
+            let needsGroup = value.first.map { "+-−".contains($0) } ?? false
+            return prefix + (needsGroup ? "(" + value + ")" : value) + suffix
+        case "reciprocal": return prefix + "1÷(" + (hasValue ? value + ")" : "")
+        case "exp", "ten", "two":
+            let base = key == "exp" ? "e" : key == "ten" ? "10" : "2"
+            return prefix + base + "^(" + (hasValue ? value + ")" : "")
+        case "root", "logbase", "reversepower":
+            return prefix + key + "(" + value + ","
+        case "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh",
+             "asinh", "acosh", "atanh", "sqrt", "cbrt", "ln", "log", "binarylog":
+            return prefix + key + "(" + (hasValue ? operand + ")" : "")
+        default: return expression
+        }
+    }
+
+    /// Equals closes any still open function arguments. The parser stays strict.
+    public static func closingGroups(_ expression: String) -> String {
+        var depth = 0
+        for c in expression {
+            if c == "(" { depth += 1 }
+            if c == ")" { depth -= 1 }
+            if depth < 0 { return expression }
+        }
+        guard expression.count + depth <= 256 else { return expression }
+        return expression + String(repeating: ")", count: depth)
+    }
+
     public static func clearEntry(_ expression: String) -> String {
-        guard let boundary = expression.lastIndex(where: { "+−×÷*/^".contains($0) }) else { return "" }
+        guard let boundary = expression.lastIndex(where: { "+−×÷*/^,".contains($0) }) else { return "" }
         return String(expression[...boundary])
     }
 
@@ -106,7 +143,16 @@ public struct Calculator {
             // A later operation can hide an invalid operand, e.g. 1/(1/0)
             // or sqrt(-1)^0. Reject it before another operation consumes it.
             guard value.isFinite else { throw CalculationError.nonFinite }
-            while take("%") { value /= 100 }
+            while index < characters.count {
+                if take("%") { value /= 100 }
+                else if take("²") { value *= value }
+                else if take("³") { value = value * value * value }
+                else if take("!") {
+                    guard (0...170).contains(value), value.rounded() == value else { throw CalculationError.nonFinite }
+                    value = (1..<(Int(value) + 1)).reduce(1.0) { $0 * Double($1) }
+                } else { break }
+                guard value.isFinite else { throw CalculationError.nonFinite }
+            }
             if take("^") {
                 value = pow(value, try unary())
                 guard value.isFinite else { throw CalculationError.nonFinite }
@@ -128,12 +174,42 @@ public struct Calculator {
                 if name == "e" { return M_E }
                 guard take("(") else { throw CalculationError.invalidExpression }
                 let value = try sum()
+                guard value.isFinite else { throw CalculationError.nonFinite }
+                if ["root", "logbase", "reversepower"].contains(name) {
+                    guard take(",") else { throw CalculationError.invalidExpression }
+                    let y = try sum()
+                    guard take(")") else { throw CalculationError.invalidExpression }
+                    guard y.isFinite else { throw CalculationError.nonFinite }
+                    switch name {
+                    case "logbase":
+                        guard y > 0, y != 1 else { throw CalculationError.nonFinite }
+                        return log(value) / log(y)
+                    case "root":
+                        guard y != 0 else { throw CalculationError.nonFinite }
+                        if value < 0, abs(y.truncatingRemainder(dividingBy: 2)) == 1 {
+                            return -pow(-value, 1 / y)
+                        }
+                        return pow(value, 1 / y)
+                    default: return pow(y, value)
+                    }
+                }
                 guard take(")") else { throw CalculationError.invalidExpression }
                 let angle = degrees ? value * .pi / 180 : value
                 switch name {
                 case "sin": return sin(angle)
                 case "cos": return cos(angle)
                 case "tan": return abs(cos(angle)) < 1e-14 ? .nan : tan(angle)
+                case "asin": return asin(value) * (degrees ? 180 / .pi : 1)
+                case "acos": return acos(value) * (degrees ? 180 / .pi : 1)
+                case "atan": return atan(value) * (degrees ? 180 / .pi : 1)
+                case "sinh": return sinh(value)
+                case "cosh": return cosh(value)
+                case "tanh": return tanh(value)
+                case "asinh": return asinh(value)
+                case "acosh": return acosh(value)
+                case "atanh": return atanh(value)
+                case "binarylog": return log2(value)
+                case "cbrt": return cbrt(value)
                 case "sqrt": return sqrt(value)
                 case "ln": return log(value)
                 case "log": return log10(value)
@@ -142,11 +218,11 @@ public struct Calculator {
                 }
             }
             let start = index
-            while index < characters.count, characters[index].isNumber || characters[index] == "." { index += 1 }
+            while index < characters.count, "0123456789".contains(characters[index]) || characters[index] == "." { index += 1 }
             if index < characters.count, characters[index] == "e" || characters[index] == "E" {
                 index += 1
                 if index < characters.count, characters[index] == "+" || characters[index] == "-" { index += 1 }
-                while index < characters.count, characters[index].isNumber { index += 1 }
+                while index < characters.count, "0123456789".contains(characters[index]) { index += 1 }
             }
             guard index > start, let number = Double(String(characters[start..<index])) else {
                 throw CalculationError.invalidExpression

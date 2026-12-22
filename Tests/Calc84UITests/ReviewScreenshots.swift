@@ -7,6 +7,25 @@ extension Calc84UITests {
         XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 20))
         enter("128"); tap("Add"); tap("3"); tap("6"); tap("Equals")
         try recordReview("review-calculator")
+        #if !CALC84_BASELINE
+        // Scientific comparison begins
+        tap("Calculator mode"); tap("Scientific Calculator")
+        XCTAssertTrue(app.buttons["sin"].waitForExistence(timeout: 8))
+        try recordReview("review-scientific")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let untilWide = Date().addingTimeInterval(15)
+        while app.frame.width <= app.frame.height && Date() < untilWide { Thread.sleep(forTimeInterval: 0.25) }
+        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        XCTAssertTrue(app.buttons["Equals"].isHittable)
+        try recordReview("review-scientific-wide")
+        XCUIDevice.shared.orientation = .portrait
+        let untilTall = Date().addingTimeInterval(15)
+        while app.frame.width >= app.frame.height && Date() < untilTall { Thread.sleep(forTimeInterval: 0.25) }
+        XCTAssertLessThan(app.frame.width, app.frame.height)
+        tap("Calculator mode"); tap("Basic Calculator")
+        XCTAssertTrue(app.buttons["sin"].waitForNonExistence(timeout: 8))
+        // Scientific comparison ends
+        #endif
         enter("1234567890123"); try recordReview("review-long")
         enter("1"); tap("Divide"); tap("0"); tap("Equals")
         try recordReview("review-error")

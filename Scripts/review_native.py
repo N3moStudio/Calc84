@@ -88,7 +88,13 @@ def baseline_project(build=None):
         # The shared-code enrollment parameter was removed in 37. Only change the fixture.
         test = test.replace(', backupCodeEnabled: true', '')
         review = old / 'Tests' / UI / 'ReviewScreenshots.swift'
-        review.write_text(review.read_text().replace('#if !CALC84_BASELINE', '#if targetEnvironment(simulator)'))
+        # Repeat the same rotation sequence against the original app, using its own controls.
+        sequence = (ROOT / 'Tests' / UI / review.name).read_text().split(
+            '// Scientific comparison begins')[1].split('// Scientific comparison ends')[0]
+        anchor = 'try recordReview("review-calculator")'
+        original = review.read_text().replace('#if !CALC84_BASELINE', '#if targetEnvironment(simulator)')
+        require(original.count(anchor) == 1, 'Missing original calculator capture')
+        review.write_text(original.replace(anchor, anchor + sequence.rstrip()))
     (old / 'Tests' / (product + 'AppTests') / seed).write_text(
         test.replace('@testable import Calc84', '@testable import ' + product))
     if build:
@@ -313,6 +319,8 @@ class Review:
                 require(set(hashes) == SCREEN_NAMES, 'Missing review screens ' +
                         ', '.join(sorted(SCREEN_NAMES - set(hashes))))
                 self.report['captures'][name] = hashes
+                if variant in ('A', 'B', 'original'):
+                    self.record_extra('calculator-' + name, result, ['scientific', 'scientific-wide'])
                 print('Recorded', name, len(hashes), 'approved PNGs', flush=True)
 
     def check_opt_outs(self, stage):
@@ -451,7 +459,7 @@ class Review:
                 test = UI + '/' + UI + '/testCalculatorAcceptsOffCenterAndRapidKeypadTaps'
                 rotation = UI + '/' + UI + '/testCalculatorChainsAcrossRotation'
                 sizing = UI + '/' + UI + '/testCalculatorBasicAndScientificKeySizes'
-                self.xcode(label, {test, rotation, sizing})
+                self.xcode(label, {test, rotation, sizing, UI + '/' + UI + '/testCalculatorScientificFunctionsAndLandscape'})
                 result = self.xcode(label + '-studio', {UI + '/' + UI + '/testStudioAccessibilityLayout'})
                 self.record_extra('studio-' + label, result, ['studio-accessibility'])
                 self.report['devices'][label] = device
