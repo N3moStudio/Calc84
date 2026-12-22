@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from review_gates import (APP, UI, ROOT, HEAVY, SEED, PROBE, REVIEW, PHASES, SCREEN_NAMES,
+from review_gates import (APP, UI, ROOT, HEAVY, SEED, PROBE, REVIEW, PHASES, SCREEN_NAMES, SCIENTIFIC_NAMES,
                           check_summary, diagnostics, expected, passed_cases, verify_methods)
 from review_native import PHOTO, MOTION, JOURNEY, export_screens
 
@@ -87,7 +87,7 @@ class ReviewTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             data = b'\x89PNG\r\n\x1a\n' + b'sample'
-            report = {'baseline': BASE, 'directUpdates': {'37': ORIGINAL}, 'sha': 'b' * 40, 'captures': {}}
+            report = {'baseline': BASE, 'directUpdates': {'37': ORIGINAL}, 'sha': 'b' * 40, 'captures': {}, 'extraScreens': {}}
             for variant in VARIANTS:
                 for mode in MODES:
                     group = variant + '-' + mode
@@ -96,12 +96,23 @@ class ReviewTests(unittest.TestCase):
                     for name in SCREEN_NAMES:
                         (root/group/(name+'.png')).write_bytes(data)
                         report['captures'][group][name] = hashlib.sha256(data).hexdigest()
+                    extra = 'calculator-' + group
+                    (root/extra).mkdir()
+                    report['extraScreens'][extra] = {}
+                    for name in SCIENTIFIC_NAMES:
+                        (root/extra/(name+'.png')).write_bytes(data)
+                        report['extraScreens'][extra][name] = hashlib.sha256(data).hexdigest()
             (root/'A-light'/'failure-screen.png').write_bytes(data)
             with redirect_stdout(io.StringIO()):
                 build(root, report, root/'review')
             with zipfile.ZipFile(root/'review.zip') as bundle:
-                self.assertEqual(len(bundle.namelist()), 1+len(SCREEN_NAMES)*6)
+                self.assertEqual(len(bundle.namelist()), 1+len(SCREEN_NAMES | SCIENTIFIC_NAMES)*6)
                 self.assertFalse(any('failure-screen' in p for p in bundle.namelist()))
+            wide = root/'calculator-A-light'/'review-scientific-wide.png'
+            wide.write_bytes(b'corrupt')
+            with self.assertRaises(ValueError):
+                build(root, report, root/'bad-science')
+            wide.write_bytes(data)
             (root/'A-light'/'review-library.png').write_bytes(data+b'wrong')
             with self.assertRaises(ValueError):
                 build(root, report, root/'wrong')

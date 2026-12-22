@@ -12,16 +12,9 @@ extension Calc84UITests {
         tap("Calculator mode"); tap("Scientific Calculator")
         XCTAssertTrue(app.buttons["sin"].waitForExistence(timeout: 8))
         try recordReview("review-scientific")
-        XCUIDevice.shared.orientation = .landscapeLeft
-        let untilWide = Date().addingTimeInterval(15)
-        while app.frame.width <= app.frame.height && Date() < untilWide { Thread.sleep(forTimeInterval: 0.25) }
-        XCTAssertGreaterThan(app.frame.width, app.frame.height)
-        XCTAssertTrue(app.buttons["Equals"].isHittable)
-        try recordReview("review-scientific-wide")
-        XCUIDevice.shared.orientation = .portrait
-        let untilTall = Date().addingTimeInterval(15)
-        while app.frame.width >= app.frame.height && Date() < untilTall { Thread.sleep(forTimeInterval: 0.25) }
-        XCTAssertLessThan(app.frame.width, app.frame.height)
+        rotateCalculator(wide: true)
+        recordWideCalculator()
+        rotateCalculator(wide: false)
         tap("Calculator mode"); tap("Basic Calculator")
         XCTAssertTrue(app.buttons["sin"].waitForNonExistence(timeout: 8))
         // Scientific comparison ends

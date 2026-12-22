@@ -35,12 +35,7 @@ extension Calc84UITests {
         XCTAssertEqual(calculatorReadout.value as? String, "5")
         let device = XCUIDevice.shared
         defer { device.orientation = .portrait }
-        device.orientation = .landscapeLeft
-        let deadline = Date().addingTimeInterval(15)
-        while app.frame.width <= app.frame.height && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.25)
-        }
-        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        rotateCalculator(wide: true)
         // The basic keypad and toolbar must be usable at the same time, without a scroll.
         XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 8))
         for key in ["History", "Settings", "Calculator mode", "Clear all", "1", "0", "Multiply", "Equals"] {
@@ -54,7 +49,7 @@ extension Calc84UITests {
         XCTAssertEqual(calculatorReadout.value as? String, "5")
         tap("Multiply"); tap("4"); tap("Equals")
         XCTAssertEqual(calculatorReadout.value as? String, "20")
-        device.orientation = .portrait
+        rotateCalculator(wide: false)
         XCTAssertTrue(calculatorReadout.waitForExistence(timeout: 12))
         XCTAssertEqual(calculatorReadout.value as? String, "20")
         tap("7")
@@ -85,10 +80,7 @@ extension Calc84UITests {
         XCTAssertEqual(calculatorReadout.value as? String, "30")
         app.buttons["2nd"].tap(); app.buttons["m+"].tap()
         enter("2"); app.buttons["m−"].tap()
-        device.orientation = .landscapeLeft
-        let deadline = Date().addingTimeInterval(15)
-        while app.frame.width <= app.frame.height && Date() < deadline { Thread.sleep(forTimeInterval: 0.25) }
-        XCTAssertGreaterThan(app.frame.width, app.frame.height)
+        rotateCalculator(wide: true)
         checkKeys()
         XCTAssertEqual(app.buttons["("].frame.minY, app.buttons["Clear all"].frame.minY, accuracy: 1)
         XCTAssertEqual(app.buttons["DEG"].frame.maxY, app.buttons["Equals"].frame.maxY, accuracy: 1)
@@ -102,7 +94,7 @@ extension Calc84UITests {
         XCTAssertEqual(calculatorReadout.value as? String, "3")
         app.buttons["square"].tap(); tap("Equals")
         XCTAssertEqual(calculatorReadout.value as? String, "9")
-        device.orientation = .portrait
+        rotateCalculator(wide: false)
         XCTAssertTrue(app.buttons["sin"].waitForExistence(timeout: 8))
         XCTAssertEqual(calculatorReadout.value as? String, "9")
     }

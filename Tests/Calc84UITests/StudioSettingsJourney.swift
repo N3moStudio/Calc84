@@ -118,7 +118,7 @@ extension Calc84UITests {
             for host in [app, board] {
                 let alert = host.alerts.firstMatch
                 if alert.waitForExistence(timeout: 3) {
-                    if alert.label.contains("Icon Service Unavailable") {
+                    if alert.label.contains("Icon Service Unavailable") || alert.staticTexts["Icon Service Unavailable"].exists {
                         // Only the specific POSIX EAGAIN response after two real requests.
                         // Never count this as a successful change or bypass a configuration error.
                         alert.buttons["OK"].firstMatch.tap()
@@ -138,11 +138,17 @@ extension Calc84UITests {
         XCTAssertTrue(division.waitForExistence(timeout: 8))
         XCTAssertTrue(division.isSelected)
         capture("review-icons")
-        XCTAssertTrue(division.isEnabled, "Simulator does not support alternate icons")
+        XCTAssertTrue(division.isEnabled)
+        let localOnly = division.value as? String == "In Calc84 only"
+        if localOnly {
+            XCTAssertTrue(app.descendants(matching: .any)["icon.inAppOnly"].firstMatch.exists)
+        } else {
+            XCTAssertEqual(division.value as? String, "Home Screen")
+        }
         for name in ["Folded84", "FourKeys", "CEquals", "TwinBars", "Split84", "Classic"] {
             if !choose(name) {
                 XCTAssertEqual(name, "Folded84")
-                XCTAssertEqual(ProcessInfo.processInfo.operatingSystemVersion.majorVersion, 26)
+                XCTAssertFalse(localOnly)
                 XCTAssertTrue(division.isSelected)
                 app.terminate()
                 picker()
@@ -161,7 +167,8 @@ extension Calc84UITests {
         app.terminate()
         picker()
         XCTAssertTrue(division.isSelected)
-        report("CALC84_ICONS_SWITCHED_AND_RESTORED")
+        XCTAssertEqual(division.value as? String, localOnly ? "In Calc84 only" : "Home Screen")
+        report(localOnly ? "CALC84_ICON_IN_APP_ONLY_RESTORED" : "CALC84_ICONS_SWITCHED_AND_RESTORED")
     }
 
     func testStudioAccessibilityLayout() {

@@ -7,10 +7,12 @@ import json
 import re
 import zipfile
 
-from review_gates import SCREEN_NAMES, BASE, ORIGINAL, require
+from review_gates import SCREEN_NAMES, SCIENTIFIC_NAMES, BASE, ORIGINAL, require
 
 ROUTES = {
     'calculator': ('Calculator', 'Launch the app. Enter 128 + 36 and tap Equals.'),
+    'scientific': ('Scientific', 'Keep 128 + 36 on screen and switch to Scientific Calculator.'),
+    'scientific-wide': ('Scientific in landscape', 'Rotate the scientific calculator to landscape.'),
     'long': ('Long entry', 'Tap Clear all and enter 1234567890123.'),
     'error': ('Calculation error', 'Clear the entry, enter 1 ÷ 0 and tap Equals.'),
     'empty': ('Empty library', 'Open a newly configured disposable library.'),
@@ -75,7 +77,7 @@ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();step(e.key==='A
 def build(input_dir, report, out):
     require(re.fullmatch('[0-9a-f]{40}', report['sha']) and report['baseline'] == BASE and
             report['directUpdates']['37'] == ORIGINAL, 'Invalid revisions')
-    require(SCREEN_NAMES == {'review-'+s for s in ROUTES}, 'Route list differs from screenshot allowlist')
+    require(SCREEN_NAMES | SCIENTIFIC_NAMES == {'review-'+s for s in ROUTES}, 'Route list differs from screenshot allowlist')
     require(not out.exists() and not out.with_suffix('.zip').exists(), 'Choose a new output path')
     options, sections, verified = [], [], {}
     for index, (page, (name, taps)) in enumerate(ROUTES.items(), 1):
@@ -84,9 +86,12 @@ def build(input_dir, report, out):
         for mode in MODES:
             for variant, caption in zip(VARIANTS, ('Original · 37','A · 38','B · 38')):
                 group = variant + '-' + mode
+                scientific = 'review-' + page in SCIENTIFIC_NAMES
+                if scientific:
+                    group = 'calculator-' + group
                 filename = 'review-' + page + '.png'
                 source = input_dir / group / filename
-                expected = report['captures'][group]['review-' + page]
+                expected = report['extraScreens' if scientific else 'captures'][group]['review-' + page]
                 data = source.read_bytes()
                 require(data[:8] == b'\x89PNG\r\n\x1a\n' and hashlib.sha256(data).hexdigest() == expected,
                         'Unverified capture ' + group + '/' + filename)

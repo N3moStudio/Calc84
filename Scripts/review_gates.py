@@ -13,6 +13,7 @@ PHASES = ('upgrade', 'designs', 'journey', 'setup', 'media', 'devices')
 SCREEN_NAMES = {'review-' + s for s in (
     'calculator long error empty library import settings backup verify restore appearance '
     'selection viewer details metadata').split()}
+SCIENTIFIC_NAMES = {'review-scientific', 'review-scientific-wide'}
 ORIGINAL = '6e432d283b6e20528e31508f2b05392ac2375e13'
 BASE = '5774c88f0d419d297ff7fed1351ef5e71911f598'
 REVIEW = UI + '/' + UI + '/testReviewScreenshots'
@@ -97,6 +98,12 @@ def check_native(report):
             require(set(captures) == SCREEN_NAMES and all(
                 re.fullmatch('[a-f0-9]{64}', digest) for digest in captures.values()),
                 'Missing approved screen')
+            if variant != 'before':
+                group = 'calculator-' + variant + '-' + mode
+                extra = report.get('extraScreens', {}).get(group, {})
+                require(set(extra) == SCIENTIFIC_NAMES and all(
+                    re.fullmatch('[a-f0-9]{64}', digest) for digest in extra.values()),
+                    'Missing scientific views for ' + group)
     require({'compact', 'large', 'tablet'} <= set(report['devices']), 'Missing device sizes')
 
 

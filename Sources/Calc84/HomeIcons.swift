@@ -39,17 +39,31 @@ enum HomeIcon: String, CaseIterable, Identifiable, Sendable {
 @MainActor
 final class HomeIconSelection: ObservableObject {
     static let shared = HomeIconSelection()
-    @Published private(set) var selected = HomeIcon.installed(UIApplication.shared.alternateIconName)
+    private static let localKey = "appearance.inAppIcon"
+    @Published private(set) var selected = HomeIconSelection.currentSelection()
     @Published private(set) var pending: HomeIcon?
     var supported: Bool { UIApplication.shared.supportsAlternateIcons }
 
+    private static func currentSelection() -> HomeIcon {
+        let app = UIApplication.shared
+        if app.supportsAlternateIcons { return HomeIcon.installed(app.alternateIconName) }
+        return HomeIcon.installed(UserDefaults.standard.string(forKey: localKey) ?? app.alternateIconName)
+    }
+
     func refresh() {
-        let current = HomeIcon.installed(UIApplication.shared.alternateIconName)
+        let current = Self.currentSelection()
         if current != selected { selected = current }
     }
 
     func choose(_ icon: HomeIcon) async throws {
-        guard supported, pending == nil, icon != selected else { return }
+        guard pending == nil, icon != selected else { return }
+        guard supported else {
+            // Some simulators and hosted installations have no Home Screen icon service.
+            // Keep this preference separate. Never replay it as a system icon request.
+            UserDefaults.standard.set(icon.rawValue, forKey: Self.localKey)
+            refresh()
+            return
+        }
         pending = icon
         defer { refresh(); pending = nil }
         do {
@@ -150,13 +164,15 @@ struct HomeIconSettings: View {
                     .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + 62 }
                     .accessibilityLabel(icon.title)
                     .accessibilityIdentifier("icon." + icon.rawValue)
+                    .accessibilityValue(icons.supported ? "Home Screen" : "In Calc84 only")
                     .accessibilityAddTraits(selected ? [.isSelected] : [])
-                    .disabled(!icons.supported || icons.pending != nil)
+                    .disabled(icons.pending != nil)
                 }
-            } footer: {
+            } header: {
                 if !icons.supported {
-                    Text("This installation only supports the default app icon.")
-                        .accessibilityIdentifier("icon.unsupported")
+                    Text("This choice only changes the icon inside Calc84. iOS has disabled Home Screen changes here.")
+                        .textCase(nil)
+                        .accessibilityIdentifier("icon.inAppOnly")
                 }
             }
         }

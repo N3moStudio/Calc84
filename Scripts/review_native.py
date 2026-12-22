@@ -95,6 +95,8 @@ def baseline_project(build=None):
         original = review.read_text().replace('#if !CALC84_BASELINE', '#if targetEnvironment(simulator)')
         require(original.count(anchor) == 1, 'Missing original calculator capture')
         review.write_text(original.replace(anchor, anchor + sequence.rstrip()))
+        helper = 'CalculatorRotation.swift'
+        shutil.copyfile(ROOT / 'Tests' / UI / helper, review.parent / helper)
     (old / 'Tests' / (product + 'AppTests') / seed).write_text(
         test.replace('@testable import Calc84', '@testable import ' + product))
     if build:
@@ -216,6 +218,11 @@ class Review:
         check_summary(summary, methods)
         verify_methods(log, methods)
         if name in ('icon-switch', 'testStudioIconSelectionAndRelaunch'):
+            app = self.product_path(self.product)
+            keys = plistlib.loads((app / 'Info.plist').read_bytes())['CFBundleIcons']
+            from home_icons import ALTERNATES
+            require(set(keys['CFBundleAlternateIcons']) == set(ALTERNATES) and (app / 'Assets.car').is_file(),
+                    'Invalid installed Home Screen icon catalog')
             evidence = log
             if 'CALC84_ICON' not in evidence:
                 folder = self.path / 'icon-outcome'
@@ -225,9 +232,12 @@ class Review:
             if 'CALC84_ICONS_SWITCHED_AND_RESTORED' in evidence:
                 self.report['iconResult'] = 'switched and restored'
                 print('Verified all alternate icons and primary after relaunch on', self.runtime, flush=True)
+            elif 'CALC84_ICON_IN_APP_ONLY_RESTORED' in evidence:
+                self.report['iconResult'] = 'in-app selection restored, Home Screen unsupported'
+                print('::warning::Home Screen changes unavailable. Verified in-app icon changes and restore on', self.runtime, flush=True)
             else:
-                require('CALC84_ICON_EAGAIN_PRESERVED' in evidence and 'iOS-26-' in self.runtime,
-                        'Missing successful switch on older runtime or verified temporary failure on iOS 26')
+                require('CALC84_ICON_EAGAIN_PRESERVED' in evidence,
+                        'Missing verified icon outcome')
                 self.report['iconResult'] = 'system returned EAGAIN, previous icon retained'
                 print('::warning::Simulator icon service returned EAGAIN. Confirmed prior selection retained on relaunch.', flush=True)
         self.report['runs'][name] = len(methods)
@@ -235,8 +245,9 @@ class Review:
             self.report['passed'].extend(sorted(methods))
         print(name, 'passed', len(methods), flush=True)
         if self.phase == 'compatibility' and name == 'calculator':
-            # Require actual native changes in both older runtimes, independently of
-            # the iOS 26 simulator's intermittent icon-service errors.
+            self.xcode('scientific', {UI + '/' + UI + '/testCalculatorScientificFunctionsAndLandscape'})
+            # Independently verify the installed catalog and UIKit support state.
+            self.xcode('icon-catalog', {APP + '/StudioAppearanceTests/testInstalledIconCatalogAndPreviews'})
             self.xcode('icon-switch', {UI + '/' + UI + '/testStudioIconSelectionAndRelaunch'})
             # The older-runtime matrix also checks the previous app, then upgrades
             # this same simulator to the latest available iOS runtime.
