@@ -103,6 +103,8 @@ def check_native(report):
 def diagnostics(log):
     # Only print code locations, method names and compiler diagnostics.
     locations = re.findall(r'([\w.-]+\.swift:\d+(?::\d+)?)\s*:\s*(?:fatal )?error:', log)
+    # Xcode 26 can include an intervening test identifier before "error".
+    locations += re.findall(r'([\w.-]+\.swift:\d+)(?::\d+)?:[^\n]{0,180}?(?:error:|failed|XCTAssert)', log)
     failed = re.findall(r"Test Case ['\"](?:-\[)?(?:\w+\.)?(\w+)[ .](test\w+)\]?['\"] failed", log)
     for label in sorted(set(locations))[:25]:
         print('Xcode issue in', label, flush=True)

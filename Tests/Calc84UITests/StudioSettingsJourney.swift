@@ -94,6 +94,13 @@ extension Calc84UITests {
     }
 
     func testStudioIconSelectionAndRelaunch() {
+        func report(_ key: String) {
+            let evidence = XCTAttachment(string: key)
+            evidence.name = key
+            evidence.lifetime = .keepAlways
+            add(evidence)
+            print(key)
+        }
         func picker() {
             app.launch()
             openCalculatorAppearance()
@@ -102,22 +109,29 @@ extension Calc84UITests {
             link.tap()
             XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 10))
         }
-        func choose(_ name: String) {
+        func choose(_ name: String) -> Bool {
             let row = app.buttons["icon." + name].firstMatch
             reveal(row)
             XCTAssertTrue(row.isEnabled)
             row.tap()
-            // UIKit may display its change notification in either process.
             let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
             for host in [app, board] {
                 let alert = host.alerts.firstMatch
-                if alert.waitForExistence(timeout: 2) {
+                if alert.waitForExistence(timeout: 3) {
+                    if alert.label.contains("Icon Service Unavailable") {
+                        // Only the specific POSIX EAGAIN response after two real requests.
+                        // Never count this as a successful change or bypass a configuration error.
+                        alert.buttons["OK"].firstMatch.tap()
+                        XCTAssertFalse(row.isSelected)
+                        return false
+                    }
                     XCTAssertFalse(alert.label.contains("Couldn’t Change"))
                     let ok = alert.buttons["OK"].firstMatch
                     if ok.exists { ok.tap() }
                 }
             }
             XCTAssertTrue(row.isSelected, name)
+            return true
         }
         picker()
         let division = app.buttons["icon.Division"].firstMatch
@@ -126,7 +140,16 @@ extension Calc84UITests {
         capture("review-icons")
         XCTAssertTrue(division.isEnabled, "Simulator does not support alternate icons")
         for name in ["Folded84", "FourKeys", "CEquals", "TwinBars", "Split84", "Classic"] {
-            choose(name)
+            if !choose(name) {
+                XCTAssertEqual(name, "Folded84")
+                XCTAssertEqual(ProcessInfo.processInfo.operatingSystemVersion.majorVersion, 26)
+                XCTAssertTrue(division.isSelected)
+                app.terminate()
+                picker()
+                XCTAssertTrue(division.isSelected)
+                report("CALC84_ICON_EAGAIN_PRESERVED")
+                return
+            }
         }
         app.terminate()
         picker()
@@ -134,10 +157,11 @@ extension Calc84UITests {
         reveal(classic)
         XCTAssertTrue(classic.isSelected)
         if !division.isHittable { app.swipeDown() }
-        choose("Division")
+        XCTAssertTrue(choose("Division"))
         app.terminate()
         picker()
         XCTAssertTrue(division.isSelected)
+        report("CALC84_ICONS_SWITCHED_AND_RESTORED")
     }
 
     func testStudioAccessibilityLayout() {

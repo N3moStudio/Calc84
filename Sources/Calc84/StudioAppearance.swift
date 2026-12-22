@@ -203,6 +203,7 @@ struct StudioSizeSection: View {
     @Environment(\.dynamicTypeSize) private var type
     var surface: Color
     var symbolColor: Color
+    var valueColor: Color = .secondary
     private var scale: StudioSize { .read(raw) }
     private var selection: Binding<Double> {
         Binding(get: { Double(scale.rawValue) }, set: { newValue in
@@ -230,7 +231,7 @@ struct StudioSizeSection: View {
                 header {
                     Text("Interface size")
                     if type < .xxLarge { Spacer(minLength: 0) }
-                    Text(scale.title).foregroundStyle(.secondary)
+                    Text(scale.title).foregroundStyle(valueColor)
                         .accessibilityIdentifier("appearance.scaleTitle")
                 }
                 HStack(spacing: 4) {

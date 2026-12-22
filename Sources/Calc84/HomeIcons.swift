@@ -52,13 +52,28 @@ final class HomeIconSelection: ObservableObject {
         guard supported, pending == nil, icon != selected else { return }
         pending = icon
         defer { refresh(); pending = nil }
-        try await UIApplication.shared.setAlternateIconName(icon.alternateName)
+        do {
+            try await UIApplication.shared.setAlternateIconName(icon.alternateName)
+        } catch let error as NSError where Self.temporarilyUnavailable(error) {
+            // An active SpringBoard transition can return EAGAIN. Retry the same explicit
+            // choice once, provided it hasn't already been applied or left the foreground.
+            try await Task.sleep(for: .milliseconds(600))
+            let app = UIApplication.shared
+            if app.alternateIconName == icon.alternateName { return }
+            guard app.applicationState == .active else { throw error }
+            try await app.setAlternateIconName(icon.alternateName)
+        }
+    }
+
+    static func temporarilyUnavailable(_ error: NSError) -> Bool {
+        error.domain == NSPOSIXErrorDomain && error.code == Int(EAGAIN)
     }
 }
 
 @MainActor
 struct IconPreview: View {
     let icon: HomeIcon
+    var corner: CGFloat = 13
     private static let images: [HomeIcon: UIImage] = {
         var images: [HomeIcon: UIImage] = [:]
         for item in HomeIcon.allCases {
@@ -72,7 +87,7 @@ struct IconPreview: View {
     var body: some View {
         if let image = Self.images[icon] {
             Image(uiImage: image).resizable().scaledToFit()
-                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
                 .accessibilityHidden(true)
         }
     }
@@ -83,7 +98,7 @@ struct HomeIconLink: View {
     @ObservedObject private var icons = HomeIconSelection.shared
     var body: some View {
         NavigationLink { HomeIconSettings() } label: {
-            SettingsRow("App Icon", symbol: "app.dashed", value: icons.selected.title)
+            SettingsRow("App Icon", symbol: "app", value: icons.selected.title, artwork: icons.selected)
         }
         .accessibilityIdentifier("appearance.appIcon")
         .onAppear { icons.refresh() }
@@ -96,6 +111,7 @@ struct HomeIconSettings: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.calc84Theme) private var theme
     @State private var failed = false
+    @State private var temporary = false
 
     var body: some View {
         ThemedList {
@@ -105,7 +121,10 @@ struct HomeIconSettings: View {
                     Button {
                         Task {
                             do { try await icons.choose(icon) }
-                            catch { failed = true }
+                            catch {
+                                temporary = HomeIconSelection.temporarilyUnavailable(error as NSError)
+                                failed = true
+                            }
                         }
                     } label: {
                         HStack(spacing: 14) {
@@ -144,9 +163,13 @@ struct HomeIconSettings: View {
         .navigationTitle("App Icon").navigationBarTitleDisplayMode(.inline)
         .onAppear { icons.refresh() }
         .onChange(of: phase) { _, value in if value == .active { icons.refresh() } }
-        .alert("Couldn’t Change App Icon", isPresented: $failed) {
+        .alert(temporary ? "Icon Service Unavailable" : "Couldn’t Change App Icon", isPresented: $failed) {
             Button("OK", role: .cancel) {}
-        } message: { Text("iOS didn’t apply the change. Try again when the app is active.") }
+        } message: {
+            Text(temporary
+                 ? "iOS is temporarily unable to change icons. Your current icon is unchanged. Try again later."
+                 : "iOS didn’t apply the change. Check that your installation supports alternate icons.")
+        }
     }
 }
 #endif

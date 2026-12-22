@@ -7,18 +7,24 @@ import CalcCore
 struct SettingsRow: View {
     let title: String
     let symbol: String
+    let artwork: HomeIcon?
     var value: String? = nil
     var detail: String? = nil
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.studioSize) private var scale
     @Environment(\.calc84Theme) private var theme
 
-    init(_ title: String, symbol: String, value: String? = nil, detail: String? = nil) {
+    init(_ title: String, symbol: String, value: String? = nil, detail: String? = nil, artwork: HomeIcon? = nil) {
+        self.artwork = artwork
         self.title = title; self.symbol = symbol; self.value = value; self.detail = detail
     }
     var body: some View {
         HStack(spacing: 14) {
-            StudioIcon(symbol: symbol, color: Calc84Palette.color(.secondary, theme: theme))
+            if let artwork {
+                IconPreview(icon: artwork, corner: 7).frame(width: 28, height: 28)
+            } else {
+                StudioIcon(symbol: symbol, color: Calc84Palette.color(.secondary, theme: theme))
+            }
             VStack(alignment: .leading, spacing: 4 + scale.extraTextSpacing) {
                 let layout = size.isAccessibilitySize
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))

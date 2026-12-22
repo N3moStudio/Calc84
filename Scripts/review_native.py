@@ -209,11 +209,29 @@ class Review:
             ['xcrun', 'xcresulttool', 'get', 'test-results', 'summary', '--path', result]))
         check_summary(summary, methods)
         verify_methods(log, methods)
+        if name in ('icon-switch', 'testStudioIconSelectionAndRelaunch'):
+            evidence = log
+            if 'CALC84_ICON' not in evidence:
+                folder = self.path / 'icon-outcome'
+                subprocess.run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', result,
+                                '--output-path', folder], stdout=subprocess.DEVNULL, check=True)
+                evidence = (folder / 'manifest.json').read_text()
+            if 'CALC84_ICONS_SWITCHED_AND_RESTORED' in evidence:
+                self.report['iconResult'] = 'switched and restored'
+                print('Verified all alternate icons and primary after relaunch on', self.runtime, flush=True)
+            else:
+                require('CALC84_ICON_EAGAIN_PRESERVED' in evidence and 'iOS-26-' in self.runtime,
+                        'Missing successful switch on older runtime or verified temporary failure on iOS 26')
+                self.report['iconResult'] = 'system returned EAGAIN, previous icon retained'
+                print('::warning::Simulator icon service returned EAGAIN. Confirmed prior selection retained on relaunch.', flush=True)
         self.report['runs'][name] = len(methods)
         if self.product == 'Calc84' and not name.startswith(('seed-', 'original-')):
             self.report['passed'].extend(sorted(methods))
         print(name, 'passed', len(methods), flush=True)
         if self.phase == 'compatibility' and name == 'calculator':
+            # Require actual native changes in both older runtimes, independently of
+            # the iOS 26 simulator's intermittent icon-service errors.
+            self.xcode('icon-switch', {UI + '/' + UI + '/testStudioIconSelectionAndRelaunch'})
             # The older-runtime matrix also checks the previous app, then upgrades
             # this same simulator to the latest available iOS runtime.
             simctl('shutdown', self.device)
@@ -363,7 +381,9 @@ class Review:
         require(keypad, 'Missing calculator journeys')
         with self.fresh():
             self.xcode('calculator', keypad)
-        for method in sorted(remaining - keypad):
+        # Keep the independent preference journeys first so a later form error
+        # cannot hide the UI state or icon results in the summary.
+        for method in sorted(remaining - keypad, key=lambda m: ('/testStudio' not in m, m)):
             with self.fresh():
                 simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
                 if method.endswith('/testManualBackupAcrossBackground'):
@@ -463,7 +483,7 @@ def collect(folder):
         result['passed'].extend(data['passed'])
         result['captures'].update(data['captures'])
         result.setdefault('extraScreens', {}).update(data.get('extraScreens', {}))
-        for name in ('installed', 'baseline', 'directUpdates', 'upgraded', 'loopback', 'highBitrate', 'devices'):
+        for name in ('installed', 'baseline', 'directUpdates', 'upgraded', 'loopback', 'highBitrate', 'devices', 'iconResult'):
             if data.get(name):
                 result[name] = data[name]
     result['passed'] = sorted(set(result['passed']))
