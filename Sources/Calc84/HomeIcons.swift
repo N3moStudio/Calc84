@@ -29,6 +29,14 @@ enum HomeIcon: String, CaseIterable, Identifiable, Sendable {
         name.flatMap(Self.init(rawValue:)) ?? .division
     }
 
+    static func preference(in defaults: UserDefaults, systemName: String?) -> HomeIcon {
+        defaults.string(forKey: "appearance.inAppIcon").flatMap(HomeIcon.init(rawValue:)) ?? installed(systemName)
+    }
+
+    func remember(in defaults: UserDefaults) {
+        defaults.set(rawValue, forKey: "appearance.inAppIcon")
+    }
+
     var previewURL: URL? {
         Bundle.module.url(forResource: self == .division ? "Calc84Icon" : rawValue,
                           withExtension: "png", subdirectory: self == .division ? "Resources" : "Resources/Icons")
@@ -39,45 +47,49 @@ enum HomeIcon: String, CaseIterable, Identifiable, Sendable {
 @MainActor
 final class HomeIconSelection: ObservableObject {
     static let shared = HomeIconSelection()
-    private static let localKey = "appearance.inAppIcon"
-    @Published private(set) var selected = HomeIconSelection.currentSelection()
+    @Published private(set) var selected: HomeIcon
+    @Published private(set) var homeScreen: HomeIcon
     @Published private(set) var pending: HomeIcon?
     var supported: Bool { UIApplication.shared.supportsAlternateIcons }
 
-    private static func currentSelection() -> HomeIcon {
-        let app = UIApplication.shared
-        if app.supportsAlternateIcons { return HomeIcon.installed(app.alternateIconName) }
-        return HomeIcon.installed(UserDefaults.standard.string(forKey: localKey) ?? app.alternateIconName)
+    private init() {
+        let name = UIApplication.shared.alternateIconName
+        homeScreen = HomeIcon.installed(name)
+        selected = HomeIcon.preference(in: .standard, systemName: name)
     }
 
     func refresh() {
-        let current = Self.currentSelection()
+        let name = UIApplication.shared.alternateIconName
+        let installed = HomeIcon.installed(name)
+        if homeScreen != installed { homeScreen = installed }
+        let current = HomeIcon.preference(in: .standard, systemName: name)
         if current != selected { selected = current }
     }
 
     func choose(_ icon: HomeIcon) async throws {
-        guard pending == nil, icon != selected else { return }
-        guard supported else {
-            // Some simulators and hosted installations have no Home Screen icon service.
-            // Keep this preference separate. Never replay it as a system icon request.
-            UserDefaults.standard.set(icon.rawValue, forKey: Self.localKey)
-            refresh()
-            return
+        guard pending == nil else { return }
+        let app = UIApplication.shared
+        if supported && app.alternateIconName != icon.alternateName {
+            pending = icon
+            defer { refresh(); pending = nil }
+            do {
+                try await app.setAlternateIconName(icon.alternateName)
+            } catch let error as NSError where Self.temporarilyUnavailable(error) {
+                try await Task.sleep(for: .milliseconds(600))
+                if app.alternateIconName != icon.alternateName {
+                    guard app.applicationState == .active else { throw error }
+                    try await app.setAlternateIconName(icon.alternateName)
+                }
+            }
+            guard app.alternateIconName == icon.alternateName else { throw IconError.notApplied }
         }
-        pending = icon
-        defer { refresh(); pending = nil }
-        do {
-            try await UIApplication.shared.setAlternateIconName(icon.alternateName)
-        } catch let error as NSError where Self.temporarilyUnavailable(error) {
-            // An active SpringBoard transition can return EAGAIN. Retry the same explicit
-            // choice once, provided it hasn't already been applied or left the foreground.
-            try await Task.sleep(for: .milliseconds(600))
-            let app = UIApplication.shared
-            if app.alternateIconName == icon.alternateName { return }
-            guard app.applicationState == .active else { throw error }
-            try await app.setAlternateIconName(icon.alternateName)
-        }
+        // Save the choice only after a successful request or an explicit local-only tap.
+        // A later system reset must not lose the artwork or silently trigger another change.
+        icon.remember(in: .standard)
+        refresh()
     }
+
+    private enum IconError: Error { case notApplied }
 
     static func temporarilyUnavailable(_ error: NSError) -> Bool {
         error.domain == NSPOSIXErrorDomain && error.code == Int(EAGAIN)
@@ -164,7 +176,8 @@ struct HomeIconSettings: View {
                     .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + 62 }
                     .accessibilityLabel(icon.title)
                     .accessibilityIdentifier("icon." + icon.rawValue)
-                    .accessibilityValue(icons.supported ? "Home Screen" : "In Calc84 only")
+                    .accessibilityValue(icons.supported && (!selected || icons.homeScreen == icon)
+                                        ? "Home Screen" : "In Calc84 only")
                     .accessibilityAddTraits(selected ? [.isSelected] : [])
                     .disabled(icons.pending != nil)
                 }
@@ -173,6 +186,10 @@ struct HomeIconSettings: View {
                     Text("This choice only changes the icon inside Calc84. iOS has disabled Home Screen changes here.")
                         .textCase(nil)
                         .accessibilityIdentifier("icon.inAppOnly")
+                } else if icons.selected != icons.homeScreen {
+                    Text("The Home Screen uses \(icons.homeScreen.title). Tap the checked icon to apply it again.")
+                        .textCase(nil)
+                        .accessibilityIdentifier("icon.systemMismatch")
                 }
             }
         }

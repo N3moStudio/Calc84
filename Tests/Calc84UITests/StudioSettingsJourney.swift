@@ -109,6 +109,11 @@ extension Calc84UITests {
             link.tap()
             XCTAssertTrue(app.navigationBars["App Icon"].waitForExistence(timeout: 10))
         }
+        func selected(_ row: XCUIElement) {
+            let deadline = Date().addingTimeInterval(8)
+            while !row.isSelected && Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
+            XCTAssertTrue(row.isSelected)
+        }
         func choose(_ name: String) -> Bool {
             let row = app.buttons["icon." + name].firstMatch
             reveal(row)
@@ -130,7 +135,7 @@ extension Calc84UITests {
                     if ok.exists { ok.tap() }
                 }
             }
-            XCTAssertTrue(row.isSelected, name)
+            selected(row)
             return true
         }
         picker()
@@ -141,7 +146,8 @@ extension Calc84UITests {
         XCTAssertTrue(division.isEnabled)
         let localOnly = division.value as? String == "In Calc84 only"
         if localOnly {
-            XCTAssertTrue(app.descendants(matching: .any)["icon.inAppOnly"].firstMatch.exists)
+            XCTAssertTrue(app.descendants(matching: .any)["icon.inAppOnly"].firstMatch.exists ||
+                          app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "only changes the icon")).firstMatch.exists)
         } else {
             XCTAssertEqual(division.value as? String, "Home Screen")
         }
@@ -156,19 +162,28 @@ extension Calc84UITests {
                 report("CALC84_ICON_EAGAIN_PRESERVED")
                 return
             }
+            XCTAssertEqual(app.buttons["icon." + name].firstMatch.value as? String,
+                           localOnly ? "In Calc84 only" : "Home Screen")
         }
         app.terminate()
         picker()
         let classic = app.buttons["icon.Classic"].firstMatch
         reveal(classic)
-        XCTAssertTrue(classic.isSelected)
-        if !division.isHittable { app.swipeDown() }
+        selected(classic)
+        let resetBySystem = !localOnly && classic.value as? String == "In Calc84 only"
+        if !division.isHittable || resetBySystem { app.swipeDown() }
+        if resetBySystem {
+            XCTAssertTrue(app.descendants(matching: .any)["icon.systemMismatch"].firstMatch.exists ||
+                          app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "The Home Screen uses")).firstMatch.exists)
+        }
         XCTAssertTrue(choose("Division"))
         app.terminate()
         picker()
         XCTAssertTrue(division.isSelected)
         XCTAssertEqual(division.value as? String, localOnly ? "In Calc84 only" : "Home Screen")
-        report(localOnly ? "CALC84_ICON_IN_APP_ONLY_RESTORED" : "CALC84_ICONS_SWITCHED_AND_RESTORED")
+        if localOnly { report("CALC84_ICON_IN_APP_ONLY_RESTORED") }
+        else if resetBySystem { report("CALC84_ICON_SYSTEM_RESET_PREFERENCE_RETAINED") }
+        else { report("CALC84_ICONS_SWITCHED_AND_RESTORED") }
     }
 
     func testStudioAccessibilityLayout() {

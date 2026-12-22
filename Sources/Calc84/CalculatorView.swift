@@ -840,6 +840,9 @@ private struct CalculatorEntryView: UIViewRepresentable {
         if sizeChanged { view.textContainer.size = containerSize }
 
         let textChanged = view.text != expression
+        if textChanged || range.length != expression.utf16.count {
+            coordinator.preserveNumberSelection = false
+        }
         if textChanged { view.text = expression }
         let selectionChanged = view.selectedRange != range
         if selectionChanged { view.selectedRange = range }
@@ -863,25 +866,34 @@ private struct CalculatorEntryView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
         var selection: Binding<NSRange?>
         var isUpdating = false
+        var preserveNumberSelection = false
 
         init(selection: Binding<NSRange?>) { self.selection = selection }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
 
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            // A tap in the entry, including a new drag of the handles, starts a new selection.
+            preserveNumberSelection = false
+            return true
+        }
+
         @objc func selectNumber(_ tap: UITapGestureRecognizer) {
             guard let view = tap.view as? UITextView, let original = view.text,
-                  !original.isEmpty, original.utf8.allSatisfy({ (48...57).contains($0) }),
-                  let glyphs = view.textRange(from: view.beginningOfDocument, to: view.endOfDocument),
-                  view.firstRect(for: glyphs).insetBy(dx: -4, dy: -4).contains(tap.location(in: view)) else { return }
-            // A plain digit run has one unambiguous selection. Keep UIKit's normal
-            // word selection for expressions, punctuation, and long presses.
+                  !original.isEmpty, original.utf8.allSatisfy({ (48...57).contains($0) }) else { return }
+            // Double-tap anywhere in a single-number display. A changing font or
+            // horizontal scroll can make firstRect(for:) stale during hit testing.
+            let range = NSRange(location: 0, length: original.utf16.count)
+            preserveNumberSelection = true
+            selection.wrappedValue = range
+            view.becomeFirstResponder()
+            view.selectedRange = range
+            // UIKit can complete its own tap recognition after our recognizer.
             DispatchQueue.main.async { [weak self, weak view] in
-                guard let self, let view, view.window != nil, view.text == original else { return }
-                let range = NSRange(location: 0, length: original.utf16.count)
-                view.becomeFirstResponder()
+                guard let self, self.preserveNumberSelection, let view,
+                      view.window != nil, view.text == original else { return }
                 if view.selectedRange != range { view.selectedRange = range }
-                self.selection.wrappedValue = range
             }
         }
 
@@ -906,6 +918,9 @@ private struct CalculatorEntryView: UIViewRepresentable {
             guard !isUpdating, textView.isFirstResponder else { return }
             let range = textView.selectedRange
             guard Range(range, in: textView.text) != nil else { return }
+            // UIKit can collapse a selection as its edit menu dismisses on a
+            // keypad tap. The keypad still needs the selected range to replace it.
+            if preserveNumberSelection, range.length == 0 { return }
             selection.wrappedValue = range
         }
 

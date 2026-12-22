@@ -232,6 +232,9 @@ class Review:
             if 'CALC84_ICONS_SWITCHED_AND_RESTORED' in evidence:
                 self.report['iconResult'] = 'switched and restored'
                 print('Verified all alternate icons and primary after relaunch on', self.runtime, flush=True)
+            elif 'CALC84_ICON_SYSTEM_RESET_PREFERENCE_RETAINED' in evidence:
+                self.report['iconResult'] = 'simulator reset Home Screen, in-app selection retained'
+                print('::warning::Simulator reset the Home Screen after relaunch. Confirmed the preference, warning and return to Division.', flush=True)
             elif 'CALC84_ICON_IN_APP_ONLY_RESTORED' in evidence:
                 self.report['iconResult'] = 'in-app selection restored, Home Screen unsupported'
                 print('::warning::Home Screen changes unavailable. Verified in-app icon changes and restore on', self.runtime, flush=True)

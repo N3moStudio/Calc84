@@ -55,6 +55,20 @@ final class StudioAppearanceTests: XCTestCase {
         }
     }
 
+    func testRememberedArtworkIsIndependentOfAHomeScreenReset() throws {
+        let suite = "Calc84IconTests." + UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(HomeIcon.preference(in: prefs, systemName: nil), .division)
+        XCTAssertEqual(HomeIcon.preference(in: prefs, systemName: "FourKeys"), .keys)
+        for icon in HomeIcon.allCases {
+            icon.remember(in: prefs)
+            let relaunched = try XCTUnwrap(UserDefaults(suiteName: suite))
+            XCTAssertEqual(HomeIcon.preference(in: relaunched, systemName: nil), icon)
+            XCTAssertEqual(HomeIcon.preference(in: relaunched, systemName: "Classic"), icon)
+        }
+    }
+
     func testStudioSearchRequiresAllTerms() {
         XCTAssertTrue(StudioQuery(" \n ").isEmpty)
         XCTAssertTrue(StudioQuery("").matches("All settings"))
