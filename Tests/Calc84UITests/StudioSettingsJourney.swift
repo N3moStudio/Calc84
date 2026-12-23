@@ -3,7 +3,9 @@ import XCTest
 extension Calc84UITests {
     private func openCalculatorAppearance() {
         XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 20))
-        tap("Settings")
+        let settings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
         let card = app.buttons["settings.appearance"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["privacy.replaceKey"].exists)
@@ -85,7 +87,13 @@ extension Calc84UITests {
         openCalculatorAppearance()
         checkSize("Standard")
         XCTAssertTrue(scrollToTheme("Petal").isSelected)
-        tap("Reset Appearance")
+        // This is a separate lazy section below the last theme. Scroll it into
+        // the accessibility tree before querying or tapping its button.
+        let resetTheme = app.buttons.matching(NSPredicate(
+            format: "label CONTAINS[c] 'reset' AND label CONTAINS[c] 'appearance'")).firstMatch
+        reveal(resetTheme)
+        resetTheme.tap()
+        XCTAssertTrue(scrollToTheme("Bloom").isSelected)
         app.terminate()
         app.launch()
         openCalculatorAppearance()
@@ -144,29 +152,38 @@ extension Calc84UITests {
             for host in [app, board] {
                 let alert = host.alerts.firstMatch
                 if !alert.waitForExistence(timeout: 4) { continue }
-                let local = alert.buttons["Use in Calc84 only"].firstMatch
-                if local.exists {
-                    // Test the real decline and retry paths. Count this as an in-app
-                    // selection and explicitly report that the OS change failed.
-                    if !checkedCancel {
-                        alert.buttons["Cancel"].firstMatch.tap()
-                        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
-                        XCTAssertFalse(row.isSelected)
-                        let prior = app.buttons["icon." + previous].firstMatch
-                        XCTAssertTrue(prior.isSelected)
-                        checkedCancel = true
-                        row.tap()
-                        if !alert.waitForExistence(timeout: 6) { continue }
-                    }
-                    if local.exists {
-                        local.tap()
-                        appliedLocally = true
-                        scopes.append("declined")
-                        continue
-                    }
+                // iOS can title-case the same action differently across releases.
+                // Wait for the alert's buttons before classifying it.
+                let local = alert.buttons.matching(NSPredicate(
+                    format: "label CONTAINS[c] 'Calc84' AND label CONTAINS[c] 'use'")).firstMatch
+                let cancel = alert.buttons.matching(NSPredicate(format: "label ==[c] 'Cancel'")).firstMatch
+                let ok = alert.buttons.matching(NSPredicate(format: "label ==[c] 'OK'")).firstMatch
+                if local.waitForExistence(timeout: 2), !checkedCancel {
+                    XCTAssertTrue(cancel.waitForExistence(timeout: 3))
+                    cancel.tap()
+                    XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+                    XCTAssertFalse(row.isSelected)
+                    selected(app.buttons["icon." + previous].firstMatch)
+                    checkedCancel = true
+                    row.tap()
+                    if !alert.waitForExistence(timeout: 6) { continue }
                 }
-                XCTAssertTrue(alert.buttons["OK"].firstMatch.waitForExistence(timeout: 3))
-                alert.buttons["OK"].firstMatch.tap()
+                if local.waitForExistence(timeout: 2) {
+                    local.tap()
+                    appliedLocally = true
+                    scopes.append("declined")
+                } else if ok.exists {
+                    ok.tap()
+                } else if cancel.exists && alert.buttons.count == 1 {
+                    // UIKit can report a change before its completion handler.
+                    // The message for an already selected icon offers Cancel only.
+                    cancel.tap()
+                    selected(row)
+                } else if alert.exists {
+                    XCTFail("Unexpected icon alert")
+                    return
+                }
+                XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
             }
             let scope = checkScope(row)
             if appliedLocally { XCTAssertNotEqual(scope, "home") }
