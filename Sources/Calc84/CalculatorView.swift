@@ -564,6 +564,7 @@ struct CalculatorView: View {
                 .foregroundStyle(operation ? operatorInk : ink)
                 .background(keyFill(value), in: Capsule())
         }.accessibilityLabel(value == "⌫" && entrySelection != nil ? "Delete at caret" : label(for: value))
+            .accessibilityValue(value == "⌫" && selection.length > 0 ? "\(selection.length) characters selected" : "")
     }
 
     private func unlockLibrary() {
@@ -840,10 +841,10 @@ private struct CalculatorEntryView: UIViewRepresentable {
         if sizeChanged { view.textContainer.size = containerSize }
 
         let textChanged = view.text != expression
-        if textChanged || range.length != expression.utf16.count {
+        if textChanged {
             coordinator.preserveNumberSelection = false
+            view.text = expression
         }
-        if textChanged { view.text = expression }
         let selectionChanged = view.selectedRange != range
         if selectionChanged { view.selectedRange = range }
         if selection != nil, !view.isFirstResponder {
@@ -874,13 +875,25 @@ private struct CalculatorEntryView: UIViewRepresentable {
                                shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            // A tap in the entry, including a new drag of the handles, starts a new selection.
-            preserveNumberSelection = false
+            // UIKit may claim the second touch for its own text-selection recognizer.
+            // Observe that touch before recognition, then use the same selection path
+            // whether UIKit or the calculator finishes recognizing the double tap.
+            if touch.tapCount == 1 { preserveNumberSelection = false }
+            if touch.tapCount == 2, let tap = gestureRecognizer as? UITapGestureRecognizer,
+               tap.numberOfTapsRequired == 2, let view = tap.view as? UITextView {
+                DispatchQueue.main.async { [weak self, weak view] in
+                    if let view { self?.selectDigits(in: view) }
+                }
+            }
             return true
         }
 
         @objc func selectNumber(_ tap: UITapGestureRecognizer) {
-            guard let view = tap.view as? UITextView, let original = view.text,
+            if let view = tap.view as? UITextView { selectDigits(in: view) }
+        }
+
+        private func selectDigits(in view: UITextView) {
+            guard view.window != nil, let original = view.text,
                   !original.isEmpty, original.utf8.allSatisfy({ (48...57).contains($0) }) else { return }
             // Double-tap anywhere in a single-number display. A changing font or
             // horizontal scroll can make firstRect(for:) stale during hit testing.
@@ -905,8 +918,8 @@ private struct CalculatorEntryView: UIViewRepresentable {
             // Apply after UIKit's word-level first-tap placement. Double-tap and long-press
             // selection still use the native text interactions.
             DispatchQueue.main.async { [weak self, weak view] in
-                guard let self, let view, view.window != nil, view.text == original,
-                      view.selectedRange.length == 0 else { return }
+                guard let self, !self.preserveNumberSelection, let view, view.window != nil,
+                      view.text == original, view.selectedRange.length == 0 else { return }
                 view.becomeFirstResponder()
                 view.selectedRange = range
                 self.selection.wrappedValue = range
@@ -920,7 +933,7 @@ private struct CalculatorEntryView: UIViewRepresentable {
             guard Range(range, in: textView.text) != nil else { return }
             // UIKit can collapse a selection as its edit menu dismisses on a
             // keypad tap. The keypad still needs the selected range to replace it.
-            if preserveNumberSelection, range.length == 0 { return }
+            if preserveNumberSelection, range.length != textView.text.utf16.count { return }
             selection.wrappedValue = range
         }
 

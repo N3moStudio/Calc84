@@ -101,14 +101,23 @@ extension Calc84UITests {
         let display = app.descendants(matching: .any).matching(identifier: "Calculator display").firstMatch
         XCTAssertTrue(display.waitForExistence(timeout: 5))
         XCTAssertEqual(display.value as? String, "123456")
+        func requireValue(_ value: String, on element: XCUIElement, line: UInt = #line) {
+            let state = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: element)
+            XCTAssertEqual(XCTWaiter.wait(for: [state], timeout: 5), .completed, file: #filePath, line: line)
+        }
+        let delete = app.buttons["Delete at caret"].firstMatch
         display.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).doubleTap()
-        XCTAssertTrue(app.buttons["Delete at caret"].waitForExistence(timeout: 5))
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        requireValue("6 characters selected", on: delete)
         tap("9")
+        requireValue("9", on: display)
         XCTAssertEqual(display.value as? String, "9", "A keypad digit should replace the natively selected number")
         tap("8"); tap("7")
         XCTAssertEqual(display.value as? String, "987")
         display.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).doubleTap()
+        requireValue("3 characters selected", on: delete)
         tap("Delete at caret")
+        requireValue("0", on: display)
         XCTAssertEqual(display.value as? String, "0")
         XCTAssertFalse(app.keyboards.firstMatch.exists)
     }

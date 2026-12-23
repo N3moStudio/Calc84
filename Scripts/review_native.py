@@ -427,12 +427,25 @@ class Review:
         # library. Reserve a separate device for each destructive or setup journey.
         keypad = {method for method in remaining if method.rsplit('/', 1)[1].startswith('testCalculator')}
         require(keypad, 'Missing calculator journeys')
-        with self.fresh():
+        failed = []
+
+        @contextmanager
+        def independent(label):
+            # Never mask a failure. Finish unrelated journeys on their own clean
+            # simulators so the report identifies all of the work still needed.
+            try:
+                with self.fresh():
+                    yield
+            except SystemExit:
+                failed.append(label)
+                print('Failed independent UI check', label, flush=True)
+
+        with independent('calculator'):
             self.xcode('calculator', keypad)
         # Keep the independent preference journeys first so a later form error
         # cannot hide the UI state or icon results in the summary.
         for method in sorted(remaining - keypad, key=lambda m: ('/testStudio' not in m, m)):
-            with self.fresh():
+            with independent(method.rsplit('/', 1)[1]):
                 simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
                 if method.endswith('/testManualBackupAcrossBackground'):
                     # Initialize the local Files provider before testing its export picker,
@@ -460,6 +473,7 @@ class Review:
         accessibility = {m for m in expected(APP) if '/NativeSelectionAccessibilityTests/' in m}
         require(accessibility, 'Missing UIKit motion check')
         self.xcode('motion', accessibility | {MOTION}, motion=True)
+        require(not failed, 'Failed UI checks ' + ', '.join(failed))
 
     def media(self):
         simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
