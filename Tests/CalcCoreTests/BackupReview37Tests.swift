@@ -45,7 +45,7 @@ final class BackupReview37Tests: XCTestCase {
         let removable = try XCTUnwrap(before.first { $0.id == other.id })
         XCTAssertTrue(protectedPhoto.isDeletionProtected)
         XCTAssertFalse(removable.isDeletionProtected)
-        XCTAssertTrue(try db.cloudPreferences().mega.includes(protectedPhoto))
+        XCTAssertFalse(try db.cloudPreferences().mega.includes(protectedPhoto))
         XCTAssertFalse(try db.cloudPreferences().mega.includes(removable))
         XCTAssertThrowsError(try db.updateMany(ids: both, favorite: true, deleted: true))
         XCTAssertThrowsError(try db.removeMany(ids: both))
@@ -60,6 +60,34 @@ final class BackupReview37Tests: XCTestCase {
         try db.update(id: safe.id, deleted: true)
         try db.removeMany(ids: both)
         XCTAssertTrue(db.items.isEmpty)
+    }
+
+    func testPhotoLockExcludesTheWholeLivePhotoFromBothProvidersAndRestoresPolicies() throws {
+        let db = try library("photoLock")
+        let photo = try add(1, to: db), other = try add(2, to: db), thumbnail = try add(3, to: db)
+        let video = try db.add(data: Data(repeating: 4, count: 1024), name: "clip.mov", contentType: "com.apple.quicktime-movie")
+        try db.associate(primary: photo.id, companion: video.id, thumbnail: thumbnail.id)
+        let both: Set<UUID> = [photo.id, other.id]
+        for provider in CloudProvider.backupProviders {
+            for mode in [CloudBackupPolicy.Mode.manual, .automatic] {
+                let policy = CloudBackupPolicy(mode: mode, selected: both)
+                try db.setCloudPolicy(policy, provider: provider)
+                try db.setDeletionProtection(ids: [photo.id], enabled: true)
+                XCTAssertEqual(try db.cloudPreferences()[provider], policy)
+                let plan = try db.cloudPlan(provider: provider)
+                XCTAssertEqual(plan.itemIDs, [other.id])
+                XCTAssertEqual(Set(plan.sources.keys), [other.id])
+                XCTAssertEqual(plan.snapshot.records.map(\.id), [other.id])
+                XCTAssertEqual(try db.automaticCloudPlan(provider: provider, receipt: nil)?.itemIDs, [other.id])
+                try db.setDeletionProtection(ids: [photo.id], enabled: false)
+                XCTAssertEqual(try db.cloudPlan(provider: provider).itemIDs, both)
+                try db.setCloudPolicy(.init(mode: mode, selected: [other.id], blocked: [photo.id]), provider: provider)
+                try db.setDeletionProtection(ids: both, enabled: true)
+                XCTAssertTrue(try db.cloudPlan(provider: provider).itemIDs.isEmpty)
+                try db.setDeletionProtection(ids: both, enabled: false)
+                XCTAssertEqual(try db.cloudPlan(provider: provider).itemIDs, [other.id])
+            }
+        }
     }
 
     func testProtectionSurvivesRestoreAndImportAndKeepsLivePhotoResourcesTogether() throws {

@@ -94,7 +94,6 @@ private struct LibraryPane: View {
     let close: () -> Void
     @State private var photos: [PhotosPickerItem] = []
     @State private var files = false
-    @State private var cloudChoices = false
     @State private var settings = false
     @State private var backupCenter = false
     @AppStorage("libraryGlassTint") private var tintValue = GlassTint.plum.rawValue
@@ -191,7 +190,6 @@ private struct LibraryPane: View {
             ExportMediaView(items: selection.items).environmentObject(vault)
         }
         .sheet(isPresented: $albumSheet) { albumEditor }
-        .sheet(isPresented: $cloudChoices) { CloudBatchSelectionView(ids: selection).environmentObject(vault) }
         .sheet(isPresented: $files) { NavigationStack { SharedFilesImportView() } }
         .sheet(item: Binding(get: { isActive ? vault.fileImportReview : nil }, set: { if isActive { vault.fileImportReview = $0 } })) {
             FileImportReviewView(review: $0).environmentObject(vault)
@@ -628,29 +626,18 @@ private struct LibraryPane: View {
                     selectionActionLabel("Share", symbol: "square.and.arrow.up")
                 }
                 Button { albumSheet = true } label: {
-                    selectionActionLabel("Album", symbol: "rectangle.stack.badge.plus")
+                    selectionActionLabel("Add to Album", symbol: "rectangle.stack.badge.plus")
                         .accessibilityLabel("Add to Album")
                 }
-            }
-            if filter != "Recently Deleted" {
-                Menu {
-                    let chosen = selectedItems
-                    let protect = chosen.contains { !$0.isDeletionProtected }
-                    Button(protect ? "Protect from Deletion" : "Remove Protection",
-                           systemImage: protect ? "shield" : "shield.slash") {
-                        let ids = Set(chosen.map(\.id))
-                        Task { await vault.setDeletionProtection(ids, enabled: protect) }
-                    }
-                    Button("Cloud Choices", systemImage: "icloud") { cloudChoices = true }
-                } label: { selectionActionLabel("More", symbol: "ellipsis.circle") }
-                .accessibilityLabel("More")
-                .accessibilityIdentifier("library.selection.more")
             }
             Button(role: .destructive) {
                 deletion = LibraryDeletion(items: selectedItems, generation: vault.generation, permanently: filter == "Recently Deleted")
             } label: {
                 selectionActionLabel("Delete", symbol: "trash")
-            }.accessibilityIdentifier("library.selection.delete")
+            }
+            .disabled(!selectedItems.contains { !$0.isDeletionProtected })
+            .accessibilityHint("Locked items stay in your library.")
+            .accessibilityIdentifier("library.selection.delete")
         }.padding(6).disabled(vault.busy || selection.isEmpty)
     }
     private func selectionActionLabel(_ title: String, symbol: String) -> some View {

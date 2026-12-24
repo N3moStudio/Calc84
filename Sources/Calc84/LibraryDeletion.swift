@@ -41,7 +41,7 @@ struct LibraryDeletion {
     }
     var detail: String {
         if eligible.isEmpty {
-            return "Turn off Protect from Deletion in Details or the selection menu first."
+            return "Turn off Photo Lock in Details or Settings first."
         }
         let excluded = protectedCount == 0 ? "" : (protectedCount == 1
             ? "\n\n1 protected item will stay." : "\n\n\(protectedCount.formatted()) protected items will stay.")
@@ -67,8 +67,7 @@ private struct LibraryDeletionAlert: ViewModifier {
             if request.eligible.isEmpty {
                 Button("OK", role: .cancel) {}
             } else {
-                Button("Cancel", role: .cancel) {}
-                Button(request.permanently ? "Delete" : "Move", role: request.permanently ? .destructive : nil) {
+                Button(request.permanently ? "Delete" : "Move") {
                     Task { @MainActor in
                         guard vault.unlocked, !vault.busy,
                               request.matches(vault.items, session: vault.generation) else { return }
@@ -77,6 +76,8 @@ private struct LibraryDeletionAlert: ViewModifier {
                         }
                     }
                 }
+                // The system reorders a cancel-role button. Keep the safe default last.
+                Button("Cancel") {}.keyboardShortcut(.defaultAction).tint(.blue)
             }
         } message: { request in
             Text(request.detail)

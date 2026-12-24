@@ -4,7 +4,7 @@
 
 ## Build 39 review
 
-The selection menu and Details now expose deletion protection. A lock marks one or both cloud exclusions. Manual exclusion, the selection dialog and deletion checks use the current library. Check active, protected and mixed selections, cancel and confirm, and verify a protected Live Photo survives an attempted removal. The journey now includes direct simulator installs from builds 30 and 38 in addition to the upgrade matrix. This is a test plan until the exact source revision passes.
+Photo Lock in Details and Privacy & Access blocks deletion and new provider uploads together. The selection bar keeps Share, Add to Album and Delete. Both deletion prompts emphasize Cancel. Provider-specific Never Upload choices are preserved. Check active, protected and mixed selections, cancel and confirm, and verify a protected Live Photo survives an attempted removal. The journey now includes direct simulator installs from builds 30 and 38 in addition to the upgrade matrix. This is a test plan until the exact source revision passes.
 
 ## Evidence by revision
 

@@ -46,8 +46,9 @@ final class Calc84UITests: XCTestCase {
     func holdEquals() { app.buttons["Equals"].press(forDuration: 0.65) }
     private func checkPhotoSafeguards() {
         let trash = app.buttons["library.selection.delete"]
-        let more = app.buttons["library.selection.more"]
+        let photo = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Photo, '")).firstMatch
         XCTAssertTrue(trash.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["library.selection.more"].exists)
         trash.tap()
         let alert = app.alerts["Delete Photo?"]
         XCTAssertTrue(alert.waitForExistence(timeout: 10))
@@ -56,37 +57,50 @@ final class Calc84UITests: XCTestCase {
         alert.buttons["Cancel"].tap()
         XCTAssertTrue(alert.waitForNonExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["1 Snap Selected"].exists)
-
-        more.tap()
-        tap("Cloud Choices")
-        for (service, name) in [("mega", "MEGA"), ("koofr", "Koofr")] {
-            let never = app.buttons["cloud.never." + service]
-            XCTAssertTrue(never.waitForExistence(timeout: 8))
-            if !never.isHittable { reveal(never) }
-            never.tap()
-            XCTAssertTrue(app.staticTexts[name + " choices saved."].waitForExistence(timeout: 10))
-        }
-        tap("Done")
-        XCTAssertTrue(more.waitForExistence(timeout: 8))
-        more.tap()
-        tap("Protect from Deletion")
+        trash.tap()
+        XCTAssertTrue(alert.waitForExistence(timeout: 8))
+        alert.buttons["Move"].tap()
+        XCTAssertTrue(libraryTabBar.buttons["Albums"].waitForExistence(timeout: 10))
+        libraryTabBar.buttons["Albums"].tap()
+        let deleted = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Recently Deleted")).firstMatch
+        reveal(deleted); deleted.tap()
+        XCTAssertTrue(photo.waitForExistence(timeout: 10))
+        photo.press(forDuration: 0.85)
+        XCTAssertTrue(trash.waitForExistence(timeout: 8))
+        trash.tap()
+        let permanent = app.alerts["Permanently Delete Photo?"]
+        XCTAssertTrue(permanent.waitForExistence(timeout: 8))
+        XCTAssertTrue(permanent.buttons["Delete"].isHittable)
+        capture("review-permanent")
+        permanent.buttons["Cancel"].tap()
+        XCTAssertTrue(permanent.waitForNonExistence(timeout: 8))
+        tap("Restore")
+        XCTAssertTrue(app.staticTexts["Nothing Deleted"].waitForExistence(timeout: 10))
+        libraryTabBar.buttons["Library"].tap()
+        XCTAssertTrue(photo.waitForExistence(timeout: 10))
+        tap("Settings"); tap("Privacy & Access")
+        let lockSettings = app.buttons["privacy.photoLock"]
+        reveal(lockSettings); lockSettings.tap()
+        XCTAssertTrue(app.navigationBars["Photo Lock"].waitForExistence(timeout: 10))
+        XCTAssertTrue(photo.waitForExistence(timeout: 10))
+        photo.tap()
+        let apply = app.buttons["photoLock.apply"]
+        XCTAssertTrue(app.staticTexts["1 selected"].waitForExistence(timeout: 5))
+        XCTAssertTrue(apply.isEnabled)
+        capture("review-lock")
+        apply.tap()
+        XCTAssertTrue(app.staticTexts["No Unlocked Items"].waitForExistence(timeout: 10))
+        back(); back(); tap("Done")
         let protected = app.descendants(matching: .any).matching(
             NSPredicate(format: "label BEGINSWITH 'Photo, ' AND label CONTAINS[c] 'protected from deletion'")).firstMatch
         XCTAssertTrue(protected.waitForExistence(timeout: 10))
         XCTAssertTrue((protected.value as? String)?.contains("Never upload to MEGA or Koofr") == true)
-        capture("review-protected")
-        trash.tap()
-        let blocked = app.alerts["Protected from Deletion"]
-        XCTAssertTrue(blocked.waitForExistence(timeout: 8))
-        XCTAssertFalse(blocked.buttons["Move"].exists)
-        XCTAssertFalse(blocked.buttons["Delete"].exists)
-        capture("review-blocked")
-        blocked.buttons["OK"].tap()
-        XCTAssertTrue(blocked.waitForNonExistence(timeout: 8))
-        more.tap()
-        tap("Remove Protection")
-        XCTAssertTrue(protected.waitForNonExistence(timeout: 10))
+        protected.press(forDuration: 0.85)
+        XCTAssertTrue(trash.waitForExistence(timeout: 8))
+        XCTAssertFalse(trash.isEnabled)
+        XCTAssertFalse(app.buttons["library.selection.more"].exists)
         XCTAssertTrue(app.staticTexts["1 Snap Selected"].exists)
+        capture("review-protected")
     }
 
     func selectSeededPhoto() throws {

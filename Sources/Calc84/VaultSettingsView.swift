@@ -15,7 +15,7 @@ struct VaultSettingsView: View {
         let look = query.matches("Appearance theme text spacing interface size ultra extra compact small standard large largest font color app icon \(icons) \(themes)")
         let backups = query.matches("Backups import export restore folder reminder recovery transfer AirDrop check status")
         let cloud = query.matches("Cloud Copies backups MEGA Koofr sync")
-        let privacy = query.matches("Privacy & Access change calculator code replace recovery key photo indexing lock security")
+        let privacy = query.matches("Privacy & Access change calculator code replace recovery key photo indexing photo lock protected deletion never upload security")
         let largest = query.matches("Library Largest Items size storage files photos videos")
         let optimize = query.matches("Library Storage Optimizer duplicates space")
         let about = query.matches("Help About version")
@@ -80,6 +80,8 @@ struct PrivacyAccessView: View {
                     SettingsRow("Replace Recovery Key", symbol: "key.fill", detail: "Save and verify a new backup")
                 }.accessibilityIdentifier("privacy.replaceKey")
                 NavigationLink { RecoveryKeyHelpView() } label: { SettingsRow("Forgot Your Calculator Code?", symbol: "key") }
+                NavigationLink { PhotoLockView() } label: { SettingsRow("Photo Lock", symbol: "lock.fill") }
+                    .accessibilityIdentifier("privacy.photoLock")
                 NavigationLink { PrivateSearchSettings(search: vault.textSearch) } label: { SettingsRow("Photo Indexing", symbol: "text.viewfinder") }
             }
             Section("Private storage") {

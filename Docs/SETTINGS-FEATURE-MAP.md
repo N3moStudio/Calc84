@@ -7,6 +7,7 @@
 | Appearance → Text & spacing | Seven levels saved in the app's personal.studio.interfaceSize.v1 key. Ultra compact is the initial value. Reset to Standard only changes size. |
 | Appearance → App Icon | Division is primary. Folded 84, Four Keys, C Equals, Twin Bars, Split 84 and Original 84 are alternate icons. Both the calculator and Library route use the system selection. |
 | Appearance → Theme | Keep all seven choices and add Sand, Alpine and Petal. Keep Bloom as default. Reset Appearance keeps its original theme-only behavior. |
+| Privacy & Access → Photo Lock | Select unlocked or locked items by month. Locking blocks deletion and both providers. Confirm before reapplying saved cloud settings. The same switch is in Details. |
 | Backups & privacy | Backups, Cloud Copies and Privacy & Access retain all of their pushed pages and checks. |
 | Library | Largest Items and Storage Optimizer stay connected to the vault and its busy state. |
 | Help | About and its version. Done still dismisses. |

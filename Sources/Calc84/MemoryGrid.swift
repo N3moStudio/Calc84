@@ -617,7 +617,9 @@ final class MemoryCell: UICollectionViewCell {
         placeholder.image = UIImage(systemName: "exclamationmark.triangle")
         previewStatus = "Preview unavailable"; updateAccessibility()
     }
-    func showBackup(_ state: BackupIndicators.State, excluded: [CloudProvider] = []) {
+    func showBackup(_ status: BackupIndicators.State, excluded explicit: [CloudProvider] = []) {
+        let excluded = shield.isHidden ? explicit : CloudProvider.backupProviders
+        let state: BackupIndicators.State = shield.isHidden ? status : .none
         uploadLock.isHidden = excluded.isEmpty
         let allBlocked = excluded.count == CloudProvider.backupProviders.count
         uploadLock.image = excluded.isEmpty ? nil : UIImage(systemName: allBlocked ? "lock.fill" : "lock")

@@ -22,7 +22,7 @@ public struct CloudBackupPolicy: Codable, Equatable, Sendable {
         self.mode = mode; self.selected = selected; self.blocked = blocked
     }
     public func includes(_ item: VaultItem) -> Bool {
-        item.visible && item.deletedAt == nil && !blocked.contains(item.id)
+        item.visible && item.deletedAt == nil && !item.isDeletionProtected && !blocked.contains(item.id)
             && (mode == .automatic || selected.contains(item.id))
     }
     public func itemIDs(in items: [VaultItem]) -> Set<UUID> { Set(items.filter(includes).map(\.id)) }

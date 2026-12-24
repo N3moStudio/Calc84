@@ -74,12 +74,6 @@ struct MediaBrowser: View {
                             vault.update(current, favorite: current.favorite != true)
                         }.disabled(vault.busy)
                         Button("Details", systemImage: "info.circle") { sheet = .details(current) }
-                        if current.deletedAt == nil || current.isDeletionProtected {
-                            Button(current.isDeletionProtected ? "Remove Protection" : "Protect from Deletion",
-                                   systemImage: current.isDeletionProtected ? "shield.slash" : "shield") {
-                                Task { await vault.setDeletionProtection([current.id], enabled: !current.isDeletionProtected) }
-                            }.disabled(vault.busy)
-                        }
                         if allowsDeletion && current.deletedAt == nil {
                             Divider()
                             Button("Delete", systemImage: "trash", role: .destructive) {
@@ -392,11 +386,7 @@ private struct MediaDetailsView: View {
                 }
                 Section {
                     if item.deletedAt == nil || item.isDeletionProtected {
-                        Toggle(isOn: Binding(get: { item.isDeletionProtected }, set: { enabled in
-                            Task { await vault.setDeletionProtection([item.id], enabled: enabled) }
-                        })) { Label("Protect from Deletion", systemImage: "shield") }
-                        .disabled(vault.busy)
-                        .accessibilityIdentifier("media.protect")
+                        PhotoLockToggle(item: item)
                     }
                     NavigationLink("Backup Status") { CloudItemStatusView(item: item).environmentObject(vault.cloud) }
                 }

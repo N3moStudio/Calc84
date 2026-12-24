@@ -341,26 +341,32 @@ struct CloudItemStatusView: View {
     @EnvironmentObject private var vault: VaultModel
     var body: some View {
         ThemedList {
-            Section { Text(item.name).font(.headline) }
+            Section {
+                Text(item.name).font(.headline)
+                if item.isDeletionProtected {
+                    Text("Photo Lock blocks uploads to both services. Your saved choices apply again when you unlock this item.")
+                        .font(.footnote)
+                }
+            }
             ForEach(CloudProvider.backupProviders) { provider in
                 Section(provider.title) {
                     Text(cloud.itemStatus(item, provider: provider))
                     Toggle("Never upload to " + provider.title, isOn: Binding(
-                        get: { vault.cloudPreferences[provider].blocked.contains(item.id) },
+                        get: { item.isDeletionProtected || vault.cloudPreferences[provider].blocked.contains(item.id) },
                         set: { value in
                             var policy = vault.cloudPreferences[provider]
                             if value { policy.blocked.insert(item.id); policy.selected.remove(item.id) }
                             else { policy.blocked.remove(item.id) }
                             Task { _ = await vault.saveCloudPolicy(policy, provider: provider) }
-                        })).disabled(vault.busy || item.deletedAt != nil)
+                        })).disabled(vault.busy || item.isDeletionProtected || item.deletedAt != nil)
                     if vault.cloudPreferences[provider].mode == .manual {
                         Toggle("Include in manual backup", isOn: Binding(
-                            get: { vault.cloudPreferences[provider].selected.contains(item.id) },
+                            get: { !item.isDeletionProtected && vault.cloudPreferences[provider].selected.contains(item.id) },
                             set: { value in
                                 var policy = vault.cloudPreferences[provider]
                                 if value { policy.selected.insert(item.id) } else { policy.selected.remove(item.id) }
                                 Task { _ = await vault.saveCloudPolicy(policy, provider: provider) }
-                            })).disabled(vault.busy || item.deletedAt != nil || vault.cloudPreferences[provider].blocked.contains(item.id))
+                            })).disabled(vault.busy || item.isDeletionProtected || item.deletedAt != nil || vault.cloudPreferences[provider].blocked.contains(item.id))
                     }
                     if cloud.receipt(for: provider)?.itemIDs.contains(item.id) == true, let date = cloud.receipt(for: provider)?.saved {
                         LabeledContent("Backup saved") { Text(date, format: .dateTime.month().day().hour().minute()) }

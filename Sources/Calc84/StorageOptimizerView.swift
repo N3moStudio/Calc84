@@ -183,8 +183,8 @@ private struct ExactCopiesView: View {
             }
         }
         .alert("Move \(selected.count) selected copies to Recently Deleted?", isPresented: $confirming) {
-            Button("Cancel", role: .cancel) {}
             Button("Move") { move() }
+            Button("Cancel") {}.keyboardShortcut(.defaultAction).tint(.blue)
         } message: {
             if let review {
                 Text("You can recover about \(storageSize(review.savings(for: selected))) after permanently deleting these copies. The copies you keep retain their own backup settings. Older cloud backups stay unchanged.")
@@ -242,7 +242,7 @@ private struct ExactCopiesView: View {
     private func backupSummary(_ item: VaultItem) -> String {
         CloudProvider.backupProviders.map { provider in
             let policy = vault.cloudPreferences[provider]
-            if policy.blocked.contains(item.id) { return provider.title + " Never Upload" }
+            if item.isDeletionProtected || policy.blocked.contains(item.id) { return provider.title + " Never Upload" }
             return provider.title + (policy.includes(item) ? " eligible" : " unselected")
         }.joined(separator: " · ")
     }

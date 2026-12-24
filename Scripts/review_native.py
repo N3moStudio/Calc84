@@ -444,7 +444,7 @@ class Review:
         simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
         simctl('install', self.device, self.product_path('FilesSampleExporter'))
         result = self.xcode('journey', {JOURNEY})
-        self.record_extra('safeguards', result, ['delete', 'protected', 'blocked'])
+        self.record_extra('safeguards', result, ['delete', 'protected', 'permanent', 'lock'])
         simctl('shutdown', self.device)
         for build in JOURNEY_UPDATES:
             with self.fresh():
@@ -581,7 +581,7 @@ def collect(folder):
     require(result.get("directUpdates") == DIRECT, "Missing direct version check")
     require(result.get('journeyUpdates') == JOURNEY_UPDATES, 'Missing journey version check')
     require(set(result['extraScreens'].get('safeguards', {})) ==
-            {'review-delete', 'review-protected', 'review-blocked'}, 'Missing protection review')
+            {'review-delete', 'review-protected', 'review-permanent', 'review-lock'}, 'Missing protection review')
     check_native(result)
     (OUT / 'native-review.json').write_text(json.dumps(result, indent=2) + '\n')
     print('Verified', len(result['passed']), 'distinct native XCTest methods across', len(PHASES), 'phases')

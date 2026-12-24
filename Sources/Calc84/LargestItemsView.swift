@@ -86,8 +86,8 @@ struct LargestItemsView: View {
             LargestItemPreview(items: items, initial: item.id)
         }
         .alert("Move \(selectedCount) \(selectedCount == 1 ? "item" : "items") to Recently Deleted?", isPresented: $confirm) {
-            Button("Cancel", role: .cancel) {}
             Button("Move", action: moveSelected)
+            Button("Cancel") {}.keyboardShortcut(.defaultAction).tint(.blue)
         } message: {
             Text("You can restore these items from Recently Deleted. Space is freed after permanent deletion.")
         }

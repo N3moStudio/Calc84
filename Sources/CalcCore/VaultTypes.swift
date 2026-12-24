@@ -21,7 +21,7 @@ public enum VaultError: Error, LocalizedError {
 public enum DeletionProtectionError: LocalizedError, Sendable {
     case protectedItem
     public var errorDescription: String? {
-        "Nothing was deleted. Turn off Protect from Deletion in Details first."
+        "Nothing was deleted. Turn off Photo Lock in Details first."
     }
 }
 

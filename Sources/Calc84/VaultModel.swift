@@ -601,17 +601,19 @@ final class VaultModel: ObservableObject {
             if ticket == generation { scheduleAutomaticBackup() }
         }
     }
-    func setDeletionProtection(_ ids: Set<UUID>, enabled: Bool) async {
-        guard unlocked, !busy, !ids.isEmpty else { return }
+    @discardableResult
+    func setDeletionProtection(_ ids: Set<UUID>, enabled: Bool) async -> Bool {
+        guard unlocked, !busy, !ids.isEmpty else { return false }
         let token = beginOperation(), ticket = generation
         defer { endOperation(token) }
         do {
             let result = try await engine.setDeletionProtection(ids: ids, enabled: enabled)
-            guard unlocked, generation == ticket else { return }
+            guard unlocked, generation == ticket else { return false }
             items = result
             changed()
             scheduleAutomaticBackup()
-        } catch { if generation == ticket { message = error.localizedDescription } }
+            return true
+        } catch { if generation == ticket { message = error.localizedDescription }; return false }
     }
     func saveCloudPolicy(_ policy: CloudBackupPolicy, provider: CloudProvider) async -> Bool {
         guard unlocked, !busy else { return false }
