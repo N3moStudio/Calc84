@@ -182,13 +182,12 @@ private struct ExactCopiesView: View {
                 }
             }
         }
-        .alert("Move \(selected.count) selected copies to Recently Deleted?", isPresented: $confirming) {
-            Button("Move") { move() }
-            Button("Cancel") {}.keyboardShortcut(.defaultAction).tint(.blue)
-        } message: {
-            if let review {
-                Text("You can recover about \(storageSize(review.savings(for: selected))) after permanently deleting these copies. The copies you keep retain their own backup settings. Older cloud backups stay unchanged.")
-            }
+        .photoSafetyAlert("Move \(selected.count) selected copies to Recently Deleted?",
+                          isPresented: $confirming, presenting: selected, action: { _ in "Move" }, message: { ids in
+            guard let review else { return "You can restore these items from Recently Deleted." }
+            return "You can recover about \(storageSize(review.savings(for: ids))) after permanently deleting these copies. The copies you keep retain their own backup settings. Older cloud backups stay unchanged."
+        }) { ids in
+            if ids == selected { move() }
         }
         .sheet(item: $preview) { item in
             if let group = review?.groups.first(where: { $0.copies.contains(item) }) {

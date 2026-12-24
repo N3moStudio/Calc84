@@ -3,7 +3,7 @@ import SwiftUI
 import CalcCore
 
 private let lockSummary = "Blocks deletion and new MEGA and Koofr uploads. Full Files backups still include locked items."
-private let unlockSummary = "You can delete these items again. Saved backup choices apply again, including automatic uploads. Never Upload stays on where you set it."
+private let unlockSummary = "Unlocking allows deletion and restores your backup settings. Automatic uploads may resume. Never Upload stays on where you set it."
 
 struct PhotoLockToggle: View {
     let item: VaultItem
@@ -20,10 +20,10 @@ struct PhotoLockToggle: View {
         .disabled(vault.busy)
         .accessibilityIdentifier("media.protect")
         .accessibilityHint(lockSummary)
-        .alert("Unlock This Item?", isPresented: $confirming) {
-            Button("Unlock") { Task { await vault.setDeletionProtection([item.id], enabled: false) } }
-            Button("Cancel") {}.keyboardShortcut(.defaultAction).tint(.blue)
-        } message: { Text(unlockSummary) }
+        .photoSafetyAlert("Unlock This Item?", isPresented: $confirming, presenting: item.id,
+                          action: { _ in "Unlock" }, message: { _ in unlockSummary }) { id in
+            Task { await vault.setDeletionProtection([id], enabled: false) }
+        }
         Text(lockSummary).font(.footnote).foregroundStyle(Calc84Palette.color(.muted))
     }
 }
@@ -74,6 +74,7 @@ struct PhotoLockView: View {
                         if locked { confirming = true } else { apply(enabled: true) }
                     }
                     .buttonStyle(.borderedProminent)
+                    .foregroundStyle(Calc84Palette.color(.onAccent, theme: theme))
                     .controlSize(.large)
                     .disabled(selection.isEmpty || vault.busy)
                     .accessibilityIdentifier("photoLock.apply")
@@ -82,10 +83,12 @@ struct PhotoLockView: View {
         }
         .background(Calc84Palette.color(.canvas, theme: theme).ignoresSafeArea())
         .navigationTitle("Photo Lock").navigationBarTitleDisplayMode(.inline)
-        .alert("Unlock Selected Items?", isPresented: $confirming) {
-            Button("Unlock") { apply(enabled: false) }
-            Button("Cancel") {}.keyboardShortcut(.defaultAction).tint(.blue)
-        } message: { Text(unlockSummary) }
+        .photoSafetyAlert(selection.count == 1 ? "Unlock This Item?" : "Unlock Selected Items?",
+                          isPresented: $confirming, presenting: selection,
+                          action: { _ in "Unlock" }, message: { _ in unlockSummary }) { ids in
+            guard selection == ids else { return }
+            apply(enabled: false)
+        }
         .onChange(of: vault.generation) { _, _ in selection.removeAll(); confirming = false }
     }
 

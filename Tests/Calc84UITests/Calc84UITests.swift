@@ -53,6 +53,7 @@ final class Calc84UITests: XCTestCase {
         let alert = app.alerts["Delete Photo?"]
         XCTAssertTrue(alert.waitForExistence(timeout: 10))
         XCTAssertTrue(alert.buttons["Move"].isHittable)
+        XCTAssertLessThan(alert.buttons["Move"].frame.midX, alert.buttons["Cancel"].frame.midX)
         capture("review-delete")
         alert.buttons["Cancel"].tap()
         XCTAssertTrue(alert.waitForNonExistence(timeout: 8))
@@ -71,6 +72,7 @@ final class Calc84UITests: XCTestCase {
         let permanent = app.alerts["Permanently Delete Photo?"]
         XCTAssertTrue(permanent.waitForExistence(timeout: 8))
         XCTAssertTrue(permanent.buttons["Delete"].isHittable)
+        XCTAssertLessThan(permanent.buttons["Delete"].frame.midX, permanent.buttons["Cancel"].frame.midX)
         capture("review-permanent")
         permanent.buttons["Cancel"].tap()
         XCTAssertTrue(permanent.waitForNonExistence(timeout: 8))
@@ -500,6 +502,8 @@ final class Calc84UITests: XCTestCase {
         XCTAssertTrue(app.buttons["Add to Library"].waitForExistence(timeout: 15))
         tap("Settings"); tap("Backups")
         XCTAssertTrue(save.waitForExistence(timeout: 15), "The encrypted archive must survive dismissal and be offered after authentication")
+        let canSave = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: save)
+        XCTAssertEqual(XCTWaiter.wait(for: [canSave], timeout: 10), .completed)
         XCTAssertTrue(save.isHittable)
         capture("backup-after-background-reauthentication")
         cancelFilesPicker()

@@ -1,10 +1,14 @@
 # Calc84 review status
 
-**0.17.0 (38) is a review candidate.** The public repository is [N3moStudio/Calc84](https://github.com/N3moStudio/Calc84). Its in-place rename preserved repository ID `1430640983` and the default branch `main`. The public testing branch is `review/native-36`. Keep the installable IPA private.
+**0.17.0 (40) is a review candidate.** The public repository is [N3moStudio/Calc84](https://github.com/N3moStudio/Calc84). Its in-place rename preserved repository ID `1430640983` and the default branch `main`. The public testing branch is `review/native-36`. Keep the installable IPA private.
+
+## Build 40 review
+
+Keep system prompts independent of the app tint. Check the actual foreground colors with Bloom enabled, the locked selection's disabled Delete button and the month header for a single item. The simulator matrix also tests a direct upgrade with a locked build 39 photo. This entry describes required checks, pending the results for this exact revision.
 
 ## Build 39 review
 
-Photo Lock in Details and Privacy & Access blocks deletion and new provider uploads together. The selection bar keeps Share, Add to Album and Delete. Both deletion prompts emphasize Cancel. Provider-specific Never Upload choices are preserved. Check active, protected and mixed selections, cancel and confirm, and verify a protected Live Photo survives an attempted removal. The journey now includes direct simulator installs from builds 30 and 38 in addition to the upgrade matrix. This is a test plan until the exact source revision passes.
+Photo Lock in Details and Privacy & Access blocks deletion and new provider uploads together. The selection bar keeps Share, Add to Album and Delete. Both deletion prompts emphasize Cancel. Provider-specific Never Upload choices are preserved. Check active, protected and mixed selections, cancel and confirm, and verify a protected Live Photo survives an attempted removal. The journey now includes direct simulator installs from builds 30 and 38 in addition to the upgrade matrix. The [build 39 verification](https://github.com/N3moStudio/Calc84/actions/runs/51504713314) passed on retry. Its screenshots revealed low-contrast alert labels with Bloom.
 
 ## Evidence by revision
 

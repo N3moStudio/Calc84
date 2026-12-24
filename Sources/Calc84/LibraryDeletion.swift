@@ -60,33 +60,46 @@ private struct LibraryDeletionAlert: ViewModifier {
     let completed: () -> Void
 
     func body(content: Content) -> some View {
-        content.alert(pending?.title ?? "", isPresented: Binding(
+        content.photoSafetyAlert(pending?.title ?? "", isPresented: Binding(
             get: { pending != nil && vault.unlocked },
             set: { if !$0 { pending = nil } }
-        ), presenting: pending) { request in
-            if request.eligible.isEmpty {
-                Button("OK", role: .cancel) {}
-            } else {
-                Button(request.permanently ? "Delete" : "Move") {
-                    Task { @MainActor in
-                        guard vault.unlocked, !vault.busy,
-                              request.matches(vault.items, session: vault.generation) else { return }
-                        if await vault.updateMany(request.eligible, deleted: true, permanently: request.permanently) {
-                            completed()
-                        }
-                    }
+        ), presenting: pending, action: { request in
+            request.eligible.isEmpty ? nil : (request.permanently ? "Delete" : "Move")
+        }, message: { $0.detail }) { request in
+            Task { @MainActor in
+                guard vault.unlocked, !vault.busy,
+                      request.matches(vault.items, session: vault.generation) else { return }
+                if await vault.updateMany(request.eligible, deleted: true, permanently: request.permanently) {
+                    completed()
                 }
-                // The system reorders a cancel-role button. Keep the safe default last.
-                Button("Cancel") {}.keyboardShortcut(.defaultAction).tint(.blue)
             }
-        } message: { request in
-            Text(request.detail)
         }
         .onChange(of: vault.generation) { _, _ in pending = nil }
     }
 }
 
 extension View {
+    /// Isolate the system alert from the theme. An inherited SwiftUI tint colors
+    /// both action titles, even the text on the system's filled default button.
+    func photoSafetyAlert<Value>(_ title: String, isPresented: Binding<Bool>, presenting value: Value?,
+                                 action: @escaping (Value) -> String?, message: @escaping (Value) -> String,
+                                 perform: @escaping (Value) -> Void) -> some View {
+        background {
+            Color.clear.frame(width: 0, height: 0)
+                .alert(title, isPresented: isPresented, presenting: value) { request in
+                    if let label = action(request) {
+                        Button(label) { perform(request) }
+                        // A cancel-role action would be reordered to the leading edge.
+                        Button("Cancel") {}.keyboardShortcut(.defaultAction)
+                    } else {
+                        Button("OK", role: .cancel) {}
+                    }
+                } message: { request in Text(message(request)) }
+                .foregroundStyle(.primary)
+                .tint(nil as Color?)
+        }
+    }
+
     func libraryDeletionAlert(_ pending: Binding<LibraryDeletion?>, completed: @escaping () -> Void) -> some View {
         modifier(LibraryDeletionAlert(pending: pending, completed: completed))
     }

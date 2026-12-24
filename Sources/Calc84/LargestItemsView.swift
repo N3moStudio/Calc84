@@ -85,11 +85,10 @@ struct LargestItemsView: View {
         .sheet(item: $preview) { item in
             LargestItemPreview(items: items, initial: item.id)
         }
-        .alert("Move \(selectedCount) \(selectedCount == 1 ? "item" : "items") to Recently Deleted?", isPresented: $confirm) {
-            Button("Move", action: moveSelected)
-            Button("Cancel") {}.keyboardShortcut(.defaultAction).tint(.blue)
-        } message: {
-            Text("You can restore these items from Recently Deleted. Space is freed after permanent deletion.")
+        .photoSafetyAlert("Move \(selectedCount) \(selectedCount == 1 ? "item" : "items") to Recently Deleted?",
+                          isPresented: $confirm, presenting: selected, action: { _ in "Move" },
+                          message: { _ in "You can restore these items from Recently Deleted. Space is freed after permanent deletion." }) { ids in
+            if selected == ids { moveSelected() }
         }
     }
 

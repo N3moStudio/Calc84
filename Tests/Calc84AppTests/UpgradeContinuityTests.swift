@@ -178,7 +178,13 @@ final class UpgradeContinuityTests: XCTestCase {
         let all = try await engine.add(data: discarded, name: "recycle.txt", contentType: "public.plain-text")
         guard let note = noteItems.first(where: { $0.name == "note.txt" }),
               let deleted = all.first(where: { $0.name == "recycle.txt" }) else { throw VaultError.invalidBackup }
+        #if CALC84_LOCK_SEED
+        _ = try await engine.update(id: deleted.id, deleted: true)
+        let items = try await engine.setDeletionProtection(ids: [photo.id], enabled: true)
+        try check(items.first(where: { $0.id == photo.id })?.isDeletionProtected == true)
+        #else
         let items = try await engine.update(id: deleted.id, deleted: true)
+        #endif
         try await engine.setCloudPolicy(.init(selected: [photo.id], blocked: [note.id]), provider: .mega)
         try await engine.setCloudPolicy(.init(blocked: [photo.id]), provider: .koofr)
 
@@ -230,6 +236,13 @@ final class UpgradeContinuityTests: XCTestCase {
         try check(await vault.enter(code: secrets.code))
         try check(vault.unlocked)
         try await checkLibrary(vault.engine, items: vault.items, against: prior)
+        if photo.isDeletionProtected {
+            // This synthetic photo was already selected for MEGA before being locked.
+            try check(prior.policies.mega.selected.contains(photo.id))
+            for provider in CloudProvider.backupProviders {
+                try check(!prior.policies[provider].includes(photo))
+            }
+        }
         try check(photo.albumNames == ["Journeys", "Favorites"] && photo.tags == ["sample"])
         try check(photo.captured == Date(timeIntervalSince1970: 1_641_014_400.375))
         try check(prior.albums["Journeys"] == AlbumPreference(pinned: true, coverID: photo.id))

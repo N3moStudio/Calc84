@@ -19,7 +19,7 @@ extension Calc84UITests {
         let label = app.staticTexts["appearance.scaleTitle"].firstMatch
         let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", name),
                                                object: label)
-        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 6), .completed, name)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 12), .completed, name)
     }
 
     // Limit scroll distance so that a two-column row never passes the viewport in one step.

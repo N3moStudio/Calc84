@@ -334,7 +334,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         guard model.sections.indices.contains(path.section) else { return }
         let section = model.sections[path.section]
         let format: Date.FormatStyle = model.grouping == "Years" ? .dateTime.year() : model.grouping == "Days" ? .dateTime.month(.wide).day().year() : .dateTime.month(.wide).year()
-        header.configure(section.date.formatted(format), count: section.items.count, style: model.style)
+        header.configure(section.date.formatted(format), count: section.items.count, style: model.style, theme: model.theme)
     }
     func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         (cell as? MemoryCell)?.clear()
@@ -481,8 +481,12 @@ private final class MonthHeader: UICollectionReusableView {
         isAccessibilityElement = true; accessibilityTraits = [.header]
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    func configure(_ value: String, count: Int, style: GalleryStyle) {
-        title.text = value; self.count.text = "\(count) items"; accessibilityLabel = "\(value), \(count) items"
+    func configure(_ value: String, count: Int, style: GalleryStyle, theme: Calc84Theme) {
+        let summary = count == 1 ? "1 item" : "\(count.formatted()) items"
+        backgroundColor = Calc84Palette.ui(.canvas, theme: theme)
+        title.textColor = Calc84Palette.ui(.text, theme: theme)
+        self.count.textColor = Calc84Palette.ui(.muted, theme: theme)
+        title.text = value; self.count.text = summary; accessibilityLabel = "\(value), \(summary)"
         inset = style.inset > 0 ? 0 : 16
         let size: CGFloat = style == .timeline ? 21 : style == .contactSheet ? 14 : 16
         title.font = UIFontMetrics(forTextStyle: .headline).scaledFont(for: .systemFont(ofSize: size, weight: .semibold))

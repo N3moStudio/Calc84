@@ -611,6 +611,7 @@ private struct LibraryPane: View {
         pendingAdd = nil
     }
     private var actionBar: some View {
+        let canDelete = selectedItems.contains { !$0.isDeletionProtected }
         let layout = textSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 4))
         return layout {
@@ -635,7 +636,8 @@ private struct LibraryPane: View {
             } label: {
                 selectionActionLabel("Delete", symbol: "trash")
             }
-            .disabled(!selectedItems.contains { !$0.isDeletionProtected })
+            .disabled(!canDelete)
+            .opacity(canDelete ? 1 : 0.4)
             .accessibilityHint("Locked items stay in your library.")
             .accessibilityIdentifier("library.selection.delete")
         }.padding(6).disabled(vault.busy || selection.isEmpty)

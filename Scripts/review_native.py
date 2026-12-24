@@ -64,6 +64,7 @@ def export_screens(folder, target, approved=SCREEN_NAMES):
 JOURNEY_UPDATES = {
     '30': 'ff72232c8b33e5ef1435b18bc5b397f3921c52b7',
     '38': 'adf3aa72a1a7474a832ca978f8a45ff03aafb2a0',
+    '39': 'cfe1ad52f0fbebd05471800e070c46f41117066a',
 }
 DIRECT = {
     '32': '4ec5ca71ae8951b5d1460ae0e9154684359ae468',
@@ -90,7 +91,7 @@ def baseline_project(build=None):
     product = json.loads((old / 'Brand.json').read_text())['productName']
     seed = 'UpgradeContinuityTests.swift'
     test = (ROOT / 'Tests' / APP / seed).read_text()
-    if build in ('37', '38'):
+    if build in ('37', '38', '39'):
         # The shared-code enrollment parameter was removed in 37. Only change the fixture.
         test = test.replace(', backupCodeEnabled: true', '')
     if build == '30':
@@ -198,7 +199,10 @@ class Review:
                    self.path / 'DerivedData', '-parallel-testing-enabled', 'NO',
                    'CODE_SIGN_IDENTITY=-', 'CODE_SIGNING_ALLOWED=YES']
         if self.product != 'Calc84' or name.startswith('build-before-'):
-            command.append('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CALC84_BASELINE')
+            flags = '$(inherited) DEBUG CALC84_BASELINE'
+            if name == 'build-before-39':
+                flags += ' CALC84_LOCK_SEED'
+            command.append('SWIFT_ACTIVE_COMPILATION_CONDITIONS=' + flags)
         if not building:
             command.extend(['-testLanguage', 'en', '-testRegion', 'US'])
             require(methods, 'Empty test selection')
