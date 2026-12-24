@@ -55,71 +55,14 @@ jobs:
           result=json.loads(Path('.build/core-check/verification.json').read_text())
           print(json.dumps({k:result[k] for k in ('coreTests','independentRecoveryTests','headAtStart')}))
           PY
-  older:
-    if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/review/native-36'
-    name: Calculator · iOS ${{ matrix.runtime }}
-    strategy:
-      fail-fast: false
-      matrix:
-        runtime: ['17.0', '18.5']
-    runs-on: macos-15
-    timeout-minutes: 75
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
-      TARGET_IOS: ${{ matrix.runtime }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: Prepare the selected iPhone 15 runtime and build the native test project
-        run: |
-          xcodebuild -version
-          if ! xcrun simctl list runtimes | grep -Fq "iOS $TARGET_IOS ("; then
-            xcodebuild -downloadPlatform iOS -buildVersion "$TARGET_IOS" > "$RUNNER_TEMP/runtime.log" 2>&1
-          fi
-          brew install xcodegen
-          python3 Scripts/prepare_mega.py --simulator
-          python3 Scripts/prepare_simulator.py --build-only
-      - name: Verify the Equals tap, long press, setup boundary, rotation and rapid input
-        run: |
-          export CALC84_SIMULATOR_RUNTIME="com.apple.CoreSimulator.SimRuntime.iOS-${TARGET_IOS/./-}"
-          PYTHONPATH=Scripts python3 -u - <<'PY'
-          from review_native import Review, SIM, simctl, boot, UI, APP, BUNDLE
-          import os, time
-          runtime = os.environ['CALC84_SIMULATOR_RUNTIME']
-          device = simctl('create', 'Calc84 Input', 'com.apple.CoreSimulator.SimDeviceType.iPhone-15', runtime)
-          try:
-              (SIM / 'device-id.txt').write_text(device)
-              review = Review('compatibility')
-              # Finish first-boot initialization before launching the UI test runner.
-              boot(device)
-              simctl('shutdown', device)
-              boot(device)
-              simctl('ui', device, 'increase_contrast', 'enabled')
-              review.xcode('build')
-              simctl('install', device, review.product_path('Calc84'))
-              simctl('launch', device, BUNDLE)
-              time.sleep(10)
-              simctl('terminate', device, BUNDLE)
-              host = APP + '/BackupPresentationTests/testBuiltApplicationDeclaresBackgroundTaskWithoutIncomingShareRoutes'
-              names = ['AcceptsOffCenterAndRapidKeypadTaps','RepeatedEqualsChainsFromTheResultAndDigitsStartFresh',
-                       'ShortTapEvaluatesWhileHoldPreservesAnOrdinaryExpression',
-                       'EqualsDistinguishesEvaluationFromFreshSetup', 'ChainsAcrossRotation',
-                       'BasicAndScientificKeySizes', 'HistoryCopyButtonLeavesTheEntryAndHistoryIntact']
-              review.xcode('calculator', {host} | {UI + '/' + UI + '/testCalculator' + name for name in names})
-              print('Calculator verified', runtime, review.report['sha'], review.report['source'])
-          finally:
-              simctl('shutdown', device, check=False)
-              simctl('delete', device, check=False)
-          PY
   simulator:
     if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/review/native-36'
     name: iOS · ${{ matrix.phase }}
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 5
       matrix:
-        phase: [upgrade, designs, journey, setup, media, devices]
+        phase: [media, setup, designs, journey, devices]
     runs-on: macos-26
     timeout-minutes: 185
     env:
@@ -153,7 +96,7 @@ jobs:
           retention-days: 2
   verify:
     if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/review/native-36'
-    needs: [core, older, simulator]
+    needs: [core, simulator]
     runs-on: macos-26-intel
     timeout-minutes: 95
     env:

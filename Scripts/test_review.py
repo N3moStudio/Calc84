@@ -6,9 +6,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from review_gates import (APP, UI, ROOT, HEAVY, SEED, PROBE, REVIEW, PHASES, SCREEN_NAMES, SCIENTIFIC_NAMES,
+from review_gates import (APP, SOURCE_30, UI, ROOT, HEAVY, SEED, PROBE, REVIEW, PHASES, SCREEN_NAMES, SCIENTIFIC_NAMES,
                           check_summary, diagnostics, expected, passed_cases, verify_methods)
-from review_native import PHOTO, MOTION, JOURNEY, export_screens
+from review_native import JOURNEY_UPDATES, PHOTO, MOTION, JOURNEY, export_screens
 
 
 class ReviewTests(unittest.TestCase):
@@ -108,6 +108,14 @@ class ReviewTests(unittest.TestCase):
             with zipfile.ZipFile(root/'review.zip') as bundle:
                 self.assertEqual(len(bundle.namelist()), 1+len(SCREEN_NAMES | SCIENTIFIC_NAMES)*6)
                 self.assertFalse(any('failure-screen' in p for p in bundle.namelist()))
+            current = {k: report[k] for k in ('sha', 'captures', 'extraScreens')}
+            current['journeyUpdates'] = {'30': SOURCE_30}
+            build(root, current, root/'current')
+            self.assertEqual(len(list((root/'current').rglob('*.png'))), 68)
+            self.assertNotIn('Original · 37', (root/'current/index.html').read_text())
+            current['journeyUpdates'] = {}
+            with self.assertRaises(ValueError):
+                build(root, current, root/'missing-upgrade')
             wide = root/'calculator-A-light'/'review-scientific-wide.png'
             wide.write_bytes(b'corrupt')
             with self.assertRaises(ValueError):
@@ -116,6 +124,14 @@ class ReviewTests(unittest.TestCase):
             (root/'A-light'/'review-library.png').write_bytes(data+b'wrong')
             with self.assertRaises(ValueError):
                 build(root, report, root/'wrong')
+
+    def test_current_ios_review_scope(self):
+        workflow = (ROOT / '.github/workflows/ipa.yml').read_text()
+        self.assertNotIn('matrix.runtime', workflow)
+        self.assertNotIn('needs: [core, older', workflow)
+        self.assertNotIn('upgrade', PHASES)
+        self.assertEqual(set(PHASES), {'media', 'setup', 'journey', 'designs', 'devices'})
+        self.assertEqual(JOURNEY_UPDATES, {'30': SOURCE_30})
 
     def test_review_upload_allowlist(self):
         review = (ROOT / '.github/workflows/ipa.yml').read_text()

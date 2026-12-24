@@ -2,6 +2,10 @@
 
 **0.17.0 (40) is a review candidate.** The public repository is [N3moStudio/Calc84](https://github.com/N3moStudio/Calc84). Its in-place rename preserved repository ID `1430640983` and the default branch `main`. The public testing branch is `review/native-36`. Keep the installable IPA private.
 
+## Current iOS review scope
+
+Run the five iOS 26 simulator phases in parallel when runners are available. Keep media and backup integration, setup and settings, both design variants, device layouts and the library walkthrough. Exercise one in-place upgrade from build 30 on the current OS. Keep the legacy comparison phase available locally only. Prioritize newer runtimes as they become available. This testing scope leaves the minimum deployment target unchanged.
+
 ## Build 40 review
 
 Keep system prompts independent of the app tint. Check the actual foreground colors with Bloom enabled, the locked selection's disabled Delete button and the month header for a single item. The simulator matrix also tests a direct upgrade with a locked build 39 photo. This entry describes required checks, pending the results for this exact revision.

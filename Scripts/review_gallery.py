@@ -7,7 +7,7 @@ import json
 import re
 import zipfile
 
-from review_gates import SCREEN_NAMES, SCIENTIFIC_NAMES, BASE, ORIGINAL, require
+from review_gates import SOURCE_30, SCREEN_NAMES, SCIENTIFIC_NAMES, BASE, ORIGINAL, require
 
 ROUTES = {
     'calculator': ('Calculator', 'Launch the app. Enter 128 + 36 and tap Equals.'),
@@ -75,8 +75,15 @@ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();step(e.key==='A
 
 
 def build(input_dir, report, out):
-    require(re.fullmatch('[0-9a-f]{40}', report['sha']) and report['baseline'] == BASE and
-            report['directUpdates']['37'] == ORIGINAL, 'Invalid revisions')
+    require(re.fullmatch('[0-9a-f]{40}', report['sha']), 'Invalid candidate revision')
+    historical = 'baseline' in report
+    if historical:
+        require(report['baseline'] == BASE and report['directUpdates']['37'] == ORIGINAL, 'Invalid revisions')
+    else:
+        require(report.get('journeyUpdates') == {'30': SOURCE_30}, 'Missing build 30 upgrade evidence')
+    variants = list(zip(VARIANTS, ('Original · 37','A · 40','B · 40')))
+    if not historical:
+        variants = variants[1:]
     require(SCREEN_NAMES | SCIENTIFIC_NAMES == {'review-'+s for s in ROUTES}, 'Route list differs from screenshot allowlist')
     require(not out.exists() and not out.with_suffix('.zip').exists(), 'Choose a new output path')
     options, sections, verified = [], [], {}
@@ -84,7 +91,7 @@ def build(input_dir, report, out):
         options.append(f'<option>{index} / {len(ROUTES)} · {html.escape(name)}</option>')
         cells = []
         for mode in MODES:
-            for variant, caption in zip(VARIANTS, ('Original · 37','A · 40','B · 40')):
+            for variant, caption in variants:
                 group = variant + '-' + mode
                 scientific = 'review-' + page in SCIENTIFIC_NAMES
                 if scientific:
@@ -102,6 +109,8 @@ def build(input_dir, report, out):
                              f'<a href="{relative}"><img loading="lazy" src="{relative}" alt="{alt}"></a></figure>')
         sections.append('<section hidden><p>' + html.escape(taps) + '</p><div class="strip">' + ''.join(cells) + '</div></section>')
     page = TEMPLATE.replace('OPTIONS', ''.join(options)).replace('ROWS', ''.join(sections))
+    if not historical:
+        page = page.replace('Original 0.17.0 (37) · BASE_REV<br>', '')
     page = page.replace('BASE_REV', ORIGINAL[:12]).replace('HEAD_REV', report['sha'][:12])
     out.mkdir(parents=True)
     for dest, data in verified.items():

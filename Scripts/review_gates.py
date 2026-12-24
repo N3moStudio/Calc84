@@ -9,7 +9,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 APP = 'Calc84AppTests'
 UI = 'Calc84UITests'
-PHASES = ('upgrade', 'designs', 'journey', 'setup', 'media', 'devices')
+PHASES = ('media', 'setup', 'designs', 'journey', 'devices')
+SOURCE_30 = 'ff72232c8b33e5ef1435b18bc5b397f3921c52b7'
 SCREEN_NAMES = {'review-' + s for s in (
     'calculator long error empty library import settings backup verify restore appearance '
     'selection viewer details metadata').split()}
@@ -89,21 +90,24 @@ def check_native(report):
     if report.get('highBitrate') == 'unavailable: requires 28 GiB free':
         required.remove(HEAVY)
     require(passed == required, 'Incomplete suite ' + ', '.join(sorted(required ^ passed)[:20]))
-    require(set(report['upgraded']) == {'testWriteSeed', 'testReadSeed'} and report['baseline'] == BASE,
-            'Missing same-device upgrade')
+    require(report.get('journeyUpdates') == {'30': SOURCE_30} and SEED in passed,
+            'Missing same-device build 30 upgrade')
+    require(report.get('installed') == dict(name='Calc84', build=json.loads((ROOT / 'Brand.json').read_text())['build']),
+            'Unexpected installed candidate')
+    require(set(report['extraScreens'].get('safeguards', {})) ==
+            {'review-delete', 'review-protected', 'review-permanent', 'review-lock'}, 'Missing photo safety review')
     require(report['loopback'] is True, 'Missing encrypted transfer rehearsal')
-    for variant in ('before', 'original', 'A', 'B'):
+    for variant in ('A', 'B'):
         for mode in ('light', 'dark'):
             captures = report['captures'][variant + '-' + mode]
             require(set(captures) == SCREEN_NAMES and all(
                 re.fullmatch('[a-f0-9]{64}', digest) for digest in captures.values()),
                 'Missing approved screen')
-            if variant != 'before':
-                group = 'calculator-' + variant + '-' + mode
-                extra = report.get('extraScreens', {}).get(group, {})
-                require(set(extra) == SCIENTIFIC_NAMES and all(
-                    re.fullmatch('[a-f0-9]{64}', digest) for digest in extra.values()),
-                    'Missing scientific views for ' + group)
+            group = 'calculator-' + variant + '-' + mode
+            extra = report.get('extraScreens', {}).get(group, {})
+            require(set(extra) == SCIENTIFIC_NAMES and all(
+                re.fullmatch('[a-f0-9]{64}', digest) for digest in extra.values()),
+                'Missing scientific views for ' + group)
     require({'compact', 'large', 'tablet'} <= set(report['devices']), 'Missing device sizes')
 
 

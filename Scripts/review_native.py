@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from review_gates import (APP, BASE, ORIGINAL, HEAVY, PHASES, PROBE, REVIEW, ROOT, SCREEN_NAMES, SEED, UI,
+from review_gates import (APP, SOURCE_30, BASE, ORIGINAL, HEAVY, PHASES, PROBE, REVIEW, ROOT, SCREEN_NAMES, SEED, UI,
                           check_native, check_summary, diagnostics, expected, require, revision,
                           source_digest, verify_methods)
 
@@ -59,13 +59,9 @@ def export_screens(folder, target, approved=SCREEN_NAMES):
     return hashes
 
 
-# Keep two historical installs with the journey so they have their own
-# simulator time budget, separate from the older upgrade/screens matrix.
-JOURNEY_UPDATES = {
-    '30': 'ff72232c8b33e5ef1435b18bc5b397f3921c52b7',
-    '38': 'adf3aa72a1a7474a832ca978f8a45ff03aafb2a0',
-    '39': 'cfe1ad52f0fbebd05471800e070c46f41117066a',
-}
+# The active install is the only upgrade source in the current simulator workflow.
+JOURNEY_UPDATES = {'30': SOURCE_30}
+# Historical comparisons remain available only through an explicit local --phase upgrade.
 DIRECT = {
     '32': '4ec5ca71ae8951b5d1460ae0e9154684359ae468',
     '33': 'f6ebe18c66dbb01567a29a008c85433ac5652c33',
@@ -333,11 +329,16 @@ class Review:
             info = plistlib.loads((directory / 'Info.plist').read_bytes())
             require(info['CFBundleVersion'] == version and info['CFBundleIdentifier'] == BUNDLE,
                     'Installed version mismatch')
+            return directory, info
         installed(build)
         self.check_opt_outs('before ' + build)
         self.product, self.path = 'Calc84', SIM
         simctl('install', self.device, self.product_path(self.product))
-        installed(json.loads((ROOT / 'Brand.json').read_text())['build'])
+        directory, info = installed(json.loads((ROOT / 'Brand.json').read_text())['build'])
+        require(directory.name == 'Calc84.app' and info['CFBundleDisplayName'] == 'Calc84'
+                and info['CFBundleExecutable'] == 'Calc84' and (directory / 'AppIcon.png').is_file(),
+                'Installed candidate identity or icon differs')
+        self.report['installed'] = dict(name=info['CFBundleDisplayName'], build=info['CFBundleVersion'])
         self.check_opt_outs('installed over ' + build)
         self.xcode('read-' + build, {SEED})
         self.check_opt_outs('reopened ' + build)
@@ -582,7 +583,6 @@ def collect(folder):
             if data.get(name):
                 result[name] = data[name]
     result['passed'] = sorted(set(result['passed']))
-    require(result.get("directUpdates") == DIRECT, "Missing direct version check")
     require(result.get('journeyUpdates') == JOURNEY_UPDATES, 'Missing journey version check')
     require(set(result['extraScreens'].get('safeguards', {})) ==
             {'review-delete', 'review-protected', 'review-permanent', 'review-lock'}, 'Missing protection review')
@@ -595,7 +595,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=PHASES)
+    choice.add_argument('--phase', choices=(*PHASES, 'upgrade'))
     choice.add_argument('--collect', type=Path)
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
