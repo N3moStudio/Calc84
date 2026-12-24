@@ -601,6 +601,18 @@ final class VaultModel: ObservableObject {
             if ticket == generation { scheduleAutomaticBackup() }
         }
     }
+    func setDeletionProtection(_ ids: Set<UUID>, enabled: Bool) async {
+        guard unlocked, !busy, !ids.isEmpty else { return }
+        let token = beginOperation(), ticket = generation
+        defer { endOperation(token) }
+        do {
+            let result = try await engine.setDeletionProtection(ids: ids, enabled: enabled)
+            guard unlocked, generation == ticket else { return }
+            items = result
+            changed()
+            scheduleAutomaticBackup()
+        } catch { if generation == ticket { message = error.localizedDescription } }
+    }
     func saveCloudPolicy(_ policy: CloudBackupPolicy, provider: CloudProvider) async -> Bool {
         guard unlocked, !busy else { return false }
         let operationToken = beginOperation(); let ticket = generation
@@ -674,14 +686,15 @@ final class VaultModel: ObservableObject {
         guard ticket == generation, !Task.isCancelled else { await engine.lock(); throw CancellationError() }
         cloudPreferences = preferences; items = result; cloud.setLibrary(libraryIdentifier); unlocked = true; changed()
     }
-    func updateMany(_ chosen: [VaultItem], album: String? = nil, deleted: Bool? = nil, permanently: Bool = false) async {
-        guard unlocked, !busy, !chosen.isEmpty else { return }
+    @discardableResult
+    func updateMany(_ chosen: [VaultItem], album: String? = nil, deleted: Bool? = nil, permanently: Bool = false) async -> Bool {
+        guard unlocked, !busy, !chosen.isEmpty else { return false }
         let operationToken = beginOperation(); let ticket = generation
         defer { endOperation(operationToken) }
         do {
             let result = try await engine.updateMany(ids: Set(chosen.map(\.id)), album: album, deleted: deleted, permanently: permanently)
             changed()
-            guard ticket == generation, unlocked else { return }
+            guard ticket == generation, unlocked else { return false }
             items = result
             let current = Set(result.filter(\.visible).map(\.id))
             for provider in CloudProvider.allCases {
@@ -689,7 +702,11 @@ final class VaultModel: ObservableObject {
                 cloudPreferences[provider].blocked.formIntersection(current)
             }
             scheduleAutomaticBackup()
-        } catch { if ticket == generation { message = error.localizedDescription } }
+            return true
+        } catch {
+            if ticket == generation { message = error.localizedDescription }
+            return false
+        }
     }
     func startBackupForFiles() {
         guard unlocked, !busy, backupPreparation == nil else { return }

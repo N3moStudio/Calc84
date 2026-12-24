@@ -20,7 +20,7 @@ final class MediaViewerController: UIHostingController<AnyView>, UIAdaptivePrese
         currentID = initial; self.sourceView = sourceView; self.closed = closed
         super.init(rootView: AnyView(EmptyView()))
         modalPresentationStyle = .fullScreen
-        rootView = AnyView(MediaBrowser(items: items, initial: initial, previews: previews,
+        rootView = AnyView(MediaBrowser(items: items, initial: initial, previews: previews, allowsDeletion: true,
             close: { [weak self] in self?.close() },
             didShow: { [weak self] id in self?.currentID = id }).environmentObject(vault).modifier(AppearanceRoot()))
         configureTransition()

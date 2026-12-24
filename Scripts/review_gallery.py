@@ -58,7 +58,7 @@ section[hidden],figure[hidden]{display:none}footer{border-top:1px solid #344a56;
 <main aria-live="polite">ROWS</main>
 <footer><strong>Recommendation · A</strong>
 <p>A shows the default calculator. B enables Use theme colors with Glacier. Both have the same circular basic keys and scientific layout.</p>
-<small>Original 0.17.0 (37) · BASE_REV<br>Review 0.17.0 (38) · HEAD_REV<br>Images show simulator builds. The separate device package uses design A.</small></footer>
+<small>Original 0.17.0 (37) · BASE_REV<br>Review 0.17.0 (39) · HEAD_REV<br>Images show simulator builds. The separate device package uses design A.</small></footer>
 <script>
 const s=document.querySelector('#screen'), sections=Array.from(document.querySelectorAll('section'));
 let mode='light';
@@ -84,7 +84,7 @@ def build(input_dir, report, out):
         options.append(f'<option>{index} / {len(ROUTES)} · {html.escape(name)}</option>')
         cells = []
         for mode in MODES:
-            for variant, caption in zip(VARIANTS, ('Original · 37','A · 38','B · 38')):
+            for variant, caption in zip(VARIANTS, ('Original · 37','A · 39','B · 39')):
                 group = variant + '-' + mode
                 scientific = 'review-' + page in SCIENTIFIC_NAMES
                 if scientific:

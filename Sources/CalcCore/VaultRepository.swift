@@ -277,9 +277,29 @@ public final class VaultRepository {
         try persist(next, key: key, header: header)
         manifest = next
     }
+    public func setDeletionProtection(ids: Set<UUID>, enabled: Bool) throws {
+        guard let key, let header, var next = manifest else { throw VaultError.locked }
+        let indices = next.items.indices.filter { ids.contains(next.items[$0].id) && next.items[$0].visible }
+        guard !ids.isEmpty, indices.count == ids.count else { throw VaultError.missing }
+        for i in indices {
+            guard !enabled || next.items[i].deletedAt == nil else { throw VaultError.changed }
+            next.items[i].deletionProtected = enabled ? true : nil
+        }
+        try persist(next, key: key, header: header)
+        manifest = next
+    }
+    // A stale UI or a direct request for a Live Photo companion must not bypass
+    // protection. Reject the entire transaction before any manifest/file changes.
+    private func checkDeletion(_ ids: Set<UUID>, in items: [VaultItem]) throws {
+        for item in items where item.isDeletionProtected {
+            if ids.contains(item.id) || item.companionID.map(ids.contains) == true ||
+                item.thumbnailID.map(ids.contains) == true { throw DeletionProtectionError.protectedItem }
+        }
+    }
     public func updateMany(ids: Set<UUID>, favorite: Bool? = nil, album: String? = nil, deleted: Bool? = nil) throws {
         guard let key, let header, var next = manifest else { throw VaultError.locked }
         guard !ids.isEmpty, ids.isSubset(of: Set(next.items.map(\.id))) else { throw VaultError.missing }
+        if deleted == true { try checkDeletion(ids, in: next.items) }
         let date = Date()
         for i in next.items.indices where ids.contains(next.items[i].id) {
             if let favorite { next.items[i].favorite = favorite }
@@ -384,6 +404,7 @@ public final class VaultRepository {
             if let companion = item.companionID { ids.insert(companion) }
             if let thumbnail = item.thumbnailID { ids.insert(thumbnail) }
         }
+        try checkDeletion(ids, in: next.items)
         next.items.removeAll { ids.contains($0.id) }
         next.cloudPreferences?.remove(ids)
         cleanAlbumCovers(&next)
@@ -967,6 +988,7 @@ public final class VaultRepository {
                         // import times and location choices, including removed GPS.
                         if next.items[index].captured == nil { next.items[index].captured = item.captured }
                         if next.items[index].isScreenshot == nil { next.items[index].isScreenshot = item.isScreenshot }
+                        if item.isDeletionProtected { next.items[index].deletionProtected = true }
                         if let sourceID = item.companionID,
                            let date = resources.first(where: { $0.id == sourceID })?.captured,
                            let localID = next.items[index].companionID,
@@ -993,6 +1015,7 @@ public final class VaultRepository {
                     var copy = VaultItem(id: id, name: resource.name, contentType: resource.contentType, byteCount: resource.byteCount, added: resource.added)
                     copy.captured = resource.captured; copy.duration = resource.duration
                     copy.isScreenshot = resource.isScreenshot
+                    copy.deletionProtected = resource.deletionProtected
                     copy.latitude = resource.latitude; copy.longitude = resource.longitude
                     copy.favorite = resource.favorite; copy.album = resource.album; copy.storageVersion = 2
                     copy.albums = resource.albums; copy.tags = resource.tags

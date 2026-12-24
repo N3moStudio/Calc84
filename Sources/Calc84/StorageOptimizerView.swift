@@ -184,7 +184,7 @@ private struct ExactCopiesView: View {
         }
         .alert("Move \(selected.count) selected copies to Recently Deleted?", isPresented: $confirming) {
             Button("Cancel", role: .cancel) {}
-            Button("Move to Recently Deleted", role: .destructive) { move() }
+            Button("Move") { move() }
         } message: {
             if let review {
                 Text("You can recover about \(storageSize(review.savings(for: selected))) after permanently deleting these copies. The copies you keep retain their own backup settings. Older cloud backups stay unchanged.")
@@ -227,9 +227,10 @@ private struct ExactCopiesView: View {
                             if !copy.albumNames.isEmpty { Text(copy.albumNames.joined(separator: ", ")).font(.caption) }
                             if let tags = copy.tags, !tags.isEmpty { Text(tags.joined(separator: ", ")).font(.caption) }
                             Text(backupSummary(copy)).font(.caption)
-                            if keeper { Text("Keep one copy").font(.caption.bold()) }
+                            if copy.isDeletionProtected { Label("Protected", systemImage: "shield.fill").font(.caption) }
+                            else if keeper { Text("Keep one copy").font(.caption.bold()) }
                         }
-                    }.disabled(keeper || vault.busy)
+                    }.disabled(keeper || copy.isDeletionProtected || vault.busy)
                     .accessibilityHint("Select this copy to move it to Recently Deleted.")
                 }
             }

@@ -11,9 +11,16 @@ struct BackupIndicators: Equatable {
     var enabled = false
     var verified = Set<UUID>()
     var transferring: UUID?
+    var approved = Set<CloudProvider>()
+    var excluded: [CloudProvider: Set<UUID>] = [:]
+
+    func exclusions(_ id: UUID) -> [CloudProvider] {
+        CloudProvider.backupProviders.filter { excluded[$0]?.contains(id) == true }
+    }
     func status(_ id: UUID) -> State {
         guard enabled else { return .none }
         if id == transferring { return .transferring }
+        if !approved.isEmpty && approved.allSatisfy({ excluded[$0]?.contains(id) == true }) { return .none }
         return verified.contains(id) ? .none : .waiting
     }
 }
@@ -252,7 +259,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         for cell in grid.visibleCells.compactMap({ $0 as? MemoryCell }) {
             if let id = cell.itemID {
                 cell.setSelection(selection.contains(id), selecting: model.selecting)
-                cell.showBackup(model.indicators.status(id))
+                cell.showBackup(model.indicators.status(id), excluded: model.indicators.exclusions(id))
             }
         }
     }
@@ -272,7 +279,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
                 guard let self, !self.model.busy else { return false }
                 self.model.beginSelection?(item); return true
             })]
-            cell.showBackup(model.indicators.status(item.id))
+            cell.showBackup(model.indicators.status(item.id), excluded: model.indicators.exclusions(item.id))
             cell.setSelection((dragSelection?.selection ?? model.selection).contains(item.id), selecting: model.selecting)
         }
         return cell
@@ -494,6 +501,13 @@ final class MemoryCell: UICollectionViewCell {
     private let photo = UIImageView(), duration = UILabel(), favorite = UIImageView(), check = UIImageView()
     private let placeholder = UIImageView()
     private let waiting = UIView()
+    private let uploadLock = UIImageView(), shield = UIImageView()
+    private var previewStatus: String?
+    private var backupStatus: String?
+    private func updateAccessibility() {
+        let parts = [previewStatus, backupStatus].compactMap { $0 }
+        accessibilityValue = parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
     private let transfer = UIActivityIndicatorView(style: .medium)
     private var task: Task<Void, Never>?
     private var hasThumbnail = false
@@ -516,12 +530,19 @@ final class MemoryCell: UICollectionViewCell {
         check.backgroundColor = UIColor.black.withAlphaComponent(0.35); check.layer.cornerRadius = 13
         waiting.backgroundColor = .white; waiting.layer.cornerRadius = 3.5; waiting.isHidden = true
         transfer.color = .white; transfer.hidesWhenStopped = true
-        for view in [waiting, transfer] {
+        shield.image = UIImage(systemName: "shield.fill")
+        for badge in [shield, uploadLock] {
+            badge.tintColor = .white
+            badge.contentMode = .scaleAspectFit
+            badge.preferredSymbolConfiguration = .init(pointSize: 13, weight: .semibold)
+            badge.isHidden = true
+        }
+        for view in [waiting, transfer, shield, uploadLock] {
             view.layer.shadowColor = UIColor.black.cgColor; view.layer.shadowOpacity = 0.85
             view.layer.shadowRadius = 2; view.layer.shadowOffset = .zero
             view.isUserInteractionEnabled = false
         }
-        [photo, placeholder, duration, favorite, check, waiting, transfer].forEach { contentView.addSubview($0) }
+        [photo, placeholder, duration, favorite, check, waiting, transfer, shield, uploadLock].forEach { contentView.addSubview($0) }
         isAccessibilityElement = true; accessibilityTraits = [.button]
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -534,7 +555,13 @@ final class MemoryCell: UICollectionViewCell {
         duration.frame = CGRect(x: 6, y: max(0, bounds.height - height - 6), width: max(0, bounds.width - 12), height: height)
         waiting.frame = CGRect(x: bounds.width - 14, y: 7, width: 7, height: 7)
         transfer.frame = CGRect(x: bounds.width - 25, y: 5, width: 20, height: 20)
-        favorite.frame = CGRect(x: 7, y: 7, width: 17, height: 17)
+        let crowded = bounds.width < 84
+        let badge: CGFloat = crowded ? 12 : 15
+        let edge: CGFloat = crowded ? 4 : 6
+        favorite.frame = CGRect(x: edge, y: 7, width: badge, height: badge)
+        shield.frame = CGRect(x: favorite.isHidden ? edge : favorite.frame.maxX + 2, y: 7, width: badge, height: badge)
+        let inset = transfer.isAnimating ? 26 : (waiting.isHidden ? edge : 17)
+        uploadLock.frame = CGRect(x: bounds.width - inset - badge, y: 6, width: badge, height: badge)
         check.frame = CGRect(x: bounds.width - 32, y: max(6, bounds.height - 36), width: 26, height: 26)
     }
     func configureTypography(_ size: DynamicTypeSize) {
@@ -544,12 +571,14 @@ final class MemoryCell: UICollectionViewCell {
     func configure(_ item: VaultItem, engine: VaultEngine, cache: NSCache<NSUUID, UIImage>) {
         clear(); itemID = item.id
         favorite.isHidden = item.favorite != true
+        shield.isHidden = !item.isDeletionProtected
         if let seconds = item.duration, seconds.isFinite, seconds >= 0, seconds < Double(Int.max) {
             duration.text = String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60)
         } else { duration.text = nil }
         let kind = UTType(item.contentType)?.conforms(to: .movie) == true ? "Video" : item.companionID != nil ? "Live Photo" : UTType(item.contentType)?.conforms(to: .image) == true ? "Photo" : "File"
         accessibilityLabel = [kind, item.name, item.chronologicalDate.formatted(date: .abbreviated, time: .omitted),
-                              duration.text, item.favorite == true ? "Favorite" : nil].compactMap { $0 }.joined(separator: ", ")
+                              duration.text, item.favorite == true ? "Favorite" : nil,
+                              item.isDeletionProtected ? "Protected from deletion" : nil].compactMap { $0 }.joined(separator: ", ")
         setNeedsLayout()
         if let image = cache.object(forKey: item.id as NSUUID) {
             photo.image = image; hasThumbnail = true; placeholder.isHidden = true
@@ -560,10 +589,10 @@ final class MemoryCell: UICollectionViewCell {
         placeholder.image = UIImage(systemName: symbol)
         placeholder.isHidden = false
         guard item.thumbnailID != nil || (item.byteCount <= 8 * 1024 * 1024 && type?.conforms(to: .image) == true) else {
-            accessibilityValue = "Preview unavailable"
+            previewStatus = "Preview unavailable"; updateAccessibility()
             return
         }
-        accessibilityValue = "Loading preview"
+        previewStatus = "Loading preview"; updateAccessibility()
         task = Task { [weak self] in
             guard let data = try? await engine.contents(id: item.thumbnailID ?? item.id), !Task.isCancelled else {
                 if !Task.isCancelled, self?.itemID == item.id { self?.showPreviewUnavailable() }
@@ -581,19 +610,25 @@ final class MemoryCell: UICollectionViewCell {
             guard let image else { self.showPreviewUnavailable(); return }
             cache.setObject(image, forKey: item.id as NSUUID, cost: (image.cgImage?.bytesPerRow ?? 0) * (image.cgImage?.height ?? 0))
             self.photo.image = image; self.hasThumbnail = true; self.placeholder.isHidden = true
-            self.accessibilityValue = nil
+            self.previewStatus = nil; self.updateAccessibility()
         }
     }
     private func showPreviewUnavailable() {
         placeholder.image = UIImage(systemName: "exclamationmark.triangle")
-        accessibilityValue = "Preview unavailable"
+        previewStatus = "Preview unavailable"; updateAccessibility()
     }
-    func showBackup(_ state: BackupIndicators.State) {
+    func showBackup(_ state: BackupIndicators.State, excluded: [CloudProvider] = []) {
+        uploadLock.isHidden = excluded.isEmpty
+        let allBlocked = excluded.count == CloudProvider.backupProviders.count
+        uploadLock.image = excluded.isEmpty ? nil : UIImage(systemName: allBlocked ? "lock.fill" : "lock")
         waiting.isHidden = state != .waiting
         if state == .transferring { transfer.startAnimating() } else { transfer.stopAnimating() }
-        if accessibilityValue != "Preview unavailable" {
-            accessibilityValue = state == .waiting ? "No verified cloud copy" : state == .transferring ? "Backing up" : nil
-        }
+        var labels = excluded.isEmpty ? [] : ["Never upload to " + excluded.map(\.title).joined(separator: " or ")]
+        if state == .waiting { labels.append("No verified cloud copy") }
+        if state == .transferring { labels.append("Backing up") }
+        backupStatus = labels.isEmpty ? nil : labels.joined(separator: ", ")
+        updateAccessibility()
+        setNeedsLayout()
     }
     func setSelection(_ selected: Bool, selecting: Bool) {
         check.isHidden = !selecting
@@ -604,6 +639,7 @@ final class MemoryCell: UICollectionViewCell {
         accessibilityHint = selecting ? (selected ? "Double-tap to deselect." : "Double-tap to select.") : "Double-tap to open."
     }
     func clear() {
+        previewStatus = nil; shield.isHidden = true
         showBackup(.none)
         task?.cancel(); task = nil; photo.image = nil; itemID = nil; hasThumbnail = false
         placeholder.image = nil; placeholder.isHidden = true; accessibilityValue = nil

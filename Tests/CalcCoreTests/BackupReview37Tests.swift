@@ -28,6 +28,65 @@ final class BackupReview37Tests: XCTestCase {
                    details: .init(captured: Date(timeIntervalSince1970: Double(number) * 86400)))
     }
 
+    func testDeletionProtectionRejectsMixedMoveAndPurgeUntilExplicitlyRemoved() throws {
+        let db = try library("guard")
+        let safe = try add(1, to: db), other = try add(2, to: db)
+        try db.setCloudPolicy(.init(mode: .automatic, blocked: [other.id]), provider: .mega)
+        let original = try db.credential()
+        let both: Set<UUID> = [safe.id, other.id]
+        XCTAssertThrowsError(try db.setDeletionProtection(ids: [safe.id, UUID()], enabled: true))
+        XCTAssertEqual(db.items, [other, safe])
+        try db.setDeletionProtection(ids: [safe.id], enabled: true)
+        db.lock()
+        XCTAssertThrowsError(try db.setDeletionProtection(ids: both, enabled: false))
+        try db.unlock(credential: original)
+        let before = db.items
+        let protectedPhoto = try XCTUnwrap(before.first { $0.id == safe.id })
+        let removable = try XCTUnwrap(before.first { $0.id == other.id })
+        XCTAssertTrue(protectedPhoto.isDeletionProtected)
+        XCTAssertFalse(removable.isDeletionProtected)
+        XCTAssertTrue(try db.cloudPreferences().mega.includes(protectedPhoto))
+        XCTAssertFalse(try db.cloudPreferences().mega.includes(removable))
+        XCTAssertThrowsError(try db.updateMany(ids: both, favorite: true, deleted: true))
+        XCTAssertThrowsError(try db.removeMany(ids: both))
+        XCTAssertThrowsError(try db.remove(id: safe.id))
+        XCTAssertEqual(db.items, before)
+        XCTAssertEqual(try db.contents(of: safe.id), Data(repeating: 1, count: 1024))
+        XCTAssertEqual(try db.contents(of: other.id), Data(repeating: 2, count: 1024))
+        try db.update(id: other.id, deleted: true)
+        XCTAssertThrowsError(try db.setDeletionProtection(ids: [other.id], enabled: true))
+        try db.setDeletionProtection(ids: [safe.id], enabled: false)
+        XCTAssertFalse(db.items.contains(where: \.isDeletionProtected))
+        try db.update(id: safe.id, deleted: true)
+        try db.removeMany(ids: both)
+        XCTAssertTrue(db.items.isEmpty)
+    }
+
+    func testProtectionSurvivesRestoreAndImportAndKeepsLivePhotoResourcesTogether() throws {
+        let key = VaultCode.generateRecovery()
+        let db = try library("protected", key)
+        let photo = try add(3, to: db)
+        let companion = try db.add(data: Data(repeating: 9, count: 1024), name: "motion.mov", contentType: "com.apple.quicktime-movie")
+        let thumbnail = try add(4, to: db)
+        try db.associate(primary: photo.id, companion: companion.id, thumbnail: thumbnail.id)
+        try db.setDeletionProtection(ids: [photo.id], enabled: true)
+        for id in [photo.id, companion.id, thumbnail.id] {
+            XCTAssertThrowsError(try db.update(id: id, deleted: true))
+            XCTAssertThrowsError(try db.remove(id: id))
+        }
+        let url = path("protected.calc84backup")
+        try db.exportBackup(to: url)
+        let restored = try restore(url, key)
+        XCTAssertTrue(try XCTUnwrap(restored.items.first(where: \.visible)).isDeletionProtected)
+        let target = try library("target")
+        let plan = try target.review([source(restored)])
+        _ = try target.applyReview(plan, selected: plan.suggested, skipDuplicates: true)
+        let imported = try XCTUnwrap(target.items.first(where: \.visible))
+        XCTAssertTrue(imported.isDeletionProtected)
+        XCTAssertThrowsError(try target.remove(id: imported.id))
+        XCTAssertEqual(target.items.count, 3)
+    }
+
     func testKeyReplacementAuthenticatesNewAndOldArchivesAndPreservesEveryResource() throws {
         let old = VaultCode.generateRecovery(), new = VaultCode.generateRecovery()
         let db = try library("library", old)

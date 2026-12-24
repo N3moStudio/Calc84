@@ -11,6 +11,7 @@ import _AVKit_SwiftUI
 struct MediaBrowser: View {
     let items: [VaultItem]
     let initial: UUID
+    let allowsDeletion: Bool
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var previews: MediaPreviewStore
@@ -18,6 +19,7 @@ struct MediaBrowser: View {
     let didShow: (UUID) -> Void
     @State private var navigation: MediaPagingState
     @State private var sheet: MediaSheet?
+    @State private var deletion: LibraryDeletion?
     @State private var detailsPull: CGFloat = 0
     @AppStorage("libraryGlassTint") private var tintValue = GlassTint.plum.rawValue
     private var glassTint: GlassTint { GlassTint(rawValue: tintValue) ?? .plum }
@@ -25,9 +27,9 @@ struct MediaBrowser: View {
         case details(VaultItem), export(VaultItem)
         var id: String { switch self { case .details(let item): return "details-" + item.id.uuidString; case .export(let item): return "export-" + item.id.uuidString } }
     }
-    init(items: [VaultItem], initial: UUID, previews: MediaPreviewStore,
+    init(items: [VaultItem], initial: UUID, previews: MediaPreviewStore, allowsDeletion: Bool = false,
          close: @escaping () -> Void, didShow: @escaping (UUID) -> Void) {
-        self.items = items; self.initial = initial
+        self.items = items; self.initial = initial; self.allowsDeletion = allowsDeletion
         self.previews = previews; self.close = close; self.didShow = didShow
         _navigation = State(initialValue: MediaPagingState(count: items.count, initial: items.firstIndex(where: { $0.id == initial }) ?? 0))
     }
@@ -72,11 +74,24 @@ struct MediaBrowser: View {
                             vault.update(current, favorite: current.favorite != true)
                         }.disabled(vault.busy)
                         Button("Details", systemImage: "info.circle") { sheet = .details(current) }
+                        if current.deletedAt == nil || current.isDeletionProtected {
+                            Button(current.isDeletionProtected ? "Remove Protection" : "Protect from Deletion",
+                                   systemImage: current.isDeletionProtected ? "shield.slash" : "shield") {
+                                Task { await vault.setDeletionProtection([current.id], enabled: !current.isDeletionProtected) }
+                            }.disabled(vault.busy)
+                        }
+                        if allowsDeletion && current.deletedAt == nil {
+                            Divider()
+                            Button("Delete", systemImage: "trash", role: .destructive) {
+                                deletion = LibraryDeletion(items: [current], generation: vault.generation, permanently: false)
+                            }.disabled(vault.busy || current.isDeletionProtected)
+                        }
                     } label: { viewerIcon("ellipsis", rotation: .degrees(90)) }
                         .accessibilityLabel("Snap Options")
                 }.buttonStyle(MediaOverlayButtonStyle()) }.padding(.horizontal, 14).padding(.top, 6)
             }
         }
+        .libraryDeletionAlert($deletion, completed: close)
         .onAppear { focus(position) }
         .onChange(of: position) { _, index in focus(index) }
         .onChange(of: vault.unlocked) { _, unlocked in if !unlocked { sheet = nil; previews.clear() } }
@@ -375,7 +390,16 @@ private struct MediaDetailsView: View {
                 if let latitude = item.latitude, let longitude = item.longitude {
                     Section("Stored Location") { Text("\(latitude), \(longitude)").textSelection(.enabled) }
                 }
-                Section { NavigationLink("Backup Status") { CloudItemStatusView(item: item).environmentObject(vault.cloud) } }
+                Section {
+                    if item.deletedAt == nil || item.isDeletionProtected {
+                        Toggle(isOn: Binding(get: { item.isDeletionProtected }, set: { enabled in
+                            Task { await vault.setDeletionProtection([item.id], enabled: enabled) }
+                        })) { Label("Protect from Deletion", systemImage: "shield") }
+                        .disabled(vault.busy)
+                        .accessibilityIdentifier("media.protect")
+                    }
+                    NavigationLink("Backup Status") { CloudItemStatusView(item: item).environmentObject(vault.cloud) }
+                }
             }
             .navigationTitle("Details").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }

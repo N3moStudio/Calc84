@@ -59,6 +59,12 @@ def export_screens(folder, target, approved=SCREEN_NAMES):
     return hashes
 
 
+# Keep two historical installs with the journey so they have their own
+# simulator time budget, separate from the older upgrade/screens matrix.
+JOURNEY_UPDATES = {
+    '30': 'ff72232c8b33e5ef1435b18bc5b397f3921c52b7',
+    '38': 'adf3aa72a1a7474a832ca978f8a45ff03aafb2a0',
+}
 DIRECT = {
     '32': '4ec5ca71ae8951b5d1460ae0e9154684359ae468',
     '33': 'f6ebe18c66dbb01567a29a008c85433ac5652c33',
@@ -71,7 +77,7 @@ DIRECT = {
 
 def baseline_project(build=None):
     """Prepare the unmodified app from the pinned public revision with candidate tests only."""
-    ref = DIRECT[build] if build else BASE
+    ref = (DIRECT | JOURNEY_UPDATES)[build] if build else BASE
     old = ROOT / ('.build/before' + (build or ''))
     old.mkdir()
     def git(*args):
@@ -84,9 +90,15 @@ def baseline_project(build=None):
     product = json.loads((old / 'Brand.json').read_text())['productName']
     seed = 'UpgradeContinuityTests.swift'
     test = (ROOT / 'Tests' / APP / seed).read_text()
-    if build == '37':
+    if build in ('37', '38'):
         # The shared-code enrollment parameter was removed in 37. Only change the fixture.
         test = test.replace(', backupCodeEnabled: true', '')
+    if build == '30':
+        # Use this older build's actual second destination in the synthetic seed.
+        # Reading it back must not transfer its choices to the new destination.
+        require(test.count('provider: .koofr') == 1, 'Unexpected fixture policy count')
+        test = test.replace('provider: .koofr', 'provider: .blomp')
+    if build == '37':
         review = old / 'Tests' / UI / 'ReviewScreenshots.swift'
         # Repeat the same rotation sequence against the original app, using its own controls.
         sequence = (ROOT / 'Tests' / UI / review.name).read_text().split(
@@ -103,6 +115,15 @@ def baseline_project(build=None):
     (old / 'Tests' / (product + 'AppTests') / seed).write_text(
         test.replace('@testable import Calc84', '@testable import ' + product))
     if build:
+        if build == '30':
+            require(json.loads((old / 'Brand.json').read_text())['build'] == build, 'Wrong old build')
+            env = dict(os.environ)
+            env[product.upper() + '_SIMULATOR_RUNTIME'] = env['CALC84_SIMULATOR_RUNTIME']
+            subprocess.run([sys.executable, 'Scripts/prepare_simulator.py'], cwd=old, env=env, check=True)
+            path = old / '.build/simulator'
+            simctl('delete', (path / 'device-id.txt').read_text().strip())
+            require(not git('diff', '--name-only', '--', 'Sources', 'Brand.json'), 'Old sources changed')
+            return product, path
         require(product == 'Calc84' and json.loads((old / 'Brand.json').read_text())['build'] == build,
                 'Wrong source build')
         # Only the test target is instrumented. Keep this version's application and storage code.
@@ -302,7 +323,7 @@ class Review:
             simctl('shutdown', self.device)
             self.capture('original')
             boot(self.device)
-        self.xcode('seed-' + build, {APP + '/UpgradeContinuityTests/testWriteSeed'})
+        self.xcode('seed-' + build, {self.product + 'AppTests/UpgradeContinuityTests/testWriteSeed'})
         def installed(version):
             directory = Path(simctl('get_app_container', self.device, BUNDLE, 'app'))
             info = plistlib.loads((directory / 'Info.plist').read_bytes())
@@ -316,7 +337,10 @@ class Review:
         self.check_opt_outs('installed over ' + build)
         self.xcode('read-' + build, {SEED})
         self.check_opt_outs('reopened ' + build)
-        self.report.setdefault('directUpdates', {})[build] = DIRECT[build]
+        if build in JOURNEY_UPDATES:
+            self.report.setdefault('journeyUpdates', {})[build] = JOURNEY_UPDATES[build]
+        else:
+            self.report.setdefault('directUpdates', {})[build] = DIRECT[build]
         print('Verified photo, movie, document, deleted item, personal code and archives from', build, flush=True)
         shutil.rmtree(old[1] / 'DerivedData')
 
@@ -419,7 +443,12 @@ class Review:
         simctl('launch', self.device, 'com.apple.DocumentsApp')
         simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
         simctl('install', self.device, self.product_path('FilesSampleExporter'))
-        self.xcode('journey', {JOURNEY})
+        result = self.xcode('journey', {JOURNEY})
+        self.record_extra('safeguards', result, ['delete', 'protected', 'blocked'])
+        simctl('shutdown', self.device)
+        for build in JOURNEY_UPDATES:
+            with self.fresh():
+                self.direct_update(build)
 
     def setup(self):
         remaining = expected(UI) - {REVIEW, JOURNEY, PHOTO, MOTION}
@@ -545,11 +574,14 @@ def collect(folder):
         result['passed'].extend(data['passed'])
         result['captures'].update(data['captures'])
         result.setdefault('extraScreens', {}).update(data.get('extraScreens', {}))
-        for name in ('installed', 'baseline', 'directUpdates', 'upgraded', 'loopback', 'highBitrate', 'devices', 'iconResult'):
+        for name in ('installed', 'baseline', 'directUpdates', 'journeyUpdates', 'upgraded', 'loopback', 'highBitrate', 'devices', 'iconResult'):
             if data.get(name):
                 result[name] = data[name]
     result['passed'] = sorted(set(result['passed']))
     require(result.get("directUpdates") == DIRECT, "Missing direct version check")
+    require(result.get('journeyUpdates') == JOURNEY_UPDATES, 'Missing journey version check')
+    require(set(result['extraScreens'].get('safeguards', {})) ==
+            {'review-delete', 'review-protected', 'review-blocked'}, 'Missing protection review')
     check_native(result)
     (OUT / 'native-review.json').write_text(json.dumps(result, indent=2) + '\n')
     print('Verified', len(result['passed']), 'distinct native XCTest methods across', len(PHASES), 'phases')

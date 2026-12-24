@@ -7,6 +7,23 @@ final class StoragePlanningTests: XCTestCase {
         VaultItem(id: UUID(), name: "Sample", contentType: "public.data", byteCount: 20, added: added ?? now)
     }
 
+    func testDuplicateSavingsExcludeAllProtectedCopies() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repo = VaultRepository(root: root)
+        try repo.create(password: "disposable duplicate fixture")
+        let data = Data([1, 2, 3])
+        let a = try repo.add(data: data, name: "First", contentType: "public.data")
+        let b = try repo.add(data: data, name: "Second", contentType: "public.data")
+        let c = try repo.add(data: data, name: "Third", contentType: "public.data")
+        try repo.setDeletionProtection(ids: [a.id, b.id], enabled: true)
+        let report = try repo.storageReport()
+        let review = try DuplicateReview(groups: repo.duplicates(), items: repo.items, report: report)
+        XCTAssertEqual(review.possibleSavings, report.bytes(for: c))
+        XCTAssertThrowsError(try review.itemsToMove([a.id], current: repo.items))
+        XCTAssertEqual(try review.itemsToMove([c.id], current: repo.items), [c])
+    }
+
     func testScanAuthenticatesEveryChunkPreservesOriginalAndSkipsTrash() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

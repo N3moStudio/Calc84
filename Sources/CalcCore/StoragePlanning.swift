@@ -21,19 +21,21 @@ public struct DuplicateReview: Sendable {
             guard group.ids.count > 1 else { throw VaultError.changed }
             var copies: [VaultItem] = []
             var total: Int64 = 0, smallest = Int64.max
+            var protectedBytes: Int64 = 0
             for id in group.ids {
                 guard let item = active[id], sizes[id] == nil else { throw VaultError.changed }
                 let ids = [item.id, item.companionID, item.thumbnailID].compactMap { $0 }
                 guard ids.allSatisfy({ report.resourceBytes[$0] != nil }) else { throw VaultError.missing }
                 let bytes = report.bytes(for: item)
                 sizes[id] = bytes
+                if item.isDeletionProtected { protectedBytes += bytes }
                 total += bytes
                 smallest = min(bytes, smallest)
                 copies.append(item)
             }
             // Keep at least one copy. Preview lengths can differ even when
             // the underlying originals are identical.
-            matches.append(.init(id: group.id, copies: copies, possibleSavings: total - smallest))
+            matches.append(.init(id: group.id, copies: copies, possibleSavings: total - (copies.contains(where: \.isDeletionProtected) ? protectedBytes : smallest)))
         }
         self.groups = matches.sorted { $0.possibleSavings > $1.possibleSavings }
         self.possibleSavings = matches.reduce(0) { $0 + $1.possibleSavings }
@@ -66,6 +68,7 @@ public struct DuplicateReview: Sendable {
         for group in groups {
             let subset = group.copies.filter { selection.contains($0.id) }
             if subset.isEmpty { continue }
+            guard !subset.contains(where: \.isDeletionProtected) else { throw DeletionProtectionError.protectedItem }
             guard subset.count < group.copies.count,
                   group.copies.allSatisfy({ active[$0.id] == $0 }) else { throw VaultError.changed }
             chosen.append(contentsOf: subset)

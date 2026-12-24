@@ -2,6 +2,10 @@
 
 **0.17.0 (38) is a review candidate.** The public repository is [N3moStudio/Calc84](https://github.com/N3moStudio/Calc84). Its in-place rename preserved repository ID `1430640983` and the default branch `main`. The public testing branch is `review/native-36`. Keep the installable IPA private.
 
+## Build 39 review
+
+The selection menu and Details now expose deletion protection. A lock marks one or both cloud exclusions. Manual exclusion, the selection dialog and deletion checks use the current library. Check active, protected and mixed selections, cancel and confirm, and verify a protected Live Photo survives an attempted removal. The journey now includes direct simulator installs from builds 30 and 38 in addition to the upgrade matrix. This is a test plan until the exact source revision passes.
+
 ## Evidence by revision
 
 | Revision | What the evidence establishes |

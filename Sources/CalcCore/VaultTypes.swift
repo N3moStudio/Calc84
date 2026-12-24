@@ -18,6 +18,13 @@ public enum VaultError: Error, LocalizedError {
     }
 }
 
+public enum DeletionProtectionError: LocalizedError, Sendable {
+    case protectedItem
+    public var errorDescription: String? {
+        "Nothing was deleted. Turn off Protect from Deletion in Details first."
+    }
+}
+
 public struct VaultItem: Codable, Identifiable, Equatable, Sendable {
     public let id: UUID
     public var name: String
@@ -31,6 +38,9 @@ public struct VaultItem: Codable, Identifiable, Equatable, Sendable {
     /// Older imports without PhotoKit classification can use filename hints.
     public var isScreenshot: Bool? = nil
     public var favorite: Bool? = nil
+    // Absence preserves the original encoding for unprotected and older items.
+    public internal(set) var deletionProtected: Bool? = nil
+    public var isDeletionProtected: Bool { deletionProtected == true }
     public var album: String? = nil
     // Optional additions keep pre-0.10 archives readable. `album` mirrors the first membership.
     public var albums: [String]? = nil

@@ -121,7 +121,7 @@ private struct LibraryPane: View {
     @State private var addingBackup = false
     @State private var removeReceived = false
     @State private var selection = Set<UUID>()
-    @State private var deletion = false
+    @State private var deletion: LibraryDeletion?
     @State private var albumSheet = false
     @State private var exportSelection: LibraryExportSelection?
     private var style: GalleryStyle { .clearGlass }
@@ -231,13 +231,7 @@ private struct LibraryPane: View {
             selection.formIntersection(Set(content.visible.map(\.id)))
             await vault.refreshLibraryExtras()
         }
-        .confirmationDialog(filter == "Recently Deleted" ? "Permanently Delete Selected Items?" : "Move to Recently Deleted?",
-            isPresented: $deletion, titleVisibility: .visible) {
-            Button(filter == "Recently Deleted" ? "Delete Permanently" : "Move to Recently Deleted", role: .destructive) {
-                let chosen = selectedItems
-                Task { await vault.updateMany(chosen, deleted: true, permanently: filter == "Recently Deleted"); selection = []; selecting = false }
-            }
-        } message: { Text(filter == "Recently Deleted" ? "This removes these local copies. Older backups and exported originals keep theirs." : "Restore them from Albums → Recently Deleted. Nothing is automatically erased.") }
+        .libraryDeletionAlert($deletion) { selection = []; selecting = false }
         .onChange(of: vault.unlocked) { _, unlocked in if !unlocked { photos = []; selection = []; search = "" } }
         .confirmationDialog("Remove the received copy?", isPresented: $removeReceived, titleVisibility: .visible) {
             Button("Remove Received Copy", role: .destructive) { shared.discard() }
@@ -294,7 +288,7 @@ private struct LibraryPane: View {
                     style: style == .albumsFirst ? .photoLibrary : style, grouping: "Snaps", selection: selection, selecting: selecting,
                     busy: vault.busy, setSelection: { selection = $0; selecting = !$0.isEmpty },
                     identity: filter + "|" + search + "|" + dateSource + "|" + String(newestFirst), open: open, action: itemAction,
-                    viewerVault: vault, contentRevision: content.revision, beginSelection: { item in selection = [item.id]; selecting = true }, theme: theme, jump: monthJump, indicators: cloud.indicators)
+                    viewerVault: vault, contentRevision: content.revision, beginSelection: { item in selection = [item.id]; selecting = true }, theme: theme, jump: monthJump, indicators: cloud.indicators(for: vault.cloudPreferences))
                     .opacity(visible.isEmpty ? 0 : 1)
                     .overlay {
                         // Keep the presentation owner alive if unfavoriting the
@@ -634,12 +628,29 @@ private struct LibraryPane: View {
                     selectionActionLabel("Share", symbol: "square.and.arrow.up")
                 }
                 Button { albumSheet = true } label: {
-                    selectionActionLabel("Add to Album", symbol: "rectangle.stack.badge.plus")
+                    selectionActionLabel("Album", symbol: "rectangle.stack.badge.plus")
+                        .accessibilityLabel("Add to Album")
                 }
             }
-            Button(role: .destructive) { deletion = true } label: {
-                selectionActionLabel("Delete", symbol: "trash")
+            if filter != "Recently Deleted" {
+                Menu {
+                    let chosen = selectedItems
+                    let protect = chosen.contains { !$0.isDeletionProtected }
+                    Button(protect ? "Protect from Deletion" : "Remove Protection",
+                           systemImage: protect ? "shield" : "shield.slash") {
+                        let ids = Set(chosen.map(\.id))
+                        Task { await vault.setDeletionProtection(ids, enabled: protect) }
+                    }
+                    Button("Cloud Choices", systemImage: "icloud") { cloudChoices = true }
+                } label: { selectionActionLabel("More", symbol: "ellipsis.circle") }
+                .accessibilityLabel("More")
+                .accessibilityIdentifier("library.selection.more")
             }
+            Button(role: .destructive) {
+                deletion = LibraryDeletion(items: selectedItems, generation: vault.generation, permanently: filter == "Recently Deleted")
+            } label: {
+                selectionActionLabel("Delete", symbol: "trash")
+            }.accessibilityIdentifier("library.selection.delete")
         }.padding(6).disabled(vault.busy || selection.isEmpty)
     }
     private func selectionActionLabel(_ title: String, symbol: String) -> some View {
@@ -659,7 +670,7 @@ private struct LibraryPane: View {
         case "favorite": vault.update(item, favorite: item.favorite != true)
         case "export": exportSelection = LibraryExportSelection(items: [item])
         case "album": selection = [item.id]; albumSheet = true
-        case "delete": vault.update(item, deleted: true)
+        case "delete": deletion = LibraryDeletion(items: [item], generation: vault.generation, permanently: item.deletedAt != nil)
         case "restore": vault.update(item, deleted: false)
         default: break
         }

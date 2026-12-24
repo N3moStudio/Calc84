@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 import CryptoKit
 import CalcCore
 @testable import Calc84
@@ -106,6 +107,24 @@ final class BackupReviewTests: XCTestCase {
         for _ in 0..<600 where picker.working { try await Task.sleep(nanoseconds: 20_000_000) }
         XCTAssertEqual(picker.backup?.sourceURL, second.url)
         XCTAssertTrue(picker.remaining.isEmpty)
+    }
+
+    func testCloudExclusionsKeepEachProviderSeparateAndSurviveCellReuse() {
+        let a = UUID()
+        var status = BackupIndicators(enabled: true, approved: [.mega, .koofr], excluded: [.mega: [a]])
+        XCTAssertEqual(status.exclusions(a), [.mega])
+        XCTAssertEqual(status.status(a), .waiting)
+        status.excluded[.koofr] = [a]
+        XCTAssertEqual(status.status(a), .none)
+        let cell = MemoryCell(frame: .init(x: 0, y: 0, width: 80, height: 80))
+        cell.showBackup(status.status(a), excluded: status.exclusions(a))
+        XCTAssertEqual(cell.accessibilityValue, "Never upload to MEGA or Koofr")
+        cell.prepareForReuse()
+        XCTAssertNil(cell.accessibilityValue)
+        status.enabled = false
+        XCTAssertEqual(status.exclusions(a), [.mega, .koofr])
+        cell.showBackup(.transferring, excluded: [.mega])
+        XCTAssertEqual(cell.accessibilityValue, "Never upload to MEGA, Backing up")
     }
 
     func testOnlyUnverifiedAndActivePhotosShowBackupIndicators() {

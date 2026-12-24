@@ -97,17 +97,29 @@ struct CloudBatchSelectionView: View {
     var body: some View {
         NavigationStack {
             ThemedList {
-                Section { Text("\(ids.count) selected items").font(.headline) }
+                Section {
+                    Text(ids.count == 1 ? "1 selected item" : "\(ids.count) selected items").font(.headline)
+                    if !status.isEmpty { Text(status).font(.footnote) }
+                }
                 ForEach(CloudProvider.backupProviders) { provider in
                     Section(provider.title) {
                         Button("Add to Manual Selection") { apply(provider, action: 0) }
+                            .disabled(ids.isSubset(of: vault.cloudPreferences[provider].blocked.union(vault.cloudPreferences[provider].selected)))
                         Button("Remove from Manual Selection") { apply(provider, action: 1) }
-                        Button("Never Upload These Items", role: .destructive) { apply(provider, action: 2) }
+                            .disabled(ids.isDisjoint(with: vault.cloudPreferences[provider].selected))
+                        Button("Never Upload These Items") { apply(provider, action: 2) }
+                            .disabled(ids.isSubset(of: vault.cloudPreferences[provider].blocked))
+                            .accessibilityIdentifier("cloud.never." + provider.rawValue)
                         Button("Unblock These Items") { apply(provider, action: 3) }
+                            .disabled(ids.isDisjoint(with: vault.cloudPreferences[provider].blocked))
                     }
                 }
-                if !status.isEmpty { Section { Text(status) } }
-                Section { Text("Adding to manual selection keeps the current mode and blocks. Unblocking makes items eligible immediately in automatic mode. Older cloud backups remain. Manage each service in Cloud Copies.") }
+                Section {
+                    Label("Blocked on one service", systemImage: "lock")
+                    Label("Blocked on both services", systemImage: "lock.fill")
+                } footer: {
+                    Text("Never Upload overrides manual and automatic backups. Unblocking in Automatic makes items eligible immediately. Earlier backups stay intact. Files backups include every item.")
+                }
             }
             .disabled(vault.busy)
             .navigationTitle("Cloud Choices").navigationBarTitleDisplayMode(.inline)

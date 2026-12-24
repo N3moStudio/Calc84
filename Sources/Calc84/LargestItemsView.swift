@@ -78,7 +78,8 @@ struct LargestItemsView: View {
         }
         .task(id: refreshID) { await refresh() }
         .onChange(of: vault.items) { _, items in
-            selected.formIntersection(items.filter { $0.visible && $0.deletedAt == nil }.map(\.id))
+            confirm = false
+            selected.formIntersection(items.filter { $0.visible && $0.deletedAt == nil && !$0.isDeletionProtected }.map(\.id))
             refreshID = UUID()
         }
         .sheet(item: $preview) { item in
@@ -86,7 +87,7 @@ struct LargestItemsView: View {
         }
         .alert("Move \(selectedCount) \(selectedCount == 1 ? "item" : "items") to Recently Deleted?", isPresented: $confirm) {
             Button("Cancel", role: .cancel) {}
-            Button("Move to Recently Deleted", role: .destructive, action: moveSelected)
+            Button("Move", action: moveSelected)
         } message: {
             Text("You can restore these items from Recently Deleted. Space is freed after permanent deletion.")
         }
@@ -139,6 +140,7 @@ private struct LargestItemRow: View {
             Toggle(isOn: $selected) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.name).fixedSize(horizontal: false, vertical: true)
+                    if item.isDeletionProtected { Label("Protected", systemImage: "shield.fill").font(.caption) }
                     Text(size ?? "Measuring size…")
                         .font(.caption).foregroundStyle(Calc84Palette.color(.muted))
                     if !item.albumNames.isEmpty {
@@ -147,6 +149,7 @@ private struct LargestItemRow: View {
                     }
                 }
             }
+            .disabled(item.isDeletionProtected)
             .accessibilityIdentifier("largest.select.\(item.id.uuidString)")
         }
     }

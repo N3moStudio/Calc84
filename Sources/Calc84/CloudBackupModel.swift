@@ -14,13 +14,15 @@ final class CloudBackupModel: ObservableObject {
     @Published var running = false
     @Published var activeProvider: CloudProvider?
     @Published private(set) var transferringItem: UUID?
-    var indicators: BackupIndicators {
+    func indicators(for preferences: CloudPreferences) -> BackupIndicators {
         var verified = Set<UUID>()
         for provider in backupConnections {
             guard let current = receipt(for: provider), current.saved != nil, current.snapshotID != nil else { continue }
             verified.formUnion(current.itemIDs.subtracting(current.failedItemIDs ?? []))
         }
-        return BackupIndicators(enabled: !backupConnections.isEmpty, verified: verified, transferring: transferringItem)
+        return BackupIndicators(enabled: !backupConnections.isEmpty, verified: verified, transferring: transferringItem,
+                                approved: backupConnections, excluded: Dictionary(uniqueKeysWithValues:
+                                    CloudProvider.backupProviders.map { ($0, preferences[$0].blocked) }))
     }
     @Published var error: String?
     @Published var snapshots: [CloudSnapshotSummary] = []

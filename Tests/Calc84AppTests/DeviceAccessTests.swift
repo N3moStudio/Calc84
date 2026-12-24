@@ -94,6 +94,35 @@ final class DeviceAccessTests: XCTestCase {
         } catch is DeviceAccess.RetryDelay {}
     }
 
+    func testDeletionAlertExcludesProtectedAndRejectsStaleRequests() async throws {
+        let engine = VaultEngine(root: root.appendingPathComponent("deletion"))
+        _ = try await engine.create(password: VaultCode.generateRecovery())
+        let first = try await engine.add(data: Data([1]), name: "a.jpg", contentType: "public.jpeg")
+        _ = try await engine.add(data: Data([2]), name: "b.jpg", contentType: "public.jpeg")
+        let guarded = try await engine.setDeletionProtection(ids: [first[0].id], enabled: true)
+        let generation = UUID()
+        let alert = LibraryDeletion(items: guarded, generation: generation, permanently: false)
+        XCTAssertEqual(alert.title, "Delete Photo?")
+        XCTAssertEqual(alert.protectedCount, 1)
+        XCTAssertTrue(alert.detail.contains("1 protected item will stay"))
+        XCTAssertEqual(alert.eligible.map(\.name), ["b.jpg"])
+        XCTAssertTrue(alert.matches(guarded, session: generation))
+        XCTAssertFalse(alert.matches(guarded, session: UUID()))
+        XCTAssertFalse(alert.matches(first, session: generation))
+        let other = try XCTUnwrap(alert.eligible.first)
+        let locked = try await engine.setDeletionProtection(ids: [other.id], enabled: true)
+        XCTAssertFalse(alert.matches(locked, session: generation))
+        let none = LibraryDeletion(items: locked, generation: generation, permanently: false)
+        XCTAssertTrue(none.eligible.isEmpty)
+        XCTAssertFalse(none.matches(locked, session: generation))
+        let permanent = LibraryDeletion(items: guarded, generation: generation, permanently: true)
+        XCTAssertFalse(permanent.matches(guarded, session: generation))
+        _ = try await engine.setDeletionProtection(ids: [other.id], enabled: false)
+        let trash = try await engine.updateMany(ids: [other.id], deleted: true)
+        XCTAssertFalse(alert.matches(trash, session: generation))
+        XCTAssertTrue(permanent.matches(trash, session: generation))
+    }
+
     func testReplacementRejectsWrongCodeAndDestinationInsideApp() async throws {
         let engine = VaultEngine(root: root.appendingPathComponent("library"))
         let old = VaultCode.generateRecovery()

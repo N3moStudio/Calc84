@@ -44,6 +44,51 @@ final class Calc84UITests: XCTestCase {
         for digit in digits { app.buttons[String(digit)].tap() }
     }
     func holdEquals() { app.buttons["Equals"].press(forDuration: 0.65) }
+    private func checkPhotoSafeguards() {
+        let trash = app.buttons["library.selection.delete"]
+        let more = app.buttons["library.selection.more"]
+        XCTAssertTrue(trash.waitForExistence(timeout: 8))
+        trash.tap()
+        let alert = app.alerts["Delete Photo?"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 10))
+        XCTAssertTrue(alert.buttons["Move"].isHittable)
+        capture("review-delete")
+        alert.buttons["Cancel"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["1 Snap Selected"].exists)
+
+        more.tap()
+        tap("Cloud Choices")
+        for (service, name) in [("mega", "MEGA"), ("koofr", "Koofr")] {
+            let never = app.buttons["cloud.never." + service]
+            XCTAssertTrue(never.waitForExistence(timeout: 8))
+            if !never.isHittable { reveal(never) }
+            never.tap()
+            XCTAssertTrue(app.staticTexts[name + " choices saved."].waitForExistence(timeout: 10))
+        }
+        tap("Done")
+        XCTAssertTrue(more.waitForExistence(timeout: 8))
+        more.tap()
+        tap("Protect from Deletion")
+        let protected = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label BEGINSWITH 'Photo, ' AND label CONTAINS[c] 'protected from deletion'")).firstMatch
+        XCTAssertTrue(protected.waitForExistence(timeout: 10))
+        XCTAssertTrue((protected.value as? String)?.contains("Never upload to MEGA or Koofr") == true)
+        capture("review-protected")
+        trash.tap()
+        let blocked = app.alerts["Protected from Deletion"]
+        XCTAssertTrue(blocked.waitForExistence(timeout: 8))
+        XCTAssertFalse(blocked.buttons["Move"].exists)
+        XCTAssertFalse(blocked.buttons["Delete"].exists)
+        capture("review-blocked")
+        blocked.buttons["OK"].tap()
+        XCTAssertTrue(blocked.waitForNonExistence(timeout: 8))
+        more.tap()
+        tap("Remove Protection")
+        XCTAssertTrue(protected.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["1 Snap Selected"].exists)
+    }
+
     func selectSeededPhoto() throws {
         let picker = XCUIApplication(bundleIdentifier: "com.apple.mobileslideshow.photospicker")
         let photo = picker.images.matching(identifier: "PXGGridLayout-Info").firstMatch
@@ -724,6 +769,7 @@ final class Calc84UITests: XCTestCase {
         importedPhoto.press(forDuration: 0.85)
         XCTAssertTrue(app.staticTexts["1 Snap Selected"].waitForExistence(timeout: 5))
         XCTAssertFalse(libraryTab.exists && libraryTab.isHittable)
+        checkPhotoSafeguards()
         checkAlbumEditorSegments()
         importedPhoto.press(forDuration: 0.85)
         tap("Share")
