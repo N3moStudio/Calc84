@@ -541,6 +541,47 @@ final class Calc84UITests: XCTestCase {
         XCTAssertTrue(imported.exists, "Photo import must commit: \(app.debugDescription)\nSystem: \(springboard.debugDescription)")
     }
 
+    func testOriginalDeletionDenial() throws {
+        openDisposableLibrary()
+        try importSeededPhoto()
+        denyOriginalDeletion()
+        XCTAssertTrue(app.buttons["1 Snap"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Add to Library"].isHittable)
+        // Find the exact seeded artwork again in the system picker.
+        tap("Add to Library"); tap("Photos & Videos")
+        try selectSeededPhoto()
+        XCTAssertTrue(app.staticTexts["1 Snap Imported"].waitForExistence(timeout: 30))
+        tap("Keep Originals")
+    }
+
+    private func denyOriginalDeletion() {
+        tap("Delete 1 Original")
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let denyDeletion = springboard.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Don't Allow", "Don’t Allow")).firstMatch
+        XCTAssertTrue(denyDeletion.waitForExistence(timeout: 30), "Photos must confirm before deleting the disposable original")
+        capture("photos-deletion-confirmation")
+        denyDeletion.tap()
+        XCTAssertTrue(denyDeletion.waitForNonExistence(timeout: 10))
+        let keep = app.buttons["Keep Originals"]
+        let equals = app.buttons["Equals"]
+        let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            keep.isHittable || equals.isHittable
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 10), .completed)
+        if equals.isHittable {
+            print("QA_RETURN_LOCKED")
+            XCTAssertFalse(keep.exists)
+            let display = app.descendants(matching: .any).matching(identifier: "Calculator display").firstMatch
+            XCTAssertEqual(display.value as? String, "0")
+            enter("963852"); holdEquals()
+        } else {
+            print("QA_RETURN_REVIEW")
+        }
+        XCTAssertTrue(keep.waitForExistence(timeout: 10))
+        XCTAssertTrue(keep.isEnabled)
+        keep.tap()
+    }
+
     func testPhotoAccessForRestore() throws {
         openDisposableLibrary()
         try importSeededPhoto()
@@ -764,14 +805,7 @@ final class Calc84UITests: XCTestCase {
         capture("07-files-import"); tap("Close")
         try importSeededPhoto()
         capture("photo-import-completed")
-        tap("Delete 1 Original")
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let denyDeletion = springboard.buttons.matching(NSPredicate(format: "label == %@ OR label == %@", "Don't Allow", "Don’t Allow")).firstMatch
-        XCTAssertTrue(denyDeletion.waitForExistence(timeout: 30), "Photos must confirm before deleting the disposable original")
-        capture("photos-deletion-confirmation")
-        denyDeletion.tap()
-        XCTAssertTrue(app.buttons["Keep Originals"].waitForExistence(timeout: 10))
-        if app.buttons["Keep Originals"].exists { tap("Keep Originals") } else { tap("Done") }
+        denyOriginalDeletion()
         // The count is a button that clears the active filter, not static text.
         XCTAssertTrue(app.buttons["1 Snap"].waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(app.buttons["Add to Library"].isHittable,

@@ -1,0 +1,42 @@
+name: Calc84 candidate checks
+on:
+  push:
+    branches: [codex/calc84-finish-41]
+    paths: [.github/workflows/candidate.yml]
+permissions:
+  contents: read
+concurrency:
+  group: candidate-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  CALC84_CAPACITY_QA: bounded
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+jobs:
+  simulator:
+    if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && github.event.head_commit.message == 'QA denial probe'
+    name: iOS · ${{ matrix.phase }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        phase: [denial]
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: ${{ matrix.phase == 'devices' && '/Applications/Xcode_26.5.app/Contents/Developer' || '/Applications/Xcode_26.2.app/Contents/Developer' }}
+      CALC84_SIMULATOR_RUNTIME: ${{ matrix.phase == 'devices' && 'com.apple.CoreSimulator.SimRuntime.iOS-26-5' || 'com.apple.CoreSimulator.SimRuntime.iOS-26-2' }}
+      CALC84_PHASE: ${{ matrix.phase }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Prepare pinned SDK and a clean Calc84Simulator project
+        run: |
+          xcodebuild -version
+          brew install xcodegen
+          if [[ "$CALC84_PHASE" == media ]]; then bash Scripts/review_media.sh prepare; fi
+          python3 Scripts/prepare_mega.py --simulator
+          python3 Scripts/prepare_simulator.py
+      - name: Test native app on disposable simulators
+        run: python3 -u Scripts/review_native.py --phase "$CALC84_PHASE"

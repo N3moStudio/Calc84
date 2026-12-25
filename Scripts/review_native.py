@@ -213,6 +213,9 @@ class Review:
         with logfile.open('wb') as stream:
             process = subprocess.run(command, env=env, stdout=stream, stderr=subprocess.STDOUT)
         log = logfile.read_text(errors='replace')
+        for marker in ('QA_RETURN_LOCKED', 'QA_RETURN_REVIEW'):
+            if marker in log:
+                print(marker, flush=True)
         if process.returncode:
             diagnostics(log)
             if name.startswith(('original-', 'A-', 'B-')) and 'testReviewScreenshots' in log and any(
@@ -444,6 +447,10 @@ class Review:
         self.xcode('build-B')
         self.capture('B')
 
+    def denial(self):
+        simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
+        self.xcode('denial', {UI + '/' + UI + '/testOriginalDeletionDenial'})
+
     def journey(self):
         simctl('launch', self.device, 'com.apple.DocumentsApp')
         simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
@@ -595,7 +602,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'upgrade'))
+    choice.add_argument('--phase', choices=(*PHASES, 'upgrade', 'denial'))
     choice.add_argument('--collect', type=Path)
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
