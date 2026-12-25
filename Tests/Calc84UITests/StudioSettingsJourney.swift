@@ -15,11 +15,12 @@ extension Calc84UITests {
         XCTAssertTrue(app.navigationBars["Appearance"].waitForExistence(timeout: 10))
     }
 
-    private func checkSize(_ name: String) {
-        let label = app.staticTexts["appearance.scaleTitle"].firstMatch
-        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", name),
-                                               object: label)
-        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 12), .completed, name)
+    private func checkSize(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        // Changing Dynamic Type can replace the original text element. Resolve
+        // the expected label and its identifier together on each UI snapshot.
+        let title = app.staticTexts.matching(NSPredicate(
+            format: "identifier == %@ AND label == %@", "appearance.scaleTitle", name)).firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 12), name, file: file, line: line)
     }
 
     // Limit scroll distance so that a two-column row never passes the viewport in one step.
@@ -64,9 +65,19 @@ extension Calc84UITests {
         capture("review-size-largest")
         minus.tap()
         checkSize("Large")
-        slider.adjust(toNormalizedSliderPosition: 0)
+        // Drag the native thumb to each actual endpoint. Normalized XCTest
+        // adjustments are approximate for discrete sliders with seven stops.
+        func dragSize(from fraction: CGFloat, to endpoint: CGFloat) {
+            let halfThumb = min(16, slider.frame.width / 2)
+            let origin = slider.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+            let x = halfThumb + fraction * (slider.frame.width - 2 * halfThumb)
+            let thumb = origin.withOffset(CGVector(dx: x, dy: 0))
+            let edge = origin.withOffset(CGVector(dx: slider.frame.width * endpoint, dy: 0))
+            thumb.press(forDuration: 0.15, thenDragTo: edge, withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        dragSize(from: 5.0 / 6.0, to: 0)
         checkSize("Ultra compact")
-        slider.adjust(toNormalizedSliderPosition: 1)
+        dragSize(from: 0, to: 1)
         checkSize("Largest")
         reset.tap()
         checkSize("Standard")
