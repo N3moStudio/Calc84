@@ -41,6 +41,11 @@ final class VaultModel: ObservableObject {
     private var folderBackupWork: Task<BackupFolder.SaveResult, Error>?
     private var automaticBackupPending = false
     private var lifecycle = Set<AnyCancellable>()
+    // UIKit posts these transitions synchronously on the main thread, including
+    // when a nested sheet is covering the SwiftUI calculator.
+    let privacyInterruption = PassthroughSubject<Bool, Never>()
+    private var interrupted = false
+    private var photoPermissionTicket: UUID?
     private var failedPhotos: [PhotosPickerItem] = []
     private var failedFiles: [URL] = []
     @Published var photoImportReview: PhotoImportReview?
@@ -76,11 +81,24 @@ final class VaultModel: ObservableObject {
     }
 
     init(engine: VaultEngine? = nil, deviceAccess: DeviceAccess = DeviceAccess(),
+         privacyNotifications: NotificationCenter = .default,
          backupRuntime: @escaping @MainActor () -> any ManualBackupRuntime = makeManualBackupRuntime) {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         self.engine = engine ?? VaultEngine(root: base.appendingPathComponent("Calc84Library", isDirectory: true))
         self.deviceAccess = deviceAccess
         self.backupRuntime = backupRuntime
+        for name in [UIScene.willDeactivateNotification, UIApplication.willResignActiveNotification,
+                     UIScene.didEnterBackgroundNotification, UIApplication.didEnterBackgroundNotification] {
+            privacyNotifications.publisher(for: name).sink { [weak self] notice in
+                self?.protectSession(background: notice.name == UIScene.didEnterBackgroundNotification ||
+                                        notice.name == UIApplication.didEnterBackgroundNotification)
+            }.store(in: &lifecycle)
+        }
+        for name in [UIScene.didActivateNotification, UIApplication.didBecomeActiveNotification] {
+            privacyNotifications.publisher(for: name).sink { [weak self] _ in
+                self?.interrupted = false
+            }.store(in: &lifecycle)
+        }
         Publishers.CombineLatest3($busy, $photoImportReview, $fileImportReview)
             .receive(on: RunLoop.main).sink { [weak self] _ in
                 guard let self else { return }
@@ -104,8 +122,31 @@ final class VaultModel: ObservableObject {
         }
         Task { exists = await self.engine.exists() }
     }
+    func protectSession(background: Bool) {
+        // The first PhotoKit authorization dialog can interrupt the app itself.
+        // This exception covers only that request and never a trip to background.
+        guard background || photoPermissionTicket == nil else { return }
+        let firstInterruption = !interrupted
+        interrupted = true
+        if firstInterruption || background { privacyInterruption.send(background) }
+        if firstInterruption {
+            // Invalidate even an unlock task queued before it starts running.
+            lock(forBackground: true)
+        }
+    }
+
+    func requestPhotoAccessIfNeeded(_ level: PHAccessLevel) async {
+        guard unlocked, !Task.isCancelled,
+              PHPhotoLibrary.authorizationStatus(for: level) == .notDetermined else { return }
+        let request = UUID()
+        photoPermissionTicket = request
+        defer { if photoPermissionTicket == request { photoPermissionTicket = nil } }
+        _ = await PHPhotoLibrary.requestAuthorization(for: level)
+    }
+
     /// True means show the library or first-run setup. Wrong codes leave a normal calculator.
     func enter(code: String) async -> Bool {
+        guard !interrupted else { return false }
         guard !busy else { message = "Finishing the previous operation. Try again in a moment."; return false }
         var authenticatedLibrary: UUID?
         let operationToken = beginOperation()
@@ -239,6 +280,7 @@ final class VaultModel: ObservableObject {
         } catch { if ticket == generation { message = error.localizedDescription }; return false }
     }
     func lock(forBackground: Bool = false) {
+        photoPermissionTicket = nil
         let continuing = forBackground && manualRun?.runtime.canContinue == true && manualRun?.cancelled == false
         if !continuing {
             manualRun?.cancel()
@@ -493,9 +535,7 @@ final class VaultModel: ObservableObject {
             var latestItems = items
             var knownIDs = Set(items.map(\.id))
             var lastPublication = -Double.infinity
-            if PHPhotoLibrary.authorizationStatus(for: .readWrite) == .notDetermined {
-                _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-            }
+            await requestPhotoAccessIfNeeded(.readWrite)
             let assets = MediaBridge.selectedAssets(selections.compactMap(\.itemIdentifier))
             for (position, selection) in selections.enumerated() {
                 guard ticket == generation, !Task.isCancelled else { failures += selections.dropFirst(position); break }

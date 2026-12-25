@@ -25,8 +25,12 @@ final class PrivacyDelegate: NSObject, UIApplicationDelegate {
     private var shields: [UIWindow] = []
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         TemporaryFiles.clean()
-        NotificationCenter.default.addObserver(self, selector: #selector(cover), name: UIApplication.willResignActiveNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(uncover), name: UIApplication.didBecomeActiveNotification, object: nil)
+        for name in [UIScene.willDeactivateNotification, UIApplication.willResignActiveNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(cover), name: name, object: nil)
+        }
+        for name in [UIScene.didActivateNotification, UIApplication.didBecomeActiveNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(uncover), name: name, object: nil)
+        }
         return true
     }
     @objc private func cover() {
@@ -52,8 +56,17 @@ final class PrivacyDelegate: NSObject, UIApplicationDelegate {
         }
     }
     @objc private func uncover() {
-        for window in shields { window.isHidden = true }
-        shields.removeAll()
+        // Keep the shield over the dismissal transaction on a quick switch back.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.shields.removeAll { window in
+                guard window.windowScene == nil || window.windowScene?.activationState == .foregroundActive else {
+                    return false
+                }
+                window.isHidden = true
+                return true
+            }
+        }
     }
 }
 #endif

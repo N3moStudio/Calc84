@@ -248,6 +248,39 @@ final class BackupPresentationTests: XCTestCase {
         XCTAssertFalse(vault.busy)
     }
 
+    func testInactiveSceneImmediatelyRevokesAccessWithoutBackgrounding() async throws {
+        let engine = VaultEngine(root: root.appendingPathComponent("inactive"))
+        _ = try await engine.create(password: secret)
+        let access = DeviceAccess(service: "test.inactive." + UUID().uuidString)
+        let credential = try await engine.credential()
+        try await access.enroll(code: "876543", credential: credential)
+        let center = NotificationCenter()
+        let vault = VaultModel(engine: engine, deviceAccess: access, privacyNotifications: center)
+        vault.items = try await engine.add(data: Data("retained".utf8), name: "keep.txt", contentType: "public.plain-text")
+        vault.unlocked = true
+        for event in [UIScene.willDeactivateNotification, UIApplication.willResignActiveNotification,
+                      UIScene.didEnterBackgroundNotification, UIApplication.didEnterBackgroundNotification] {
+            let generation = vault.generation
+            center.post(name: event, object: nil)
+            XCTAssertFalse(vault.unlocked)
+            XCTAssertTrue(vault.items.isEmpty)
+            XCTAssertNotEqual(generation, vault.generation)
+            let locked = vault.generation
+            center.post(name: UIApplication.willResignActiveNotification, object: nil)
+            XCTAssertEqual(locked, vault.generation)
+            let premature = await vault.enter(code: "876543")
+            XCTAssertFalse(premature)
+            center.post(name: UIScene.didActivateNotification, object: nil)
+            XCTAssertFalse(vault.unlocked)
+            XCTAssertTrue(vault.items.isEmpty)
+            let authenticated = await vault.enter(code: "876543")
+            XCTAssertTrue(authenticated)
+            XCTAssertEqual(vault.items.map(\.name), ["keep.txt"])
+        }
+        vault.lock()
+        try await access.forget(for: credential.id)
+    }
+
     func testReadyArchiveSurvivesBackgroundAndRequiresFreshAuthentication() async throws {
         let engine = VaultEngine(root: root.appendingPathComponent("reauth"))
         _ = try await engine.create(password: secret)

@@ -29,13 +29,11 @@ extension DynamicTypeSize {
 /// Interface size is independent of the simulator layout comparison.
 enum Calc84Layout {
     #if targetEnvironment(simulator) && CALC84_REVIEW_B
-    static let themedCalculator = true
     static let sectionGap: CGFloat = 16
     static let headerInset: CGFloat = 2
     static let filterSpacing: CGFloat = 4
     static let headerFont: Font = .headline
     #else
-    static let themedCalculator = false
     static let sectionGap: CGFloat = 24
     static let headerInset: CGFloat = 8
     static let filterSpacing: CGFloat = 8

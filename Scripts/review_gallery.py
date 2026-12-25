@@ -53,12 +53,12 @@ section[hidden],figure[hidden]{display:none}footer{border-top:1px solid #344a56;
 </style>
 <header><div><strong>CALC84 / iOS</strong><h1>Native comparison</h1></div>
 <div class="filters"><button id="light" aria-pressed="true">Light</button><button id="dark" aria-pressed="false">Dark</button></div></header>
-<p>iPhone 17 Pro Simulator · iOS 26.2 · Glacier · synthetic media. Swipe across the designs or open an image at full size.</p>
+<p>iPhone 17 Pro Simulator · iOS 26.2 · synthetic media. Swipe across the designs or open an image at full size.</p>
 <nav><button id="prev">← Previous</button><select id="screen" aria-label="Screen">OPTIONS</select><button id="next">Next →</button></nav>
 <main aria-live="polite">ROWS</main>
 <footer><strong>Recommendation · A</strong>
-<p>A shows the default calculator. B enables Use theme colors with Glacier. Both have the same circular basic keys and scientific layout.</p>
-<small>Original 0.17.0 (37) · BASE_REV<br>Review 0.17.0 (40) · HEAD_REV<br>Images show simulator builds. The separate device package uses design A.</small></footer>
+<p>A uses Bloom. B uses Glacier and an alternative settings layout. The calculator follows the current theme in both modes.</p>
+<small>Original 0.17.0 (37) · BASE_REV<br>Review 0.17.0 (41) · HEAD_REV<br>Images show simulator builds. The separate device package uses design A.</small></footer>
 <script>
 const s=document.querySelector('#screen'), sections=Array.from(document.querySelectorAll('section'));
 let mode='light';
@@ -81,7 +81,7 @@ def build(input_dir, report, out):
         require(report['baseline'] == BASE and report['directUpdates']['37'] == ORIGINAL, 'Invalid revisions')
     else:
         require(report.get('journeyUpdates') == {'30': SOURCE_30}, 'Missing build 30 upgrade evidence')
-    variants = list(zip(VARIANTS, ('Original · 37','A · 40','B · 40')))
+    variants = list(zip(VARIANTS, ('Original · 37','A · 41','B · 41')))
     if not historical:
         variants = variants[1:]
     require(SCREEN_NAMES | SCIENTIFIC_NAMES == {'review-'+s for s in ROUTES}, 'Route list differs from screenshot allowlist')

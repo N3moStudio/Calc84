@@ -97,6 +97,15 @@ extension Calc84UITests {
         rotateCalculator(wide: false)
         XCTAssertTrue(app.buttons["sin"].waitForExistence(timeout: 8))
         XCTAssertEqual(calculatorReadout.value as? String, "9")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["sin"].waitForExistence(timeout: 15))
+        XCTAssertEqual(calculatorReadout.value as? String, "0")
+        tap("Calculator mode"); tap("Basic Calculator")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["sin"].exists)
     }
 
     func testCalculatorEqualsDistinguishesEvaluationFromFreshSetup() {
@@ -133,5 +142,6 @@ extension Calc84UITests {
         XCTAssertEqual(calculatorReadout.value as? String, "Result is undefined.")
         tap("Delete last character"); tap("Delete last character"); tap("4"); app.buttons[")"].tap(); tap("Equals")
         XCTAssertEqual(calculatorReadout.value as? String, "4")
+        tap("Calculator mode"); tap("Basic Calculator")
     }
 }

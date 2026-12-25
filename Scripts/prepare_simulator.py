@@ -108,7 +108,8 @@ shutil.copyfile(root / 'Icons/Classic.png', fixture)
 spec['targets']['Calc84UITests']['sources'][-1]['path'] = str(fixture)
 if options.variant == 'B':
     # Isolate the comparison style to simulator builds only.
-    spec['targets']['Calc84']['settings']['base']['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) CALC84_REVIEW_B'
+    for name in ['Calc84', 'Calc84UITests']:
+        spec['targets'][name]['settings']['base']['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) CALC84_REVIEW_B'
 for fixture in sorted((root / '.build/media').glob('qa-*.mp4')):
     spec['targets']['Calc84AppTests']['sources'].append({'path': str(fixture), 'buildPhase': 'resources'})
 (output / 'project.json').write_text(json.dumps(spec, indent=2))

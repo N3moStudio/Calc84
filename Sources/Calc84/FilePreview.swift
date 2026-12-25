@@ -181,6 +181,9 @@ struct ExportMediaView: View {
                     return (main, companion)
                 }
                 if mode == .photos {
+                    await vault.requestPhotoAccessIfNeeded(.addOnly)
+                    try Task.checkCancellation()
+                    guard vault.unlocked, ticket == vault.generation else { throw VaultError.locked }
                     try await PhotosExportBatch.saveRemaining(total: items.count, saved: savedPhotos) { index in
                         let (main, companion) = try await prepare(index)
                         try await MediaBridge.saveToPhotos(item: items[index], main: main, companion: companion)

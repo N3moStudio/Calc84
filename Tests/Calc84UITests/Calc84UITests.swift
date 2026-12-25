@@ -546,6 +546,19 @@ final class Calc84UITests: XCTestCase {
         try importSeededPhoto()
         tap("Keep Originals")
         XCTAssertTrue(app.buttons["Add to Library"].waitForExistence(timeout: 10))
+        let photo = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Photo, ")).firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 15))
+        photo.tap()
+        XCTAssertTrue(app.buttons["Snap Options"].waitForExistence(timeout: 10))
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: app.buttons["Equals"])
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed)
+        XCTAssertFalse(app.buttons["Snap Options"].exists)
+        XCTAssertFalse(app.buttons["Add to Library"].exists)
+        enter("963852"); holdEquals()
+        XCTAssertTrue(app.buttons["1 Snap"].waitForExistence(timeout: 15))
+        XCTAssertTrue(photo.waitForExistence(timeout: 10))
     }
 
     func testManualBackupAcrossBackground() {

@@ -2,7 +2,12 @@ import XCTest
 
 extension Calc84UITests {
     func testReviewScreenshots() throws {
-        app.launchArguments += ["-arithen.theme.v1","glacier"]
+        #if CALC84_REVIEW_B || CALC84_BASELINE
+        app.launchArguments += ["-arithen.theme.v1", "glacier"]
+        #else
+        // The old opt-out must not override the user's current theme.
+        app.launchArguments += ["-arithen.theme.v1", "bloom", "-calculator.useThemeColors", "NO"]
+        #endif
         app.launch()
         XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 20))
         enter("128"); tap("Add"); tap("3"); tap("6"); tap("Equals")

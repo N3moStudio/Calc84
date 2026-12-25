@@ -51,10 +51,8 @@ struct CalculatorView: View {
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var textSize
     @ScaledMetric(relativeTo: .largeTitle) private var scaledDisplaySize: CGFloat = 52
-    @AppStorage("calculator.useThemeColors") private var useThemeColors = Calc84Layout.themedCalculator
     @State private var second = false
     @State private var memory: Double?
     @Environment(\.calc84Theme) private var theme
@@ -62,13 +60,13 @@ struct CalculatorView: View {
     @State private var entrySelection: NSRange?
     @State private var result = "0"
     @State private var degrees = true
-    @State private var scientific = false
+    @AppStorage("calculator.scientific") private var scientific = false
     @State private var didEvaluate = false
     @State private var calculationError: String?
     // Editing a computed/history value must never turn it into an access code.
     @State private var directCodeEntry = true
     @State private var access = false
-    @State private var dismissingForBackground = false
+    @State private var presentedGeneration: UUID?
     @State private var unlockInFlight = false
     @State private var showingHistory = false
     @State private var confirmingClear = false
@@ -77,17 +75,11 @@ struct CalculatorView: View {
     @State private var historyHeight: PresentationDetent = .medium
     @State private var showingSettings = false
     @State private var history: [CalculationRecord] = []
-    private var ink: Color { useThemeColors ? Calc84Palette.color(.text, theme: theme) : .white }
-    private var canvas: Color { useThemeColors ? Calc84Palette.color(.canvas, theme: theme) : .black }
-    private var functionFill: Color {
-        useThemeColors ? Calc84Palette.color(.surface, theme: theme) : Color(white: 0.102)
-    }
-    private var operatorFill: Color {
-        if useThemeColors { return Calc84Palette.color(.accent, theme: theme) }
-        if contrast == .increased { return Color(red: 0.75, green: 0.31, blue: 0) }
-        return Color(red: 1, green: 0.62, blue: 0)
-    }
-    private var operatorInk: Color { useThemeColors ? Calc84Palette.color(.onAccent, theme: theme) : .white }
+    private var ink: Color { Calc84Palette.color(.text, theme: theme) }
+    private var canvas: Color { Calc84Palette.color(.canvas, theme: theme) }
+    private var functionFill: Color { Calc84Palette.color(.surface, theme: theme) }
+    private var operatorFill: Color { Calc84Palette.color(.accent, theme: theme) }
+    private var operatorInk: Color { Calc84Palette.color(.onAccent, theme: theme) }
     private var displayValue: String { calculationError ?? (didEvaluate || expression.isEmpty ? result : expression) }
     private var isEditingEntry: Bool { !didEvaluate && calculationError == nil && !expression.isEmpty }
     private var selection: NSRange {
@@ -111,7 +103,6 @@ struct CalculatorView: View {
             }.foregroundStyle(ink)
                 .tint(ink)
                 .background { canvas.ignoresSafeArea() }
-                .environment(\.colorScheme, useThemeColors ? scheme : .dark)
         }
             .sheet(isPresented: $showingSettings) {
                 NavigationStack {
@@ -120,7 +111,6 @@ struct CalculatorView: View {
                         Section("Calculator") {
                             Toggle("Scientific buttons", isOn: $scientific)
                             Toggle("Use degrees", isOn: $degrees)
-                            Toggle("Use theme colors", isOn: $useThemeColors)
                         }
                         Section { LabeledContent(AppBrand.name, value: AppBrand.version) }
                     }.contentMargins(.top, 16, for: .scrollContent)
@@ -135,8 +125,10 @@ struct CalculatorView: View {
                     .modifier(HistorySurface())
             }
             .fullScreenCover(isPresented: $access, onDismiss: {
-                if !dismissingForBackground { vault.lock() }
-                dismissingForBackground = false
+                // A privacy lock already retired this session. A delayed sheet
+                // dismissal must not discard an encrypted backup waiting to save.
+                if presentedGeneration == vault.generation { vault.lock() }
+                presentedGeneration = nil
             }) {
                 // PrivateSpaceView also closes in response to the model locking.
                 // That notification is a dismissal, not a second explicit Lock.
@@ -145,15 +137,22 @@ struct CalculatorView: View {
             .alert("Couldn’t Complete", isPresented: Binding(get: { !access && vault.message != nil }, set: { if !$0 { vault.message = nil } })) {
                 Button("Close", role: .cancel) { vault.message = nil }
             } message: { Text(vault.message ?? "") }
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .background {
-                    if access { dismissingForBackground = true }
-                    vault.lock(forBackground: true); access = false; showingHistory = false; showingSettings = false
-                    expression = ""; result = "0"; didEvaluate = false; directCodeEntry = true; calculationError = nil; history = []
-                    entrySelection = nil
-                    memory = nil
-                    second = false
+            .onReceive(vault.privacyInterruption) { background in
+                guard background || access || unlockInFlight || vault.unlocked else { return }
+                var hide = Transaction(animation: nil)
+                hide.disablesAnimations = true
+                withTransaction(hide) {
+                    presentedGeneration = nil
+                    access = false
+                    showingHistory = false
+                    showingSettings = false
+                    expression = ""; result = "0"; didEvaluate = false; directCodeEntry = true
+                    calculationError = nil; history = []; entrySelection = nil
+                    memory = nil; second = false
                 }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .background { vault.protectSession(background: true) }
             }
     }
 
@@ -415,8 +414,8 @@ struct CalculatorView: View {
         return VStack(alignment: .trailing, spacing: landscape || compact ? 2 : 5) {
             if !previous.isEmpty && !(landscape && compact) {
                 ScrollView(.horizontal) {
-                    Text(verbatim: previous).font(.system(size: subSize)).monospacedDigit().fixedSize()
-                        .foregroundStyle(ink.opacity(contrast == .increased ? 0.86 : 0.57))
+                    Text(verbatim: previous).font(.system(size: subSize, design: .rounded)).monospacedDigit().fixedSize()
+                        .foregroundStyle(contrast == .increased ? ink : Calc84Palette.color(.muted, theme: theme))
                         .frame(minWidth: width, alignment: .trailing)
                 }.defaultScrollAnchor(.trailing).fixedSize(horizontal: false, vertical: true)
             }
@@ -429,7 +428,7 @@ struct CalculatorView: View {
             if let calculationError {
                 Label(calculationError, systemImage: "exclamationmark.circle.fill")
                     .font(.title2.weight(.semibold)).multilineTextAlignment(.trailing)
-                    .foregroundStyle(useThemeColors ? Calc84Palette.warning(theme: theme) : Color(red: 1, green: 0.65, blue: 0.6))
+                    .foregroundStyle(Calc84Palette.warning(theme: theme))
                     .fixedSize(horizontal: false, vertical: true)
             } else if isEditingEntry {
                 let largeFont = entryFont(size: displaySize)
@@ -440,11 +439,11 @@ struct CalculatorView: View {
                     .frame(width: width, height: ceil(font.lineHeight) + 2)
             } else {
                 ViewThatFits(in: .horizontal) {
-                    Text(verbatim: displayValue).font(.system(size: displaySize, design: .default)).fixedSize()
+                    Text(verbatim: displayValue).font(.system(size: displaySize, design: .rounded)).fixedSize()
                     ScrollViewReader { reader in
                         ScrollView(.horizontal) {
                             HStack(spacing: 0) {
-                                Text(verbatim: displayValue).font(.system(size: smallSize, design: .default)).fixedSize()
+                                Text(verbatim: displayValue).font(.system(size: smallSize, design: .rounded)).fixedSize()
                                 Color.clear.frame(width: 1).id("resultEnd")
                             }
                         }.defaultScrollAnchor(.trailing)
@@ -465,7 +464,6 @@ struct CalculatorView: View {
 
     private func entryFont(size: CGFloat) -> UIFont {
         let font = UIFont.monospacedDigitSystemFont(ofSize: size, weight: .regular)
-        guard textSize.isAccessibilitySize else { return font }
         return UIFont(descriptor: font.fontDescriptor.withDesign(.rounded) ?? font.fontDescriptor, size: size)
     }
 
@@ -532,10 +530,7 @@ struct CalculatorView: View {
     private func keyFill(_ value: String) -> Color {
         if ["÷", "×", "−", "+", "="].contains(value) { return operatorFill }
         let utility = ["⌫", "AC", "%"].contains(value)
-        if useThemeColors {
-            return utility ? ink.opacity(0.18) : Calc84Palette.color(.surface, theme: theme)
-        }
-        return Color(white: utility ? 0.35 : scientific ? 0.16 : 0.185)
+        return utility ? ink.opacity(contrast == .increased ? 0.24 : 0.16) : functionFill
     }
 
     private func keyLabel(_ value: String, side: CGFloat, height: CGFloat) -> some View {
@@ -548,7 +543,7 @@ struct CalculatorView: View {
                     .font(.system(size: size * (value == "⌫" ? 0.83 : 0.94), weight: value == "⌫" ? .light : .regular))
             } else {
                 Text(verbatim: value)
-                    .font(.system(size: size, weight: contrast == .increased ? .medium : .regular, design: .default))
+                    .font(.system(size: size, weight: contrast == .increased ? .medium : .regular, design: .rounded))
                     .lineLimit(1).minimumScaleFactor(0.8)
             }
         }
@@ -571,12 +566,15 @@ struct CalculatorView: View {
         guard directCodeEntry, !didEvaluate, expression.isEmpty || VaultCode.valid(expression),
               scenePhase == .active, !access, !unlockInFlight, !vault.busy else { return }
         let code = expression
+        let ticket = vault.generation
         unlockInFlight = true
         Task {
             defer { unlockInFlight = false }
+            guard ticket == vault.generation, scenePhase == .active else { return }
             if await vault.enter(code: code) {
+                guard ticket == vault.generation else { return }
                 guard expression == code, directCodeEntry, !didEvaluate, scenePhase == .active else {
-                    vault.lock(forBackground: scenePhase == .background); return
+                    vault.lock(forBackground: scenePhase != .active); return
                 }
                 expression = ""; result = "0"; didEvaluate = false; directCodeEntry = true; calculationError = nil
                 entrySelection = nil
@@ -585,7 +583,10 @@ struct CalculatorView: View {
                 // Authentication stays unchanged; only the successful reveal skips the modal slide.
                 var reveal = Transaction(animation: nil)
                 reveal.disablesAnimations = true
-                withTransaction(reveal) { access = true }
+                withTransaction(reveal) {
+                    presentedGeneration = ticket
+                    access = true
+                }
             }
         }
     }

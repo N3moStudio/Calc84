@@ -73,7 +73,7 @@ struct ScientificPad: View {
                     Text(verbatim: Self.glyphs[value] ?? value)
                 }
             }
-            .font(.system(size: size, weight: contrast == .increased ? .medium : .regular))
+            .font(.system(size: size, weight: contrast == .increased ? .medium : .regular, design: .rounded))
             .lineLimit(1).minimumScaleFactor(0.72)
             .padding(.horizontal, 3)
             .frame(width: side, height: height)

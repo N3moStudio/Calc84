@@ -170,5 +170,7 @@ extension Calc84UITests {
 
         tap("History")
         XCTAssertTrue(record.waitForExistence(timeout: 5))
+        tap("Done")
+        tap("Calculator mode"); tap("Basic Calculator")
     }
 }
