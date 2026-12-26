@@ -11,8 +11,8 @@ concurrency:
 jobs:
   device:
     if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && github.event.head_commit.message == 'Check private Calc84 device build' && github.run_attempt == 1
-    runs-on: macos-15
-    timeout-minutes: 55
+    runs-on: macos-26-intel
+    timeout-minutes: 70
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -23,7 +23,7 @@ jobs:
       - name: Verify the source, icons and transfer settings
         run: |
           set -euo pipefail
-          test "$(uname -m)" = arm64
+          test "$(uname -m)" = x86_64
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test -z "$(git status --porcelain)"
           test "$(git ls-tree HEAD -- Activity Sources Tests Icons AppIcon.png Brand.json Package.swift Scripts/home_icons.py Scripts/prepare_mega.py Scripts/seal_ipa.py | shasum -a 256 | cut -d" " -f1)" = "a44ebc703286b82bbe5a022ec576b6de8633f5b4130b1042f0c02e7ceeb13990"
