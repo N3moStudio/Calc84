@@ -2,7 +2,7 @@
 import SwiftUI
 import CalcCore
 
-private let lockSummary = "Blocks deletion and new MEGA and Koofr uploads. Full Files backups still include locked items."
+private let lockSummary = "Photo Lock blocks deletion and new uploads to MEGA and Koofr. Files backups still include locked items."
 private let unlockSummary = "Unlocking allows deletion and restores your backup settings. Automatic uploads may resume. Never Upload stays on where you set it."
 
 struct PhotoLockToggle: View {
@@ -25,11 +25,18 @@ struct PhotoLockToggle: View {
             Task { await vault.setDeletionProtection([id], enabled: false) }
         }
         if item.supportsConcealment { HidePreviewToggle(item: item) }
-        Text(lockSummary).font(.footnote).foregroundStyle(Calc84Palette.color(.muted))
+        VStack(alignment: .leading, spacing: 6) {
+            Text(lockSummary)
+            if item.supportsConcealment { Text(hideSummary) }
+        }
+        .font(.footnote)
+        .foregroundStyle(Calc84Palette.color(.muted))
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .contain)
     }
 }
 
-private let hideSummary = "Overviews stay covered. Opening a hidden photo or video asks first. Backups and Photo Lock are unchanged."
+private let hideSummary = "Hide Preview covers thumbnails and asks before viewing. It leaves backups and Photo Lock unchanged."
 private let showSummary = "Previews will be visible in the library and albums again."
 
 struct HidePreviewToggle: View {

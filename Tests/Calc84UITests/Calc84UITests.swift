@@ -586,6 +586,12 @@ final class Calc84UITests: XCTestCase {
         tap("Snap Options"); tap("Details")
         let hide = app.switches["media.hidePreview"].firstMatch
         revealDetailsControl(hide)
+        let lockHelp = app.staticTexts["Photo Lock blocks deletion and new uploads to MEGA and Koofr. Files backups still include locked items."]
+        let hideHelp = app.staticTexts["Hide Preview covers thumbnails and asks before viewing. It leaves backups and Photo Lock unchanged."]
+        XCTAssertTrue(lockHelp.waitForExistence(timeout: 5))
+        XCTAssertTrue(hideHelp.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(hideHelp.frame.minY, lockHelp.frame.maxY)
+        XCTAssertLessThan(hideHelp.frame.maxY, app.windows.firstMatch.frame.maxY - 34)
         try captureCalculator("cover-controls")
         let toggle = hide.switches.firstMatch.exists ? hide.switches.firstMatch : hide
         XCTAssertTrue(toggle.isEnabled && toggle.isHittable)
