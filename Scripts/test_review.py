@@ -197,9 +197,9 @@ class ReviewTests(unittest.TestCase):
     def test_journey_filters_and_details_evidence(self):
         from review_native import FILTER_SCREENS, HIDDEN_SCREENS
         self.assertEqual(FILTER_SCREENS, ['filter-all', 'filter-photos'])
-        self.assertEqual(HIDDEN_SCREENS, ['cover-controls', 'concealed', 'consent'])
+        self.assertEqual(HIDDEN_SCREENS, ['cover-controls', 'concealed', 'hidden-manager', 'consent'])
         swift = (ROOT / 'Tests' / UI / 'Calc84UITests.swift').read_text()
-        for state in FILTER_SCREENS + HIDDEN_SCREENS[:1]:
+        for state in FILTER_SCREENS + [HIDDEN_SCREENS[0], 'hidden-manager']:
             self.assertIn('try captureCalculator("' + state + '")', swift)
         self.assertIn('revealDetailsControl(hide)', swift)
         self.assertIn('revealDetailsControl(editor)', (ROOT / 'Tests' / UI / 'ReviewScreenshots.swift').read_text())

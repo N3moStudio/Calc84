@@ -273,7 +273,7 @@ final class Calc84UITests: XCTestCase {
 
     func testCalculatorCorrectsTheMiddleOfAnEntryAndRecallsTheLongResultAtLargeText() {
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
-        app.launch()
+        launchBasicPortrait()
         enter("123")
         let display = app.descendants(matching: .any).matching(identifier: "Calculator display").firstMatch
         XCTAssertEqual(display.value as? String, "123")
@@ -306,7 +306,7 @@ final class Calc84UITests: XCTestCase {
     }
 
     func testCalculatorAcceptsOffCenterAndRapidKeypadTaps() {
-        app.launch()
+        launchBasicPortrait()
         let one = app.buttons["1"]
         XCTAssertTrue(one.waitForExistence(timeout: 15))
         for title in ["History", "Settings"] {
@@ -639,6 +639,44 @@ final class Calc84UITests: XCTestCase {
         }
         waitForControl(covered)
         capture("review-concealed")
+        let hidden = app.buttons["library.hidden"].firstMatch
+        let add = app.buttons["Add to Library"].firstMatch
+        for control in [hidden, add] {
+            waitForControl(control)
+            XCTAssertGreaterThanOrEqual(control.frame.height, 43.9)
+            XCTAssertGreaterThanOrEqual(control.frame.width, 43.9)
+        }
+        XCTAssertFalse(hidden.frame.intersects(add.frame))
+        hidden.tap()
+        let segment = app.segmentedControls.buttons["Hidden"].firstMatch
+        waitForControl(segment)
+        XCTAssertTrue(segment.isSelected)
+        let apply = app.buttons["preview.apply"].firstMatch
+        XCTAssertTrue(apply.waitForExistence(timeout: 6))
+        XCTAssertFalse(apply.isEnabled)
+        try captureCalculator("hidden-manager")
+        waitForControl(covered)
+        covered.tap()
+        waitForControl(apply)
+        apply.tap()
+        XCTAssertTrue(app.staticTexts["Show Selected Previews?"].waitForExistence(timeout: 6))
+        tap("Cancel")
+        let done = app.buttons["library.hidden.done"].firstMatch
+        waitForControl(done)
+        done.tap()
+        waitForControl(covered)
+        tap("Settings")
+        for route in ["settings.hidePreview", "settings.photoLock"] {
+            let shortcut = app.buttons[route].firstMatch
+            waitForControl(shortcut)
+            shortcut.tap()
+            let origin = app.segmentedControls.buttons[route == "settings.hidePreview" ? "Visible" : "Unlocked"].firstMatch
+            waitForControl(origin)
+            XCTAssertTrue(origin.isSelected)
+            back()
+        }
+        tap("Done")
+        waitForControl(covered)
         let question = app.staticTexts["View hidden photo?"]
         let checkbox = app.buttons["Don’t ask again for this session"]
         func ask() {

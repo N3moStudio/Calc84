@@ -309,6 +309,42 @@ final class MemoryGridTests: XCTestCase {
         XCTAssertNil(cache.object(forKey: item.id as NSUUID))
         XCTAssertTrue(cell.transitionView is HiddenCoverView)
         XCTAssertEqual(cell.accessibilityLabel, "Hidden photo")
+        cell.setNeedsLayout()
+        cell.layoutIfNeeded()
+        let cover = try XCTUnwrap(cell.transitionView as? HiddenCoverView)
+        let glyph = try XCTUnwrap(cover.subviews.compactMap { $0 as? UIImageView }.first)
+        XCTAssertNotNil(glyph.image)
+        XCTAssertTrue(cover.isOpaque)
+        XCTAssertTrue(cover.accessibilityElementsHidden)
+        XCTAssertFalse(cover.isUserInteractionEnabled)
+        XCTAssertFalse(cover.layer.sublayers?.contains { $0 is CAGradientLayer } == true)
+        guard !cover.bounds.isEmpty else { return XCTFail("Missing transition cover") }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(bounds: cover.bounds, format: format)
+        // No underlying pixels may affect the cover, including around the glyph.
+        func rendered(over backing: UIColor) -> Data {
+            renderer.pngData { context in
+                backing.setFill()
+                context.fill(cover.bounds)
+                cover.layer.render(in: context.cgContext)
+            }
+        }
+        for theme in Calc84Theme.allCases {
+            cell.setSelection(false, selecting: false, theme: theme)
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                cover.overrideUserInterfaceStyle = style
+                cover.layoutIfNeeded()
+                let traits = UITraitCollection(userInterfaceStyle: style)
+                let background = try XCTUnwrap(cover.backgroundColor)
+                XCTAssertEqual(background.resolvedColor(with: traits),
+                               Calc84Palette.ui(.surface, theme: theme).resolvedColor(with: traits), theme.rawValue)
+                XCTAssertEqual(glyph.tintColor.resolvedColor(with: traits),
+                               Calc84Palette.ui(.muted, theme: theme).resolvedColor(with: traits), theme.rawValue)
+                XCTAssertGreaterThanOrEqual(contrast(glyph.tintColor, background, traits: traits), 4.5, theme.rawValue)
+                XCTAssertEqual(rendered(over: .red), rendered(over: .blue), theme.rawValue)
+            }
+        }
         let store = MediaPreviewStore()
         store.focus(0, items: [hidden], vault: vault)
         XCTAssertNil(store.activeID)

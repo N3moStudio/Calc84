@@ -4,13 +4,20 @@ extension Calc84UITests {
     /// Isolate independent methods from an earlier interrupted rotation.
     /// Only the initial launch is normalized. Relaunch assertions use the real
     /// saved mode without forcing a default or changing launch arguments.
-    func launchBasicPortrait() {
+    func launchBasicPortrait(expectScientificDefault: Bool = false) {
         app.launch()
         XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 20))
         rotateCalculator(wide: false)
-        if app.buttons["sin"].exists {
+        let sine = app.buttons["sin"].firstMatch
+        if expectScientificDefault {
+            // Only the isolated first-launch journey may assume an unset preference.
+            XCTAssertTrue(sine.waitForExistence(timeout: 5))
+            XCTAssertTrue(sine.isHittable)
+            XCTAssertEqual(app.buttons["Calculator mode"].firstMatch.value as? String, "Scientific")
+        }
+        if sine.exists {
             tap("Calculator mode"); tap("Basic Calculator")
-            XCTAssertTrue(app.buttons["sin"].waitForNonExistence(timeout: 8))
+            XCTAssertTrue(sine.waitForNonExistence(timeout: 8))
         }
         XCTAssertLessThan(app.windows.firstMatch.frame.width, app.windows.firstMatch.frame.height)
     }

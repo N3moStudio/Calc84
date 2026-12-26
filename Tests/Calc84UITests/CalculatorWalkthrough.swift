@@ -4,7 +4,7 @@ extension Calc84UITests {
     /// A single uninterrupted public calculator session on a fresh simulator.
     /// The pauses represent reading or leaving the app. UI readiness is checked separately.
     func testWalkthroughCalculatorThemeEditingAndReturn() throws {
-        launchBasicPortrait()
+        launchBasicPortrait(expectScientificDefault: true)
         let display = app.descendants(matching: .any).matching(identifier: "Calculator display").firstMatch
         let settings = app.navigationBars["Calculator Settings"].firstMatch
         let appearance = app.navigationBars["Appearance"].firstMatch

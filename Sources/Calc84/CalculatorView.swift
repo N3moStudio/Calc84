@@ -68,7 +68,7 @@ struct CalculatorView: View {
     @State private var entrySelection: NSRange?
     @State private var result = "0"
     @State private var degrees = true
-    @AppStorage("calculator.scientific") private var scientific = false
+    @AppStorage("calculator.scientific") private var scientific = true
     @State private var didEvaluate = false
     @State private var concealedResult = false
     @State private var calculationError: String?
@@ -251,6 +251,7 @@ struct CalculatorView: View {
                 .frame(width: showingMode ? expandedWidth : 44, alignment: .trailing)
             }.font(.system(size: 20, weight: .regular))
         }.frame(width: width)
+            .transaction { if reduceMotion { $0.animation = nil } }
             .anchorPreference(key: ModeAnchor.self, value: .bounds) { $0 }
     }
 
@@ -259,7 +260,7 @@ struct CalculatorView: View {
     }
 
     private func setModeMenu(_ open: Bool) {
-        withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.88)) {
+        withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.32, dampingFraction: 1)) {
             showingMode = open
         }
     }
@@ -314,8 +315,8 @@ struct CalculatorView: View {
                 .frame(width: width)
                 .modifier(Calc84Glass(tint: .clear, shape: RoundedRectangle(cornerRadius: 27), interactive: false))
                 .frame(maxHeight: max(44, available.height - y - 8), alignment: .top)
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.16, anchor: .topTrailing).combined(with: .opacity))
                 .padding(.leading, x).padding(.top, y)
-                .transition(.scale(scale: 0.16, anchor: .topTrailing).combined(with: .opacity))
             }
         }
         .accessibilityAction(.escape) { setModeMenu(false) }

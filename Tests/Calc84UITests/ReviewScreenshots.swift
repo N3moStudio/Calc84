@@ -43,6 +43,11 @@ extension Calc84UITests {
         startReviewLibrary()
         #endif
         XCTAssertTrue(app.buttons["Add to Library"].waitForExistence(timeout: 25))
+        #if !CALC84_BASELINE
+        let snooze = app.buttons["backup.reminder.snooze"]
+        let reminder = app.buttons["backup.reminder.open"]
+        XCTAssertFalse(reminder.exists || snooze.exists)
+        #endif
         try recordReview("review-empty")
         tap("Settings")
         XCTAssertTrue(app.buttons.matching(NSPredicate(format:"label BEGINSWITH %@", "Backups")).firstMatch.waitForExistence(timeout: 12))
@@ -80,17 +85,33 @@ extension Calc84UITests {
         XCTAssertTrue(app.buttons["1 Snap"].waitForExistence(timeout: 15))
         let photo = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Photo, ")).firstMatch
         XCTAssertTrue(photo.waitForExistence(timeout: 10))
+        #if !CALC84_BASELINE
+        XCTAssertTrue(reminder.waitForExistence(timeout: 8))
+        XCTAssertTrue(snooze.isHittable)
+        XCTAssertGreaterThanOrEqual(reminder.frame.height, 43.9)
+        XCTAssertGreaterThanOrEqual(snooze.frame.width, 43.9)
+        XCTAssertFalse(snooze.frame.intersects(reminder.frame))
+        #endif
         try recordReview("review-library")
         photo.press(forDuration: 0.85)
         XCTAssertTrue(app.staticTexts["1 Snap Selected"].waitForExistence(timeout: 10))
+        #if !CALC84_BASELINE
+        XCTAssertTrue(reminder.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(snooze.exists)
+        #endif
         try recordReview("review-selection")
         tap("Cancel")
         #if !CALC84_BASELINE
-        let snooze = app.buttons["backup.reminder.snooze"]
-        let reminder = app.buttons["backup.reminder.open"]
         XCTAssertTrue(snooze.waitForExistence(timeout: 8))
         XCTAssertTrue(reminder.isHittable)
         XCTAssertGreaterThanOrEqual(snooze.frame.height, 43.9)
+        reminder.tap()
+        let backups = app.navigationBars["Backups"]
+        XCTAssertTrue(backups.waitForExistence(timeout: 8))
+        tap("Done")
+        XCTAssertTrue(backups.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(snooze.waitForExistence(timeout: 5))
+        XCTAssertTrue(snooze.isHittable)
         snooze.tap()
         XCTAssertTrue(snooze.waitForNonExistence(timeout: 5))
         XCTAssertFalse(reminder.exists)
@@ -144,8 +165,14 @@ extension Calc84UITests {
         var reference: [CGRect]?
         for (index, theme) in themes.enumerated() {
             app.launchArguments = ["-arithen.theme.v1", theme, "-personal.studio.interfaceSize.v1", String(index % 7 - 2)]
-            app.launch()
-            XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 15))
+            if index == 0 {
+                launchBasicPortrait()
+            } else {
+                // Changing theme or size must retain the explicitly selected Basic keypad.
+                app.launch()
+                XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 15))
+                XCTAssertFalse(app.buttons["sin"].exists)
+            }
             enter("128"); tap("Add"); tap("3"); tap("6"); tap("Equals")
             let display = app.descendants(matching: .any).matching(identifier: "Calculator display").firstMatch
             XCTAssertEqual(display.value as? String, "164")

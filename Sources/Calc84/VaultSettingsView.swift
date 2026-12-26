@@ -59,12 +59,15 @@ struct VaultSettingsView: View {
         let backups = query.matchesBackups
         let cloud = query.matchesCloudCopies
         let privacy = query.matchesPrivacy
+        let hidePreview = query.matches("Hide Preview Hidden thumbnails")
+        let photoLock = query.matches("Photo Lock Locked deletion protection")
+        let backupsAndPrivacy = backups || cloud || privacy || hidePreview || photoLock
         let largest = query.matches("Library Largest Items size storage files photos videos")
         let optimize = query.matchesStorageOptimizer
         let about = query.matchesAbout
         return ThemedList {
             if look { Section { AppearanceSettingsCard() } }
-            if backups || cloud || privacy {
+            if backupsAndPrivacy {
                 Section {
                     if backups {
                         NavigationLink { BackupSettingsView(onViewLibrary: onViewLibrary) } label: { SettingsRow("Backups", symbol: "externaldrive") }
@@ -74,6 +77,16 @@ struct VaultSettingsView: View {
                     }
                     if privacy {
                         NavigationLink { PrivacyAccessView() } label: { SettingsRow("Privacy & Access", symbol: "lock") }
+                    }
+                    if hidePreview {
+                        NavigationLink { PhotoLockView(hiding: true) } label: { SettingsRow("Hide Preview", symbol: "eye.slash") }
+                            .accessibilityHint("Choose which photo and video previews to hide or show.")
+                            .accessibilityIdentifier("settings.hidePreview")
+                    }
+                    if photoLock {
+                        NavigationLink { PhotoLockView() } label: { SettingsRow("Photo Lock", symbol: "lock.fill") }
+                            .accessibilityHint("Protect items from deletion and new cloud uploads.")
+                            .accessibilityIdentifier("settings.photoLock")
                     }
                 } header: { StudioHeading("Backups & privacy") }
             }
@@ -96,7 +109,7 @@ struct VaultSettingsView: View {
                     NavigationLink { AboutView() } label: { SettingsRow("About", symbol: "info.circle", value: AppBrand.version) }
                 } header: { StudioHeading("Help") }
             }
-            if !(look || backups || cloud || privacy || largest || optimize || about) && !query.matchesCalculatorLock {
+            if !(look || backupsAndPrivacy || largest || optimize || about) && !query.matchesCalculatorLock {
                 ContentUnavailableView.search(text: search).listRowBackground(Color.clear)
                     .accessibilityIdentifier("settings.noResults")
             }

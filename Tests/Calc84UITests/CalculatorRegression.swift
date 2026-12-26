@@ -167,11 +167,14 @@ extension Calc84UITests {
         app.terminate()
         app.launch()
         XCTAssertTrue(app.buttons["sin"].waitForExistence(timeout: 15))
+        XCTAssertEqual(app.buttons["Calculator mode"].firstMatch.value as? String, "Scientific")
         XCTAssertEqual(calculatorReadout.value as? String, "0")
         tap("Calculator mode"); tap("Basic Calculator")
+        XCTAssertTrue(app.buttons["sin"].waitForNonExistence(timeout: 8))
         app.terminate()
         app.launch()
         XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 15))
+        XCTAssertEqual(app.buttons["Calculator mode"].firstMatch.value as? String, "Basic")
         XCTAssertFalse(app.buttons["sin"].exists)
     }
 

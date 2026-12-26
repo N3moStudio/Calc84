@@ -128,7 +128,7 @@ def device_choices():
 
 
 FILTER_SCREENS = ['filter-all', 'filter-photos']
-HIDDEN_SCREENS = ['cover-controls', 'concealed', 'consent']
+HIDDEN_SCREENS = ['cover-controls', 'concealed', 'hidden-manager', 'consent']
 BACKUP_SCREENS = ['bloom-default', 'bloom-manual', 'bloom-end']
 STUDIO_SCREENS = ['size-ultra', 'size-extra-compact', 'size-compact', 'size-small', 'size-standard',
                   'size-large', 'size-largest', 'sand', 'alpine', 'petal']
@@ -400,6 +400,8 @@ class Review:
             approved = {'review-' + state for state in BACKUP_SCREENS}
         elif name == 'testSettingsAndRecoveryMenusReturnWithoutChangingTheLibrary':
             approved = {'review-' + state for state in DIRECTORY_SCREENS}
+        elif name == 'testReviewScreenshots':
+            approved = SCREEN_NAMES
         elif name in WALKS:
             approved = {'review-' + state for state in WALKS[name][1]}
         elif name == 'rotation':
@@ -572,6 +574,8 @@ class Review:
                     self.record_extra('backup-resume', result, ['resume-backup'])
                 if short == BACKUP_ROUTE:
                     self.record_extra('backup-route', result, BACKUP_ROUTE_SCREENS)
+                if method == REVIEW:
+                    self.record_extra('library', result, [key.removeprefix('review-') for key in SCREEN_NAMES])
                 if short in WALKS:
                     group, states = WALKS[short]
                     self.record_extra(group, result, states)
@@ -779,7 +783,23 @@ class Review:
         require(not failed, 'Failed checks ' + ', '.join(failed))
         verify_screens(OUT / 'screens', self.report)
 
-    def keypad(self):
+    def library(self):
+        # One current build. Clean libraries prevent setup and permission state
+        # from crossing the boundary between the independent journeys.
+        app = {method for method in expected(APP) if method.split('/')[1] in (
+            'MemoryGridTests', 'LibraryContentStoreTests', 'ConsentLayoutTests')}
+        ui = {REVIEW, UI + '/' + UI + '/testHiddenPreviewConsentEndsAtLock',
+              UI + '/' + UI + '/testStudioAccessibilityLayout'}
+        require(len(app) >= 23 and ui <= expected(UI), 'Missing library or calculator tests')
+        failed = []
+        try:
+            result = self.xcode('components', app)
+            self.record_extra('components', result, [name for name in COMPONENTS if name.startswith('consent-')])
+        except GROUP_ERRORS:
+            failed.append('components')
+        self.keypad(app, ui, failed)
+
+    def keypad(self, app=frozenset(), ui=frozenset(), errors=()):
         # One current-phone session plus an isolated theme and menu journey.
         methods = {UI + '/' + UI + '/' + name for name in (
             'testCalculatorBasicAndScientificKeySizes',
@@ -791,15 +811,16 @@ class Review:
             'testCalculatorEqualsDistinguishesEvaluationFromFreshSetup')}
         walk = UI + '/' + UI + '/testWalkthroughCalculatorThemeEditingAndReturn'
         require(methods | {walk} <= expected(UI), 'Missing keypad checks')
-        failed = []
+        failed = list(errors)
         try:
             result = self.xcode('phone', methods)
             self.record_extra('calculator-phone', result, DEVICE_SCREENS)
         except GROUP_ERRORS:
             failed.append('phone')
         simctl('shutdown', self.device)
-        failed.extend(self.independent_ui({walk}))
-        require(not failed and set(self.report['passed']) == methods | {walk}, 'Incomplete keypad checks')
+        failed.extend(self.independent_ui({walk} | ui))
+        require(not failed and set(self.report['passed']) == methods | {walk} | ui | app,
+                'Incomplete interface checks ' + ', '.join(failed))
         verify_screens(OUT / 'screens', self.report)
 
     def rotation(self):
@@ -984,7 +1005,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()

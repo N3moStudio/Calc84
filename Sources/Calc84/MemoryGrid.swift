@@ -289,7 +289,9 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
             cell.configure(item, engine: model.engine, cache: images, vault: model.viewerVault,
                            documentSession: model.documentSession)
             cell.configureTypography(typeSize)
-            cell.contentView.layer.cornerRadius = model.style == .nightroom ? 12 : model.style == .timeline ? 12 : 0
+            cell.contentView.layer.cornerRadius = model.grouping == "Snaps" ? 9 :
+                (model.style == .nightroom || model.style == .timeline ? 12 : 0)
+            cell.contentView.layer.cornerCurve = .continuous
             cell.accessibilityCustomActions = model.beginSelection == nil ? nil : [UIAccessibilityCustomAction(name: "Select Snap", actionHandler: { [weak self] _ in
                 guard let self, !self.model.busy else { return false }
                 self.model.beginSelection?(item); return true
@@ -305,8 +307,8 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     }
     private func makeSection(_ environment: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection {
         let style = model.style
-        let inset: CGFloat = model.grouping == "Snaps" ? 0 : CGFloat(style.inset)
-        let gap: CGFloat = model.grouping == "Snaps" ? 1 : CGFloat(style.gap)
+        let inset: CGFloat = model.grouping == "Snaps" ? 12 : CGFloat(style.inset)
+        let gap: CGFloat = model.grouping == "Snaps" ? 4 : CGFloat(style.gap)
         let available = max(1, environment.container.effectiveContentSize.width - inset * 2)
         let group: NSCollectionLayoutGroup
         if style == .timeline {
@@ -322,19 +324,21 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
             group.interItemSpacing = .fixed(0)
         } else {
             #if targetEnvironment(simulator) && CALC84_REVIEW_B
-            let count = model.grouping == "Snaps" && model.columns == 4 && available >= 375
+            let count = model.grouping == "Snaps" && model.columns == 3 && available >= 375
                 ? 5 : max(2, model.columns)
             #else
             let count = max(2, model.columns)
             #endif
-            let height = (available - CGFloat(count - 1) * gap) / CGFloat(count) / (model.grouping == "Snaps" ? 0.62 : style.aspectRatio)
+            let width = (available - CGFloat(count - 1) * gap) / CGFloat(count)
+            // Reserve room for the two-line file caption and status marks on narrow phones.
+            let height = model.grouping == "Snaps" ? max(width, 140) : width / style.aspectRatio
             let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1 / CGFloat(count)), heightDimension: .fractionalHeight(1)))
             group = .horizontal(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(height)), repeatingSubitem: item, count: count)
             group.interItemSpacing = .fixed(gap)
         }
         let section = NSCollectionLayoutSection(group: group)
         section.interGroupSpacing = gap
-        section.contentInsets = .init(top: 0, leading: inset, bottom: model.grouping == "Snaps" ? 1 : style == .timeline ? 18 : 12, trailing: inset)
+        section.contentInsets = .init(top: 0, leading: inset, bottom: model.grouping == "Snaps" ? gap : style == .timeline ? 18 : 12, trailing: inset)
         let height = UIFont.preferredFont(forTextStyle: style == .contactSheet ? .subheadline : .headline).lineHeight + 24
         let header = NSCollectionLayoutBoundarySupplementaryItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(height)), elementKind: UICollectionView.elementKindSectionHeader, alignment: .top)
         header.pinToVisibleBounds = style == .contactSheet || style == .photoLibrary
@@ -738,6 +742,7 @@ final class MemoryCell: UICollectionViewCell {
         setNeedsLayout()
     }
     func setSelection(_ selected: Bool, selecting: Bool, theme: Calc84Theme) {
+        cover.apply(theme: theme)
         if fileCaption.text != nil {
             contentView.backgroundColor = Calc84Palette.ui(.surface, theme: theme)
             placeholder.tintColor = Calc84Palette.ui(.muted, theme: theme)

@@ -14,6 +14,7 @@ Keep the same app identity and data container when updating. Do not uninstall Ca
 
 | Task | Where to go |
 | --- | --- |
+| Switch keypads | Tap the calculator icon beside the gear and choose **Basic** or **Scientific**. Calc84 starts in Scientific until you choose a mode, then remembers your choice. |
 | Correct a calculation | Select digits in the display and enter their replacement. Open History to reuse a result. |
 | Change the look | On the calculator, tap **Settings → Appearance**. Choose one of ten themes. Bloom is the default. |
 | Organize your library | Select items to add albums and tags. Browse Smart Albums or jump to a month and year. |

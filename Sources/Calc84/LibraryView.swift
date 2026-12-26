@@ -108,6 +108,7 @@ private struct LibraryPane: View {
     @State private var photos: [PhotosPickerItem] = []
     @State private var files = false
     @State private var settings = false
+    @State private var managingHidden = false
     @State private var backupCenter = false
     @AppStorage("libraryGlassTint") private var tintValue = GlassTint.plum.rawValue
     private var glassTint: GlassTint { .clear }
@@ -199,6 +200,17 @@ private struct LibraryPane: View {
                 VaultSettingsView(onViewLibrary: viewLibraryAfterImport($settings)).environmentObject(vault)
             }
         }
+        .sheet(isPresented: $managingHidden) {
+            NavigationStack {
+                PhotoLockView(hiding: true, initiallyHidden: true)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { managingHidden = false }
+                                .accessibilityIdentifier("library.hidden.done")
+                        }
+                    }
+            }
+        }
         .sheet(isPresented: $choosingMonth) {
             LibraryMonthPicker(sections: sections, source: LibraryDateSource(rawValue: dateSource) ?? .captured) {
                 monthJump = $0
@@ -279,7 +291,7 @@ private struct LibraryPane: View {
         }
         .libraryDeletionAlert($deletion) { selection = []; selecting = false }
         .onReceive(vault.privacyInterruption) { _ in cancelAdd() }
-        .onChange(of: vault.unlocked) { _, unlocked in if !unlocked { cancelAdd(); selection = []; search = "" } }
+        .onChange(of: vault.unlocked) { _, unlocked in if !unlocked { cancelAdd(); managingHidden = false; selection = []; search = "" } }
         .confirmationDialog("Remove the received copy?", isPresented: $removeReceived, titleVisibility: .visible) {
             Button("Remove Received Copy", role: .destructive) { shared.discard() }
         } message: { Text("The original backup in Files stays where it is. You can choose it again with the Files picker.") }
@@ -294,7 +306,9 @@ private struct LibraryPane: View {
     private func screen(albumDetail: Bool) -> some View {
         VStack(spacing: 0) {
             if !albumDetail { header }
-            BackupReminderView { backupCenter = true }
+            if pageTab == .library && !selecting {
+                BackupReminderView { backupCenter = true }
+            }
             if shared.entry != nil || shared.working || shared.error != nil { receivedBackup }
             if sharedFiles.hasPending { receivedFiles }
             if searching { searchField }
@@ -333,7 +347,7 @@ private struct LibraryPane: View {
                     navigation.openAlbum(value); selection = []
                 }
             } else {
-                MemoryGrid(sections: sections, engine: vault.engine, columns: textSize.isAccessibilitySize ? 2 : 4,
+                MemoryGrid(sections: sections, engine: vault.engine, columns: textSize.isAccessibilitySize ? 2 : 3,
                     style: style == .albumsFirst ? .photoLibrary : style, grouping: "Snaps", selection: selection, selecting: selecting,
                     busy: vault.busy, setSelection: { selection = $0; selecting = !$0.isEmpty },
                     identity: filter + "|" + search + "|" + dateSource + "|" + String(newestFirst), open: open, action: itemAction,
@@ -403,11 +417,11 @@ private struct LibraryPane: View {
                 : !search.isEmpty ? (photoIndexingEnabled ? "Try a different name, album, tag or word inside an indexed photo." : "Try a different name, album or tag. Turn on Photo Indexing to search words in photos.")
                 : filter == "Recently Deleted" ? "Deleted items stay here until you remove them permanently."
                 : filter == "Favorites" ? "Open a snap and use its options menu to add it to Favs."
-                : filter == "Photos" ? "Tap + to add photos, or clear this filter to see everything."
-                : filter == "Videos" ? "Tap + to add videos, or clear this filter to see everything."
+                : filter == "Photos" ? "Tap Add to import photos, or clear this filter to see everything."
+                : filter == "Videos" ? "Tap Add to import videos, or clear this filter to see everything."
                 : filteringUnfiledSnaps ? "Snaps appear here until you add them to an album."
                 : filter.hasPrefix("album:") ? "Select snaps in Library and choose Add to Album."
-                : LibrarySmartAlbum(route: filter)?.detail ?? "Tap + to add photos, videos, files or a backup.")
+                : LibrarySmartAlbum(route: filter)?.detail ?? "Add photos, videos, files or a backup.")
         } actions: {
             if !search.isEmpty {
                 VStack(spacing: 8) {
@@ -473,8 +487,16 @@ private struct LibraryPane: View {
             .frame(width: 44, height: 44).contentShape(Rectangle())
     }
     @ViewBuilder private var headerActions: some View {
-        let add = Button { adding = true } label: { librarySymbol("plus") }
-            .accessibilityLabel("Add to Library").disabled(vault.busy)
+        let add = Button { adding = true } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "plus").fontWeight(.bold)
+                Text("Add").fontWeight(.semibold)
+            }
+            .font(.body).dynamicTypeSize(.xSmall ... .xxxLarge)
+            .fixedSize().padding(.horizontal, 14).frame(minHeight: 44)
+            .contentShape(Capsule())
+        }
+        .accessibilityLabel("Add to Library").disabled(vault.busy)
         let settingsButton = Button { settings = true } label: { librarySymbol("gearshape") }
             .accessibilityLabel("Settings")
         #if targetEnvironment(simulator) && CALC84_REVIEW_B
@@ -485,7 +507,7 @@ private struct LibraryPane: View {
         }.modifier(Calc84Glass(tint: glassTint, shape: Capsule(), interactive: false))
         #else
         add.foregroundStyle(Calc84Palette.color(.onAccent, theme: theme))
-            .background(Calc84Palette.color(.accent, theme: theme).opacity(vault.busy ? 0.45 : 1), in: Circle())
+            .background(Calc84Palette.color(.accent, theme: theme).opacity(vault.busy ? 0.45 : 1), in: Capsule())
         settingsButton.modifier(Calc84Glass(tint: glassTint, shape: Circle()))
         #endif
     }
@@ -562,31 +584,47 @@ private struct LibraryPane: View {
     private var filters: some View {
         Group {
             if showingAlbums { countAndSort }
-            else if textSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 0) {
-                    countAndSort
-                    ScrollView(.horizontal) { filterButtons.fixedSize(horizontal: true, vertical: false) }
-                        .scrollIndicators(.visible)
-                        .accessibilityLabel("Snap filters")
-                        .accessibilityHint("Swipe horizontally for Photos, Videos and Favs.")
-                }
-            } else {
+            else if textSize.isAccessibilitySize { stackedFilters }
+            else {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 4) {
                         snapCount.fixedSize(horizontal: true, vertical: false)
                         Spacer(minLength: 0)
-                        filterButtons.fixedSize(horizontal: true, vertical: false)
+                        filterButtons
+                        hiddenShortcut
                         sortMenu
                     }
-                    VStack(alignment: .leading, spacing: 0) {
-                            countAndSort
-                            ScrollView(.horizontal) { filterButtons.fixedSize(horizontal: true, vertical: false) }
-                                .accessibilityLabel("Snap filters")
-                        }
+                    stackedFilters
                 }
             }
-        }.padding(.horizontal, 14).padding(.vertical, Calc84Layout.headerInset / 2)
-            .overlay(alignment: .bottom) { Rectangle().fill(Calc84Palette.color(.text, theme: theme).opacity(0.12)).frame(height: 0.5) }
+        }.padding(.horizontal, 14).padding(.bottom, 6)
+    }
+    private var stackedFilters: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 4) {
+                snapCount
+                Spacer(minLength: 0)
+                hiddenShortcut
+                sortMenu
+            }
+            ScrollView(.horizontal) {
+                filterButtons.fixedSize(horizontal: true, vertical: false)
+            }.scrollIndicators(.visible)
+                .accessibilityLabel("Snap filters")
+                .accessibilityHint("Swipe horizontally for Photos, Videos and Favs.")
+        }
+    }
+    @ViewBuilder private var hiddenShortcut: some View {
+        if pageTab == .library && !selecting {
+            Button { managingHidden = true } label: {
+                Text("Hidden").font(.subheadline.weight(.semibold))
+                    .fixedSize().padding(.horizontal, 6).frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .foregroundStyle(Calc84Palette.color(.accent, theme: theme))
+            .accessibilityHint("Manage hidden previews for photos and videos.")
+            .accessibilityIdentifier("library.hidden")
+        }
     }
     private var countAndSort: some View {
         HStack(spacing: 8) { snapCount; Spacer(minLength: 0); sortMenu }
@@ -659,15 +697,14 @@ private struct LibraryPane: View {
         #endif
     }
     private var filterButtons: some View {
-        HStack(spacing: Calc84Layout.filterSpacing) {
+        HStack(spacing: 3) {
             ForEach(["Photos", "Videos", "Favorites"], id: \.self) { value in
                 let selected = filter == value
                 Button { setFilter(selected ? "All" : value) } label: {
                     filterLabel(value)
-                        .padding(.horizontal, 9).padding(.vertical, 6)
+                        .padding(.horizontal, 7).padding(.vertical, 6)
                         .foregroundStyle(Calc84Palette.color(selected ? .onAccent : .text, theme: theme))
-                        .background(Calc84Palette.color(selected ? .accent : .surface, theme: theme), in: Capsule())
-                        .overlay { Capsule().strokeBorder(Calc84Palette.color(.text, theme: theme).opacity(selected ? 0 : 0.22)) }
+                        .background(selected ? Calc84Palette.color(.accent, theme: theme) : Color.clear, in: Capsule())
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }

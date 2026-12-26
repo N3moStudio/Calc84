@@ -60,13 +60,24 @@ struct HidePreviewToggle: View {
 
 /// Reuse native grid selection. Changes apply to one group in one vault transaction.
 struct PhotoLockView: View {
-    var hiding = false
+    private let hiding: Bool
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.calc84Theme) private var theme
     @Environment(\.dynamicTypeSize) private var textSize
-    @State private var locked = false
+    @State private var locked: Bool
     @State private var selection: Set<UUID> = []
     @State private var confirming = false
+
+    init(hiding: Bool = false, initiallyHidden: Bool = false) {
+        self.hiding = hiding
+        _locked = State(initialValue: hiding && initiallyHidden)
+    }
+
+    private var previewInstructions: String {
+        locked
+            ? "Select items and tap Show to make their previews visible again."
+            : "Select items and tap Hide to cover their previews. Calc84 asks before viewing. Photo Lock and backups stay the same."
+    }
 
     private var choices: [VaultItem] {
         vault.items.filter {
@@ -87,14 +98,16 @@ struct PhotoLockView: View {
             .padding(.horizontal)
             .onChange(of: locked) { _, _ in selection.removeAll() }
 
-            Text(hiding ? hideSummary : lockSummary).font(.footnote).foregroundStyle(Calc84Palette.color(.muted))
+            Text(hiding ? (items.isEmpty ? hideSummary : previewInstructions) : lockSummary)
+                .font(.footnote).foregroundStyle(Calc84Palette.color(.muted, theme: theme))
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
             if items.isEmpty {
                 ContentUnavailableView(hiding ? (locked ? "No Hidden Items" : "No Visible Items") : (locked ? "No Locked Items" : "No Unlocked Items"),
-                                       systemImage: locked ? "lock" : "lock.open")
+                                       systemImage: hiding ? (locked ? "eye.slash" : "eye") : (locked ? "lock" : "lock.open"))
             } else {
                 MemoryGrid(sections: LibraryPresentation.sections(items, source: .captured, newestFirst: true, component: .month),
-                    engine: vault.engine, columns: textSize.isAccessibilitySize ? 2 : 4, style: .contactSheet,
+                    engine: vault.engine, columns: textSize.isAccessibilitySize ? 2 : 3, style: .contactSheet,
                     grouping: "Months", selection: selection, selecting: true, busy: vault.busy,
                     setSelection: { selection = $0 }, identity: locked ? "locked" : "unlocked",
                     open: { item in
@@ -104,7 +117,8 @@ struct PhotoLockView: View {
                 HStack {
                     Text("\(selection.count) selected").font(.subheadline)
                     Spacer()
-                    Button(hiding ? (locked ? "Show" : "Hide") : (locked ? "Unlock" : "Lock"), systemImage: hiding ? "eye.slash" : (locked ? "lock.open" : "lock.fill")) {
+                    Button(hiding ? (locked ? "Show" : "Hide") : (locked ? "Unlock" : "Lock"),
+                           systemImage: hiding ? (locked ? "eye" : "eye.slash") : (locked ? "lock.open" : "lock.fill")) {
                         if locked { confirming = true } else { apply(enabled: true) }
                     }
                     .buttonStyle(.borderedProminent)

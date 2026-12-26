@@ -9,35 +9,32 @@ extension VaultItem {
     var overviewName: String { isPreviewHidden ? (isVideoPreview ? "Hidden video" : "Hidden photo") : name }
 }
 
-/// The same fixed, opaque drawing backs SwiftUI and UICollectionView. No media input.
+/// The same opaque drawing backs SwiftUI and UICollectionView. No media input.
 final class HiddenCoverView: UIView {
-    private let glow = CAGradientLayer()
+    private var appliedTheme: Calc84Theme?
     private let glyph = UIImageView(image: UIImage(systemName: "eye.slash"))
     override init(frame: CGRect) {
         super.init(frame: frame)
         isOpaque = true
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
-        func blue(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> UIColor {
-            UIColor(red: r / 255, green: g / 255, blue: b / 255, alpha: 1)
-        }
-        let base = blue(5, 19, 41)
-        backgroundColor = base
-        glow.type = .radial
-        glow.colors = [blue(26, 59, 108).cgColor, blue(14, 41, 82).cgColor, base.cgColor]
-        glow.startPoint = CGPoint(x: 0.63, y: 0.04)
-        glow.endPoint = CGPoint(x: 1.36, y: 0.8)
-        layer.addSublayer(glow)
-        glyph.tintColor = blue(207, 222, 245)
         glyph.contentMode = .scaleAspectFit
         addSubview(glyph)
+        apply(theme: .defaultStyle)
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+    func apply(theme: Calc84Theme) {
+        guard theme != appliedTheme else { return }
+        appliedTheme = theme
+        UIView.performWithoutAnimation {
+            backgroundColor = Calc84Palette.ui(.surface, theme: theme)
+            glyph.tintColor = Calc84Palette.ui(.muted, theme: theme)
+        }
+    }
     override func layoutSubviews() {
         super.layoutSubviews()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        glow.frame = bounds
         let side = min(24, bounds.width * 0.25)
         glyph.frame = CGRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
         CATransaction.commit()
@@ -45,11 +42,17 @@ final class HiddenCoverView: UIView {
 }
 
 struct HiddenCover: UIViewRepresentable {
-    func makeUIView(context: Context) -> HiddenCoverView { HiddenCoverView(frame: .zero) }
-    func updateUIView(_ view: HiddenCoverView, context: Context) {}
+    @Environment(\.calc84Theme) private var theme
+    func makeUIView(context: Context) -> HiddenCoverView {
+        let view = HiddenCoverView(frame: .zero)
+        view.apply(theme: theme)
+        return view
+    }
+    func updateUIView(_ view: HiddenCoverView, context: Context) { view.apply(theme: theme) }
 }
 
 struct RevealPrompt: View {
+    @Environment(\.calc84Theme) private var theme
     let video: Bool
     let accept: (Bool) -> Void
     let cancel: () -> Void
@@ -98,7 +101,7 @@ struct RevealPrompt: View {
             HStack(spacing: 10) {
                 Button { accept(remember) } label: {
                     Text("Yes").frame(maxWidth: .infinity, minHeight: 48)
-                        .background(Color.black.opacity(0.09), in: Capsule())
+                        .background(Calc84Palette.color(.text, theme: theme).opacity(0.09), in: Capsule())
                 }
                 Button(action: cancel) {
                     Text("No").foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 48)
@@ -108,8 +111,8 @@ struct RevealPrompt: View {
         }
         .dynamicTypeSize(.large...)
         .buttonStyle(.plain).padding(.horizontal, 14).padding(.vertical, 19).frame(maxWidth: 310)
-        .foregroundStyle(Color(red: 0.03, green: 0.09, blue: 0.18))
-        .background(Color(red: 0.86, green: 0.89, blue: 0.94), in: RoundedRectangle(cornerRadius: 34))
+        .foregroundStyle(Calc84Palette.color(.text, theme: theme))
+        .background(Calc84Palette.color(.canvas, theme: theme), in: RoundedRectangle(cornerRadius: 34))
     }
 }
 #endif

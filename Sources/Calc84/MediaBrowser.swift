@@ -342,7 +342,7 @@ private struct MediaPage: View {
         ZStack {
             Color.black
             if item.isPreviewHidden && (!asset.revealed || previews.activeID != item.id) {
-                HiddenCover().accessibilityHidden(true)
+                HiddenCover().environment(\.calc84Theme, Calc84Palette.theme).accessibilityHidden(true)
             } else if let error = asset.error { ContentUnavailableView("Couldn’t Open", systemImage: "exclamationmark.triangle", description: Text(error)) }
             else if previews.activeID == item.id, let player = asset.player { VideoPlayer(player: player) }
             else if let url = asset.url, pdf { PDFPreview(url: url) }
