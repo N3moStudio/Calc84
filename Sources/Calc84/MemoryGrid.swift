@@ -40,6 +40,7 @@ struct MemoryGrid: UIViewControllerRepresentable {
     let open: (VaultItem) -> Void
     let action: (String, VaultItem) -> Void
     var viewerVault: VaultModel? = nil
+    var documentSession: UUID? = nil
     var contentRevision: UUID? = nil
     var beginSelection: ((VaultItem) -> Void)? = nil
     var theme: Calc84Theme = .bloom
@@ -164,7 +165,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         if let previous = model.contentRevision, let revision = next.contentRevision { newContent = previous != revision }
         else { newContent = model.sections != next.sections }
         let newLayout = typeChanged || model.columns != next.columns || model.style != next.style || model.grouping != next.grouping
-        let reset = model.identity != next.identity
+        let reset = model.identity != next.identity || model.documentSession != next.documentSession
         let insertions = newContent && !newLayout && !reset
             ? MemoryGridInsertions(from: model.sections, to: next.sections) : nil
         let modeChanged = model.selecting != next.selecting
@@ -285,7 +286,8 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt path: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "photo", for: path) as! MemoryCell
         if let item = item(at: path) {
-            cell.configure(item, engine: model.engine, cache: images, vault: model.viewerVault)
+            cell.configure(item, engine: model.engine, cache: images, vault: model.viewerVault,
+                           documentSession: model.documentSession)
             cell.configureTypography(typeSize)
             cell.contentView.layer.cornerRadius = model.style == .nightroom ? 12 : model.style == .timeline ? 12 : 0
             cell.accessibilityCustomActions = model.beginSelection == nil ? nil : [UIAccessibilityCustomAction(name: "Select Snap", actionHandler: { [weak self] _ in
@@ -520,6 +522,7 @@ private final class MonthHeader: UICollectionReusableView {
 final class MemoryCell: UICollectionViewCell {
     private let photo = UIImageView(), duration = UILabel(), favorite = UIImageView(), check = UIImageView()
     private let placeholder = UIImageView()
+    private let fileCaption = UILabel()
     private let waiting = UIView()
     private let exclusionShield = UIImageView(), protectionLock = UIImageView()
     private var previewStatus: String?
@@ -537,12 +540,21 @@ final class MemoryCell: UICollectionViewCell {
     private var revision = UUID()
     var transitionView: UIView { cover.isHidden ? photo : cover }
     func prepareTransition(_ image: UIImage?) {
-        if itemID != nil, cover.isHidden, !hasThumbnail, let image { photo.image = image; placeholder.isHidden = true }
+        if itemID != nil, cover.isHidden, !hasThumbnail, let image {
+            clearFileCaption()
+            photo.image = image; placeholder.isHidden = true
+        }
     }
     override init(frame: CGRect) {
         super.init(frame: frame)
         contentView.backgroundColor = .secondarySystemBackground; contentView.clipsToBounds = true
         photo.contentMode = .scaleAspectFill; photo.clipsToBounds = true
+        fileCaption.numberOfLines = 2
+        fileCaption.textAlignment = .center
+        fileCaption.lineBreakMode = .byTruncatingTail
+        fileCaption.isHidden = true
+        // The cell already announces the name. Never expose a second target.
+        fileCaption.isAccessibilityElement = false
         placeholder.contentMode = .scaleAspectFit
         placeholder.tintColor = .tertiaryLabel
         placeholder.preferredSymbolConfiguration = .init(pointSize: 28, weight: .regular)
@@ -566,7 +578,7 @@ final class MemoryCell: UICollectionViewCell {
             view.isUserInteractionEnabled = false
         }
         cover.isHidden = true
-        [photo, placeholder, duration, favorite, cover, check, waiting, transfer, protectionLock, exclusionShield].forEach { contentView.addSubview($0) }
+        [photo, placeholder, fileCaption, duration, favorite, cover, check, waiting, transfer, protectionLock, exclusionShield].forEach { contentView.addSubview($0) }
         isAccessibilityElement = true; accessibilityTraits = [.button]
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -575,6 +587,19 @@ final class MemoryCell: UICollectionViewCell {
         let symbolSize = min(32, min(bounds.width, bounds.height) * 0.4)
         placeholder.frame = CGRect(x: (bounds.width - symbolSize) / 2, y: (bounds.height - symbolSize) / 2,
                                    width: symbolSize, height: symbolSize)
+        if fileCaption.text != nil {
+            // Leave space above for status marks and below for selection.
+            let available = bounds.height - 28 - 40
+            let line = ceil(fileCaption.font.lineHeight)
+            let lines = min(2, Int((available - symbolSize - 6) / line))
+            fileCaption.isHidden = lines < 1 || bounds.width < 70
+            if !fileCaption.isHidden {
+                let height = CGFloat(lines) * line
+                placeholder.frame.origin.y = floor(28 + (available - symbolSize - 6 - height) / 2)
+                fileCaption.numberOfLines = lines
+                fileCaption.frame = CGRect(x: 5, y: placeholder.frame.maxY + 6, width: bounds.width - 10, height: height)
+            }
+        }
         let height = ceil(duration.font.lineHeight) + 8
         duration.frame = CGRect(x: 6, y: max(0, bounds.height - height - 6), width: max(0, bounds.width - 12), height: height)
         waiting.frame = CGRect(x: bounds.width - 14, y: 7, width: 7, height: 7)
@@ -590,12 +615,25 @@ final class MemoryCell: UICollectionViewCell {
     }
     func configureTypography(_ size: DynamicTypeSize) {
         let font = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: UITraitCollection(preferredContentSizeCategory: size.nativeCategory))
-        duration.font = UIFont(descriptor: font.fontDescriptor.withDesign(.rounded) ?? font.fontDescriptor, size: max(11, font.pointSize))
+        let rounded = font.fontDescriptor.withDesign(.rounded) ?? font.fontDescriptor
+        duration.font = UIFont(descriptor: rounded, size: max(11, font.pointSize))
+        fileCaption.font = UIFont(descriptor: rounded, size: max(12, font.pointSize))
+        setNeedsLayout()
     }
-    func configure(_ item: VaultItem, engine: VaultEngine, cache: NSCache<NSUUID, UIImage>, vault: VaultModel? = nil) {
+    private func clearFileCaption() {
+        fileCaption.text = nil
+        fileCaption.isHidden = true
+        placeholder.tintColor = .tertiaryLabel
+        contentView.backgroundColor = .secondarySystemBackground
+    }
+    func configure(_ item: VaultItem, engine: VaultEngine, cache: NSCache<NSUUID, UIImage>,
+                   vault: VaultModel? = nil, documentSession: UUID? = nil) {
         clear(); itemID = item.id
         let token = revision
         let session = vault?.generation
+        if let documentSession {
+            guard let vault, vault.engine === engine, session == documentSession else { clear(); return }
+        }
         let allowed: () -> Bool = { [weak vault] in
             guard let session else { return true }
             return vault?.permitsOverview(item.id, generation: session) == true
@@ -614,6 +652,9 @@ final class MemoryCell: UICollectionViewCell {
                 return
             }
             if next.isPreviewHidden { self.conceal(next, cache: cache) }
+            else if self.fileCaption.text != nil, next.name != item.name || next.deletedAt != nil {
+                self.clear()
+            }
         }
         favorite.isHidden = item.favorite != true
         protectionLock.isHidden = !item.isDeletionProtected
@@ -634,6 +675,13 @@ final class MemoryCell: UICollectionViewCell {
         placeholder.image = UIImage(systemName: symbol)
         placeholder.isHidden = false
         guard item.thumbnailID != nil || (item.byteCount <= 8 * 1024 * 1024 && type?.conforms(to: .image) == true) else {
+            if documentSession != nil, let vault, item.deletedAt == nil,
+               item.companionID == nil, item.duration == nil,
+               type?.conforms(to: .text) == true || type?.conforms(to: .pdf) == true,
+               vault.items.contains(item) {
+                fileCaption.text = item.name
+                setNeedsLayout()
+            }
             previewStatus = "Preview unavailable"; updateAccessibility()
             return
         }
@@ -690,6 +738,11 @@ final class MemoryCell: UICollectionViewCell {
         setNeedsLayout()
     }
     func setSelection(_ selected: Bool, selecting: Bool, theme: Calc84Theme) {
+        if fileCaption.text != nil {
+            contentView.backgroundColor = Calc84Palette.ui(.surface, theme: theme)
+            placeholder.tintColor = Calc84Palette.ui(.muted, theme: theme)
+            fileCaption.textColor = Calc84Palette.ui(.text, theme: theme)
+        }
         check.isHidden = !selecting
         check.image = UIImage(systemName: selected ? "checkmark.circle.fill" : "circle")
         // The tick is a cutout in the symbol. Keep its ink independent of the thumbnail.
@@ -705,6 +758,7 @@ final class MemoryCell: UICollectionViewCell {
         previewStatus = nil; protectionLock.isHidden = true
         showBackup(.none)
         task?.cancel(); task = nil; photo.image = nil; itemID = nil; hasThumbnail = false
+        clearFileCaption()
         placeholder.image = nil; placeholder.isHidden = true; accessibilityValue = nil
         duration.text = nil; favorite.isHidden = true; check.isHidden = true
         check.image = nil; check.backgroundColor = nil; photo.alpha = 1

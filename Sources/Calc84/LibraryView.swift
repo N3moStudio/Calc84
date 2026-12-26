@@ -337,7 +337,8 @@ private struct LibraryPane: View {
                     style: style == .albumsFirst ? .photoLibrary : style, grouping: "Snaps", selection: selection, selecting: selecting,
                     busy: vault.busy, setSelection: { selection = $0; selecting = !$0.isEmpty },
                     identity: filter + "|" + search + "|" + dateSource + "|" + String(newestFirst), open: open, action: itemAction,
-                    viewerVault: vault, contentRevision: content.revision, beginSelection: { item in selection = [item.id]; selecting = true }, theme: theme, jump: monthJump, indicators: cloud.indicators(for: vault.cloudPreferences))
+                    viewerVault: vault, documentSession: pageTab == .library ? session : nil,
+                    contentRevision: content.revision, beginSelection: { item in selection = [item.id]; selecting = true }, theme: theme, jump: monthJump, indicators: cloud.indicators(for: vault.cloudPreferences))
                     .opacity(visible.isEmpty ? 0 : 1)
                     .overlay {
                         // Keep the presentation owner alive if unfavoriting the
@@ -397,7 +398,9 @@ private struct LibraryPane: View {
         ContentUnavailableView {
             Label(emptyTitle, systemImage: filter == "Recently Deleted" ? "trash" : "photo.on.rectangle")
         } description: {
-            Text(!search.isEmpty ? (photoIndexingEnabled ? "Try a different name, album, tag or word inside an indexed photo." : "Try a different name, album or tag. Turn on Photo Indexing to search words in photos.")
+            Text(vault.pendingBackup != nil && search.isEmpty && ["All", "Photos", "Videos"].contains(filter)
+                ? "Save or cancel the backup before adding more items."
+                : !search.isEmpty ? (photoIndexingEnabled ? "Try a different name, album, tag or word inside an indexed photo." : "Try a different name, album or tag. Turn on Photo Indexing to search words in photos.")
                 : filter == "Recently Deleted" ? "Deleted items stay here until you remove them permanently."
                 : filter == "Favorites" ? "Open a snap and use its options menu to add it to Favs."
                 : filter == "Photos" ? "Tap + to add photos, or clear this filter to see everything."

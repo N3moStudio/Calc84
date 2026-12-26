@@ -120,8 +120,13 @@ struct BackupImportView: View {
                     Text("\(count) · \(result.skipped) left out\nYour current recovery key stays the same.")
                     if let resultNotice { Text(resultNotice) }
                 } actions: {
-                    Button("View Library", action: onViewLibrary).buttonStyle(.borderedProminent)
+                    Button("View Library", action: onViewLibrary)
+                        .buttonStyle(ImportButtonStyle())
+                        .frame(maxWidth: 320)
                 }
+                .foregroundStyle(Calc84Palette.color(.text, theme: theme))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Calc84Palette.color(.canvas, theme: theme).ignoresSafeArea())
             } else if batch.checking || vault.importing {
                 VStack(spacing: 14) {
                     ProgressView(batch.checking ? "Comparing original files…" : "Importing selected items…")

@@ -197,6 +197,81 @@ final class MemoryGridTests: XCTestCase {
         XCTAssertNil(placeholder.image)
     }
 
+    func testDocumentCaptionBelongsOnlyToTheCurrentVisibleLibraryCell() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let engine = VaultEngine(root: root)
+        let vault = VaultModel(engine: engine)
+        let original = try item(added: 0)
+        let cache = NSCache<NSUUID, UIImage>()
+        let cell = MemoryCell(frame: CGRect(x: 0, y: 0, width: 110, height: 176))
+        let ticket = vault.generation
+        vault.items = [original]; vault.unlocked = true
+        func show(_ record: VaultItem, session: UUID?) {
+            cell.configure(record, engine: engine, cache: cache, vault: vault, documentSession: session)
+            cell.configureTypography(.large)
+            cell.setSelection(true, selecting: true, theme: .bloom)
+            cell.setNeedsLayout()
+            cell.layoutIfNeeded()
+        }
+        show(original, session: ticket)
+        let caption = try XCTUnwrap(cell.contentView.subviews.compactMap { $0 as? UILabel }
+            .first { $0.text == original.name })
+        XCTAssertFalse(caption.isHidden)
+        XCTAssertFalse(caption.isAccessibilityElement)
+        XCTAssertTrue(cell.accessibilityLabel?.contains(original.name) == true)
+        let icon = try XCTUnwrap(cell.contentView.subviews.compactMap { $0 as? UIImageView }
+            .first { !$0.isHidden && $0.image != nil && $0.contentMode == .scaleAspectFit })
+        XCTAssertGreaterThanOrEqual(icon.frame.minY, 28)
+        XCTAssertGreaterThan(caption.frame.minY, icon.frame.maxY)
+        XCTAssertLessThanOrEqual(caption.frame.maxY, cell.bounds.height - 40)
+        for theme in Calc84Theme.allCases {
+            cell.setSelection(true, selecting: true, theme: theme)
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                let traits = UITraitCollection(userInterfaceStyle: style)
+                let surface = try XCTUnwrap(cell.contentView.backgroundColor)
+                XCTAssertGreaterThanOrEqual(contrast(caption.textColor, surface, traits: traits), 4.5)
+            }
+        }
+
+        cell.frame.size = CGSize(width: 68, height: 68)
+        cell.setNeedsLayout(); cell.layoutIfNeeded()
+        XCTAssertTrue(caption.isHidden)
+        cell.frame.size = CGSize(width: 110, height: 176)
+        cell.prepareForReuse()
+        XCTAssertNil(caption.text)
+        show(original, session: nil)
+        XCTAssertNil(caption.text)
+        show(original, session: ticket)
+        var renamed = original
+        renamed.name = "Renamed.txt"
+        vault.items = [renamed]
+        XCTAssertNil(caption.text)
+        show(original, session: ticket)
+        XCTAssertNil(caption.text)
+        show(renamed, session: ticket)
+        XCTAssertEqual(caption.text, renamed.name)
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(renamed)) as? [String: Any])
+        fields["previewHidden"] = true
+        let hidden = try JSONDecoder().decode(VaultItem.self, from: JSONSerialization.data(withJSONObject: fields))
+        vault.items = [hidden]
+        XCTAssertNil(caption.text)
+        XCTAssertTrue(cell.transitionView is HiddenCoverView)
+        XCTAssertFalse(cell.accessibilityLabel?.contains(renamed.name) == true)
+        show(hidden, session: ticket)
+        XCTAssertNil(caption.text)
+        vault.items = [original]
+        show(original, session: ticket)
+        XCTAssertEqual(caption.text, original.name)
+        vault.lock()
+        XCTAssertNil(caption.text)
+        XCTAssertNil(cell.accessibilityLabel)
+        vault.items = [original]; vault.unlocked = true
+        show(original, session: ticket)
+        XCTAssertNil(caption.text)
+        XCTAssertNil(cell.itemID)
+        vault.lock()
+    }
+
     func testHiddenPreviewRejectsCachedPixelsTransitionAndStaleResults() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

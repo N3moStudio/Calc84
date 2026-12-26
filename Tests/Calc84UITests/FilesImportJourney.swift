@@ -264,6 +264,8 @@ extension Calc84UITests {
             let viewLibrary = app.buttons["View Library"]
             XCTAssertTrue(viewLibrary.waitForExistence(timeout: 30))
             XCTAssertTrue(viewLibrary.isHittable)
+            XCTAssertGreaterThanOrEqual(viewLibrary.frame.height, 43.9)
+            XCTAssertGreaterThanOrEqual(viewLibrary.frame.width, 43.9)
             if viaTransfer { try captureCalculator("overlap-complete") }
             viewLibrary.tap()
             let count = app.buttons["\(total) Snaps"]

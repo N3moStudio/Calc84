@@ -530,6 +530,8 @@ final class Calc84UITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(resume.frame.height, 43.9)
         XCTAssertTrue(resume.isEnabled && resume.isHittable)
         if resumeFromLibrary {
+            XCTAssertTrue(app.staticTexts["Save or cancel the backup before adding more items."].exists)
+            XCTAssertFalse(app.staticTexts["Tap + to add photos, videos, files or a backup."].exists)
             try captureCalculator("resume-backup")
             resume.tap()
         } else {
@@ -550,6 +552,7 @@ final class Calc84UITests: XCTestCase {
             XCTAssertTrue(add.waitForExistence(timeout: 10))
             XCTAssertTrue(add.isEnabled)
             XCTAssertFalse(resume.exists)
+            XCTAssertTrue(app.buttons["Add Photos or Files"].waitForExistence(timeout: 5))
             tap("Settings"); tap("Backups")
         }
     }
