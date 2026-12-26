@@ -45,10 +45,17 @@ final class CalculatorActivity {
     private var last: CalculatorAttributes.ContentState.Calculation?
     private var updates: Task<Void, Never>?
 
-    func completed(_ record: CalculationRecord) {
-        guard EmergencyAccess.share, CompletedMath.eligible(record.expression, answer: record.result) else { return }
+    typealias Content = CalculatorAttributes.ContentState
+
+    static func approved(_ record: CalculationRecord, sharing: Bool) -> Content.Calculation? {
+        guard sharing, CompletedMath.eligible(record.expression, answer: record.result) else { return nil }
         let equation = record.expression.map { "+−×÷".contains($0) ? " \($0) " : String($0) }.joined()
-        last = .init(equation: equation, answer: record.result)
+        return .init(equation: equation, answer: record.result)
+    }
+
+    func completed(_ record: CalculationRecord) {
+        guard let calculation = Self.approved(record, sharing: EmergencyAccess.share) else { return }
+        last = calculation
         reconcile()
     }
     func clear() { last = nil; reconcile() }

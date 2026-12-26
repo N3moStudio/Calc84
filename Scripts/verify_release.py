@@ -26,7 +26,7 @@ def sha(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 def source_manifest():
-    paths = [p for directory in ('Sources', 'Tests', 'Scripts', 'Icons') for p in (ROOT / directory).rglob('*')
+    paths = [p for directory in ('Sources', 'Tests', 'Scripts', 'Icons', 'Activity') for p in (ROOT / directory).rglob('*')
              if p.is_file() and '__pycache__' not in p.parts]
     paths += [ROOT / p for p in ('Package.swift','xtool.yml','AppIcon.png','Brand.json')]
     paths += [ROOT / p for p in ('LICENSE', 'NOTICE.md', 'Docs/LEGACY-MIT-LICENSE.txt',

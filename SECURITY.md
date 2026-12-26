@@ -253,3 +253,11 @@ Source cloud blocks carry over, but cloud modes/selections default to manual and
 empty. An empty source still gets fresh destination keys. Adding later backups,
 raw media imports, changing the calculator code, recovering access to an existing
 library and installing updates do not rotate the destination key.
+
+## Session changes under review
+
+The app covers its windows and retires the private session on deactivation, including Photos prompts. Returning requires authentication. A dismissed deletion request may leave a one-use acknowledgement in memory for the same library. It contains no media identifiers and cannot submit an operation. Granting Photos access may require selecting the item again.
+
+Hide Preview is an optional field in the encrypted index. Missing values preserve previous behavior. Older app versions ignore this flag and can display the original preview when reading a newer backup. A hidden preview suppresses display in overviews and requires explicit permission in the viewer. The flag does not block backups, remove previous copies or replace Photo Lock. Sharing or exporting hidden originals requires additional confirmation.
+
+Double Equals adds a persistent local block. It never grants access or resets credentials. ActivityKit availability, dismissal and permission are independent of the block. The optional activity can appear on public or paired displays. Completed math requires separate permission and can still disclose information about the calculation. Clear History or turn off sharing to remove the current result. Activity taps return to the cleared calculator. No custom unlock URL or push service is used.

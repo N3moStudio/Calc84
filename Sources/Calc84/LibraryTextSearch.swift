@@ -117,10 +117,13 @@ final class LibraryTextSearch: ObservableObject {
                     defer { try? FileManager.default.removeItem(at: file) }
                     do {
                         try StoragePreflight.require(bytes: Int64(item.byteCount))
+                        guard vault.permitsOverview(item.id, generation: generation) else { continue }
                         try await vault.engine.materialize(id: item.id, to: file)
                         try Task.checkCancellation()
+                        guard vault.permitsOverview(item.id, generation: generation) else { continue }
                         let text = try await worker.recognize(file)
-                        guard ticket == request, vault.unlocked, generation == vault.generation else { return }
+                        try Task.checkCancellation()
+                        guard ticket == request, vault.permitsOverview(item.id, generation: generation) else { return }
                         guard !vault.busy else { throw CancellationError() }
                         next.entries[item.id] = text; pending += 1
                         if pending >= 10 {

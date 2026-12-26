@@ -512,7 +512,7 @@ final class MemoryCell: UICollectionViewCell {
     private let photo = UIImageView(), duration = UILabel(), favorite = UIImageView(), check = UIImageView()
     private let placeholder = UIImageView()
     private let waiting = UIView()
-    private let uploadLock = UIImageView(), shield = UIImageView()
+    private let exclusionShield = UIImageView(), protectionLock = UIImageView()
     private var previewStatus: String?
     private var backupStatus: String?
     private func updateAccessibility() {
@@ -543,20 +543,20 @@ final class MemoryCell: UICollectionViewCell {
         check.backgroundColor = UIColor.black.withAlphaComponent(0.35); check.layer.cornerRadius = 13
         waiting.backgroundColor = .white; waiting.layer.cornerRadius = 3.5; waiting.isHidden = true
         transfer.color = .white; transfer.hidesWhenStopped = true
-        shield.image = UIImage(systemName: "shield.fill")
-        for badge in [shield, uploadLock] {
+        protectionLock.image = UIImage(systemName: "lock.fill")
+        for badge in [protectionLock, exclusionShield] {
             badge.tintColor = .white
             badge.contentMode = .scaleAspectFit
             badge.preferredSymbolConfiguration = .init(pointSize: 13, weight: .semibold)
             badge.isHidden = true
         }
-        for view in [waiting, transfer, shield, uploadLock] {
+        for view in [waiting, transfer, protectionLock, exclusionShield] {
             view.layer.shadowColor = UIColor.black.cgColor; view.layer.shadowOpacity = 0.85
             view.layer.shadowRadius = 2; view.layer.shadowOffset = .zero
             view.isUserInteractionEnabled = false
         }
         cover.isHidden = true
-        [photo, placeholder, duration, favorite, cover, check, waiting, transfer, shield, uploadLock].forEach { contentView.addSubview($0) }
+        [photo, placeholder, duration, favorite, cover, check, waiting, transfer, protectionLock, exclusionShield].forEach { contentView.addSubview($0) }
         isAccessibilityElement = true; accessibilityTraits = [.button]
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -573,9 +573,9 @@ final class MemoryCell: UICollectionViewCell {
         let badge: CGFloat = crowded ? 12 : 15
         let edge: CGFloat = crowded ? 4 : 6
         favorite.frame = CGRect(x: edge, y: 7, width: badge, height: badge)
-        shield.frame = CGRect(x: favorite.isHidden ? edge : favorite.frame.maxX + 2, y: 7, width: badge, height: badge)
+        protectionLock.frame = CGRect(x: favorite.isHidden ? edge : favorite.frame.maxX + 2, y: 7, width: badge, height: badge)
         let inset = transfer.isAnimating ? 26 : (waiting.isHidden ? edge : 17)
-        uploadLock.frame = CGRect(x: bounds.width - inset - badge, y: 6, width: badge, height: badge)
+        exclusionShield.frame = CGRect(x: bounds.width - inset - badge, y: 6, width: badge, height: badge)
         check.frame = CGRect(x: bounds.width - 32, y: max(6, bounds.height - 36), width: 26, height: 26)
     }
     func configureTypography(_ size: DynamicTypeSize) {
@@ -597,7 +597,7 @@ final class MemoryCell: UICollectionViewCell {
             return
         }
         favorite.isHidden = item.favorite != true
-        shield.isHidden = !item.isDeletionProtected
+        protectionLock.isHidden = !item.isDeletionProtected
         if let seconds = item.duration, seconds.isFinite, seconds >= 0, seconds < Double(Int.max) {
             duration.text = String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60)
         } else { duration.text = nil }
@@ -645,15 +645,15 @@ final class MemoryCell: UICollectionViewCell {
     }
     func showBackup(_ status: BackupIndicators.State, excluded explicit: [CloudProvider] = []) {
         guard cover.isHidden else {
-            uploadLock.isHidden = true; waiting.isHidden = true; transfer.stopAnimating()
+            exclusionShield.isHidden = true; waiting.isHidden = true; transfer.stopAnimating()
             backupStatus = nil; updateAccessibility()
             return
         }
-        let excluded = shield.isHidden ? explicit : CloudProvider.backupProviders
-        let state: BackupIndicators.State = shield.isHidden ? status : .none
-        uploadLock.isHidden = excluded.isEmpty
+        let excluded = protectionLock.isHidden ? explicit : CloudProvider.backupProviders
+        let state: BackupIndicators.State = protectionLock.isHidden ? status : .none
+        exclusionShield.isHidden = excluded.isEmpty
         let allBlocked = excluded.count == CloudProvider.backupProviders.count
-        uploadLock.image = excluded.isEmpty ? nil : UIImage(systemName: allBlocked ? "lock.fill" : "lock")
+        exclusionShield.image = excluded.isEmpty ? nil : UIImage(systemName: allBlocked ? "shield.fill" : "shield")
         waiting.isHidden = state != .waiting
         if state == .transferring { transfer.startAnimating() } else { transfer.stopAnimating() }
         var labels = excluded.isEmpty ? [] : ["Never upload to " + excluded.map(\.title).joined(separator: " or ")]
@@ -673,7 +673,7 @@ final class MemoryCell: UICollectionViewCell {
     }
     func clear() {
         revision = UUID(); cover.isHidden = true
-        previewStatus = nil; shield.isHidden = true
+        previewStatus = nil; protectionLock.isHidden = true
         showBackup(.none)
         task?.cancel(); task = nil; photo.image = nil; itemID = nil; hasThumbnail = false
         placeholder.image = nil; placeholder.isHidden = true; accessibilityValue = nil

@@ -62,6 +62,11 @@ def export_screens(folder, target, approved=SCREEN_NAMES):
 # The active install is the only upgrade source in the current simulator workflow.
 JOURNEY_UPDATES = {'30': SOURCE_30}
 # Historical comparisons remain available only through an explicit local --phase upgrade.
+SOURCE_41 = 'b11e3debabde2ba97ac62717c5d00c378d18357e'
+DIGEST_41 = 'd43bd7ceaa30ff9c7af15ed8ec023c2a80a1e58c88cb4197f7a529bdabf813b4'
+DEVICE_SCREENS = ['basic-tall', 'basic-wide', 'science-tall', 'science-wide']
+PALETTE = ['palette-' + name for name in
+           'bloom glacier alpine afterhours ion ember porcelain blueprint sand petal'.split()] + ['history']
 SOURCE_40 = '07aaf8551af6c9144d4c19e477b613c485b96e4b'
 DIRECT = {
     '32': '4ec5ca71ae8951b5d1460ae0e9154684359ae468',
@@ -75,7 +80,7 @@ DIRECT = {
 
 def baseline_project(build=None):
     """Prepare the unmodified app from the pinned public revision with candidate tests only."""
-    ref = (DIRECT | JOURNEY_UPDATES | {'40': SOURCE_40})[build] if build else BASE
+    ref = (DIRECT | JOURNEY_UPDATES | {'40': SOURCE_40, '41': SOURCE_41})[build] if build else BASE
     old = ROOT / ('.build/before' + (build or ''))
     old.mkdir()
     def git(*args):
@@ -86,6 +91,16 @@ def baseline_project(build=None):
     require(git('rev-parse', 'HEAD') == ref, 'Wrong baseline revision')
     (old / 'Vendor').symlink_to(ROOT / 'Vendor', target_is_directory=True)
     product = json.loads((old / 'Brand.json').read_text())['productName']
+    if build == '41':
+        require(product == 'Calc84' and source_digest(old) == DIGEST_41, 'Unexpected comparison source')
+        helper = Path('Tests') / UI / 'ReviewScreenshots.swift'
+        marker = '// Matched calculator captures'
+        captures = (ROOT / helper).read_text().split(marker)
+        require(len(captures) == 2, 'Missing calculator fixture')
+        (old / helper).with_name('PaletteJourney.swift').write_text('import XCTest\n' + captures[1])
+        subprocess.run([sys.executable, 'Scripts/prepare_simulator.py', '--build-only'], cwd=old, check=True)
+        require(not git('diff', '--name-only'), 'Changed comparison app')
+        return product, old / '.build/simulator'
     seed = 'UpgradeContinuityTests.swift'
     test = (ROOT / 'Tests' / APP / seed).read_text()
     if build in ('37', '38', '39', '40'):
@@ -201,6 +216,8 @@ class Review:
             if name in ('build-before-39', 'build-before-40'):
                 flags += ' CALC84_LOCK_SEED'
             command.append('SWIFT_ACTIVE_COMPILATION_CONDITIONS=' + flags)
+        if name == 'build-reference41':
+            command.append('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) DEBUG CALC84_COMPARISON')
         if not building:
             command.extend(['-testLanguage', 'en', '-testRegion', 'US'])
             require(methods, 'Empty test selection')
@@ -215,6 +232,9 @@ class Review:
         with logfile.open('wb') as stream:
             process = subprocess.run(command, env=env, stdout=stream, stderr=subprocess.STDOUT)
         log = logfile.read_text(errors='replace')
+        for state, width, height, scale in re.findall(r'QA_SCREEN ([a-z-]+) (\d{2,4}) (\d{2,4}) ([123])\b', log):
+            if state in PALETTE + DEVICE_SCREENS:
+                self.report.setdefault('display', {}).setdefault(name, {})[state] = [int(width), int(height), int(scale)]
         for marker in ('QA_RETURN_LOCKED', 'QA_RETURN_REVIEW'):
             if marker in log:
                 print(marker, flush=True)
@@ -249,13 +269,15 @@ class Review:
             app = self.product_path(self.product)
             require(plistlib.loads((app / 'Info.plist').read_bytes())['CFBundleIdentifier'] == BUNDLE,
                     'Simulator app identifier mismatch')
-            if not name.startswith('build-before-') and self.product == 'Calc84':
+            if not name.startswith('build-before-') and self.product == 'Calc84' and self.phase != 'reference41':
                 extension = app / 'PlugIns/CalculatorActivity.appex'
                 widget = plistlib.loads((extension / 'Info.plist').read_bytes())
                 require(widget['CFBundleIdentifier'] == BUNDLE + '.activity' and
                         widget['NSExtension']['NSExtensionPointIdentifier'] == 'com.apple.widgetkit-extension'
                         and (extension / widget['CFBundleExecutable']).is_file(), 'Missing activity extension')
-                for mark in (ROOT / 'Activity/Marks').glob('*.png'):
+                marks = list((ROOT / 'Activity/Marks').glob('*.png'))
+                require(len(marks) == 7, 'Expected all seven activity marks')
+                for mark in marks:
                     require((extension / mark.name).is_file(), 'Missing activity artwork')
                 self.report['activityExtension'] = True
             subprocess.run(['codesign', '--verify', app], check=True)
@@ -467,21 +489,26 @@ class Review:
         self.xcode('build-B')
         self.capture('B')
 
+    def reference41(self):
+        self.product, self.path = baseline_project('41')
+        self.xcode('build-reference41')
+        self.report.update(reference=SOURCE_41, referenceSource=DIGEST_41)
+        self.palettes()
+
     def palettes(self):
         for mode in ('light', 'dark'):
             with self.fresh():
                 simctl('ui', self.device, 'appearance', mode)
-                result = self.xcode('palette-' + mode, {UI + '/' + UI + '/testCompactPalettesAndSizing'})
-                self.record_extra('palette-' + mode, result, [
-                    'palette-' + name for name in
-                    'bloom glacier alpine afterhours ion ember porcelain blueprint sand petal'.split()])
+                name = ('reference-' if self.phase == 'reference41' else 'palette-') + mode
+                result = self.xcode(name, {UI + '/' + UI + '/testCompactPalettesAndSizing'})
+                self.record_extra(name, result, PALETTE)
 
     def denial(self):
         simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
         self.xcode('denial', {UI + '/' + UI + '/testOriginalDeletionDenial'})
 
     def focused(self):
-        tests = {case for case in expected(APP) if '/MemoryGridTests/' in case or
+        tests = {case for case in expected(APP) if '/MemoryGridTests/' in case or '/ActivityPrivacyTests/' in case or
                  case.endswith('/testInactiveSceneImmediatelyRevokesAccessWithoutBackgrounding')}
         tests.update(UI + '/' + UI + '/' + case for case in (
             'testCalculatorBasicAndScientificKeySizes', 'testCalculatorAcceptsOffCenterAndRapidKeypadTaps',
@@ -556,8 +583,7 @@ class Review:
                 if method.endswith('/testHiddenPreviewConsentEndsAtLock'):
                     self.record_extra('hidden', result, ['concealed', 'consent'])
                 if method.endswith('/testCompactPalettesAndSizing'):
-                    self.record_extra('palette', result, ['palette-' + name for name in
-                        'bloom glacier alpine afterhours ion ember porcelain blueprint sand petal'.split()])
+                    self.record_extra('palette', result, PALETTE)
                 if method.endswith('/testStudioIconSelectionAndRelaunch'):
                     self.record_extra('icons', result, ['icons'])
                 if method.endswith('/testStudioSizeThemesAndRelaunch'):
@@ -618,7 +644,8 @@ class Review:
                 test = UI + '/' + UI + '/testCalculatorAcceptsOffCenterAndRapidKeypadTaps'
                 rotation = UI + '/' + UI + '/testCalculatorChainsAcrossRotation'
                 sizing = UI + '/' + UI + '/testCalculatorBasicAndScientificKeySizes'
-                self.xcode(label, {test, rotation, sizing, UI + '/' + UI + '/testCalculatorScientificFunctionsAndLandscape'})
+                result = self.xcode(label, {test, rotation, sizing, UI + '/' + UI + '/testCalculatorScientificFunctionsAndLandscape'})
+                self.record_extra('calculator-' + label, result, DEVICE_SCREENS)
                 result = self.xcode(label + '-studio', {UI + '/' + UI + '/testStudioAccessibilityLayout'})
                 self.record_extra('studio-' + label, result, ['studio-accessibility'])
                 self.report['devices'][label] = device
@@ -626,8 +653,9 @@ class Review:
     def run(self):
         try:
             boot(self.device)
-            self.xcode('build')
-            if self.phase in ('devices', 'designs', 'details', 'palettes', 'upgrade', 'setup'):
+            if self.phase != 'reference41':
+                self.xcode('build')
+            if self.phase in ('reference41', 'devices', 'designs', 'details', 'palettes', 'upgrade', 'setup'):
                 simctl('shutdown', self.device)
             getattr(self, self.phase)()
             require(self.report['source'] == source_digest(), 'Source changed during native QA')
@@ -651,7 +679,7 @@ def validate_candidate_phase(data, phase):
                 'Incorrect installed update')
     if phase == 'palettes':
         for mode in ('light', 'dark'):
-            require(len(data['extraScreens']['palette-' + mode]) == 10, 'Incomplete palette evidence')
+            require(set(data['extraScreens']['palette-' + mode]) == {'review-' + name for name in PALETTE}, 'Incomplete palette evidence')
 
 
 def collect(folder):
@@ -689,7 +717,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'upgrade', 'denial', 'focused', 'palettes', 'details', 'upgrade30', 'upgrade40'))
+    choice.add_argument('--phase', choices=(*PHASES, 'reference41', 'upgrade', 'denial', 'focused', 'palettes', 'details', 'upgrade30', 'upgrade40'))
     choice.add_argument('--collect', type=Path)
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)

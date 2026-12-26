@@ -12,6 +12,7 @@ final class MediaViewerController: UIHostingController<AnyView>, UIAdaptivePrese
     private(set) var currentID: UUID
     private var finished = false
     private var unlocked: AnyCancellable?
+    private var concealment: AnyCancellable?
     private let sourceView: (UUID, UIImage?) -> UIView?
     private let closed: (UUID) -> Void
 
@@ -26,6 +27,15 @@ final class MediaViewerController: UIHostingController<AnyView>, UIAdaptivePrese
         configureTransition()
         NotificationCenter.default.addObserver(self, selector: #selector(motionChanged),
             name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        // Retire the entire presented hierarchy synchronously, before UIKit
+        // can snapshot the old Details sheet or the previously visible page.
+        concealment = vault.$items.dropFirst().sink { [weak self, weak vault] next in
+            guard let self, let vault,
+                  let previous = vault.items.first(where: { $0.id == self.currentID }),
+                  let updated = next.first(where: { $0.id == self.currentID }),
+                  previous.isPreviewHidden != updated.isPreviewHidden else { return }
+            self.closeForPrivacy()
+        }
         unlocked = vault.$unlocked.removeDuplicates().sink { [weak self] value in
             if !value { self?.closeForPrivacy() }
         }
@@ -79,6 +89,7 @@ final class MediaViewerController: UIHostingController<AnyView>, UIAdaptivePrese
         presenter.dismiss(animated: !privateVisit && !UIAccessibility.isReduceMotionEnabled) { [weak self] in self?.finish() }
     }
     func closeForPrivacy() {
+        presentedViewController?.viewIfLoaded?.isHidden = true
         viewIfLoaded?.isHidden = true
         previews.clear()
         guard let presenter = presentingViewController, presenter.presentedViewController === self else { return }

@@ -297,22 +297,28 @@ struct BackupReviewGrid: View {
         let kind = UTType(copy.item.contentType)
         let movie = kind?.conforms(to: .movie) == true
         let media = movie || kind?.conforms(to: .image) == true
+        // Exact copies share pixels. Even an older archive may contain a
+        // visible version of a photo hidden more recently in this library.
+        let concealed = group.copies.contains { $0.item.isPreviewHidden }
+        let label = concealed ? (movie ? "Hidden video" : "Hidden photo") : copy.item.overviewName
         let height = side / 0.62
         return VStack(alignment: .center, spacing: 0) {
             Button { batch.toggle(copy, in: group) } label: {
                 ZStack(alignment: .bottomTrailing) {
-                    if media {
+                    if concealed {
+                        HiddenCover().frame(width: side, height: height)
+                    } else if media {
                         LibraryThumbnail(item: copy.item, engine: index.map { batch.files[$0].engine } ?? engine)
                             .frame(width: side, height: height)
                     } else {
                         Image(systemName: "doc.fill").font(.title2).frame(width: side, height: height)
                             .background(Calc84Palette.color(.surface, theme: theme))
                     }
-                    if movie && !copy.item.isPreviewHidden {
+                    if movie && !concealed {
                         Text(duration(copy.item.duration)).font(.caption.bold()).foregroundStyle(.white)
                             .shadow(radius: 2).padding(6).frame(width: side, height: height, alignment: .bottomLeading)
                     }
-                    if !copy.item.isPreviewHidden && group.copies.count == 1 && copy.item.favorite == true {
+                    if !concealed && group.copies.count == 1 && copy.item.favorite == true {
                         Image(systemName: "heart.fill").font(.subheadline).foregroundStyle(.white)
                             .shadow(radius: 2).padding(7).frame(width: side, height: height, alignment: .topLeading)
                     }
@@ -323,13 +329,11 @@ struct BackupReviewGrid: View {
                         .overlay { Circle().strokeBorder(.white, lineWidth: 1) }.shadow(radius: 1).padding(9)
                 }.clipped().contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(locked)
-                .accessibilityLabel("\(copy.item.overviewName), \(source)")
+                .accessibilityLabel("\(label), \(source)")
                 .accessibilityValue(copy.local ? "Kept" : selected ? "Selected" : "Not selected")
-            if batch.files.count > 1 || group.copies.count > 1 {
-                Text(source).fontWeight(selected ? .bold : .medium).foregroundStyle(copy.local ? accent : ink)
-                    .frame(minHeight: 26).multilineTextAlignment(.center)
-            }
-            if !media { Text(copy.item.overviewName).lineLimit(3).truncationMode(.middle).padding(.vertical, 4) }
+            Text(source).fontWeight(selected ? .bold : .medium).foregroundStyle(copy.local ? accent : ink)
+                .frame(minHeight: 26).multilineTextAlignment(.center)
+            if !media { Text(label).lineLimit(3).truncationMode(.middle).padding(.vertical, 4) }
         }.font(.caption).frame(width: side)
     }
 

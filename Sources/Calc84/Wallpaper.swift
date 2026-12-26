@@ -255,7 +255,7 @@ struct Calc84Wallpaper: View {
                         startPoint: .topLeading, endPoint: .bottomTrailing)
                 }
                 if styleValue == WallpaperStyle.video.rawValue {
-                    if let poster = playback.poster {
+                    if (area == .calculator || privateItem != nil), let poster = playback.poster {
                         CroppedWallpaper(image: poster, player: shouldPlay ? playback.player : nil, edit: edit)
                     }
                     (scheme == .dark ? Color.black : Color.white).opacity(WallpaperPolicy.dimming(dimming))

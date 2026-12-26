@@ -7,6 +7,8 @@ struct CalculatorAttributes: ActivityAttributes {
             let equation: String
             let answer: String
         }
+
+        static let emptyLine = "nooo come back and do sum mathhh"
         let mark: String
         let calculation: Calculation?
         var compact: String? {

@@ -259,7 +259,7 @@ final class BackupPresentationTests: XCTestCase {
         vault.items = try await engine.add(data: Data("retained".utf8), name: "keep.txt", contentType: "public.plain-text")
         vault.unlocked = true
         for event in [UIScene.willDeactivateNotification, UIApplication.willResignActiveNotification,
-                      UIScene.didEnterBackgroundNotification, UIApplication.didEnterBackgroundNotification] {
+                      UIApplication.protectedDataWillBecomeUnavailableNotification, UIScene.didEnterBackgroundNotification, UIApplication.didEnterBackgroundNotification] {
             let generation = vault.generation
             vault.rememberReveal(generation: generation)
             XCTAssertTrue(vault.revealForSession)

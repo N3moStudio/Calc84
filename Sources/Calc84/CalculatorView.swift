@@ -340,7 +340,8 @@ struct CalculatorView: View {
             .onDisappear { confirmingClear = false; copyNotice = nil }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Clear", role: .destructive) { confirmingClear = true }.disabled(history.isEmpty)
+                    Button("Clear", role: .destructive) { confirmingClear = true }
+                        .disabled(history.isEmpty && !EmergencyAccess.share)
                 }
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { showingHistory = false } }
             }
@@ -358,8 +359,9 @@ struct CalculatorView: View {
                 entrySelection = nil; directCodeEntry = false; calculationError = nil; showingHistory = false
             } label: {
                 VStack(alignment: .trailing, spacing: 3) {
-                    Text(verbatim: item.expression).font(.subheadline).foregroundStyle(.secondary)
-                    Text(verbatim: item.result).font(.title.bold()).foregroundStyle(.primary)
+                    Text(verbatim: item.expression).font(.subheadline)
+                        .foregroundStyle(contrast == .increased ? ink : Calc84Palette.color(.muted, theme: theme))
+                    Text(verbatim: item.result).font(.title.bold()).foregroundStyle(ink)
                 }
                 .monospacedDigit().multilineTextAlignment(.trailing)
                 .fixedSize(horizontal: false, vertical: true)
@@ -396,7 +398,8 @@ struct CalculatorView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8).padding(.vertical, 6)
                 .frame(maxWidth: .infinity, minHeight: historyTargetHeight)
-                .background(Color.primary.opacity(contrast == .increased ? 0.17 : 0.09), in: Capsule())
+                .foregroundStyle(ink)
+                .background(ink.opacity(contrast == .increased ? 0.17 : 0.09), in: Capsule())
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -476,7 +479,8 @@ struct CalculatorView: View {
             }
         }.accessibilityElement(children: .ignore)
             .accessibilityLabel("Calculator display")
-            .accessibilityValue(displayValue)
+            .accessibilityValue(directCodeEntry && VaultCode.isDirectEntry(expression, evaluated: didEvaluate)
+                                ? "Number entered" : displayValue)
             .accessibilityActions {
                 if isEditingEntry {
                     Button("Move caret left") { moveCaret(forward: false) }
@@ -607,12 +611,12 @@ struct CalculatorView: View {
 
     private func unlockLibrary() {
         finishPair()
-        guard directCodeEntry, !didEvaluate, expression.isEmpty || VaultCode.valid(expression),
+        guard directCodeEntry, !didEvaluate, expression.isEmpty || VaultCode.isDirectEntry(expression, evaluated: didEvaluate),
               scenePhase == .active, !access, !unlockInFlight, !vault.busy else { return }
         let code = expression
         // A hold consumes numeric credentials, even on failure or a blocked attempt.
         expression = ""; entrySelection = nil; result = "0"
-        guard !EmergencyAccess.blocked else { return }
+        guard !EmergencyAccess.blocked, code.isEmpty || VaultCode.valid(code) else { return }
         let ticket = vault.generation
         unlockInFlight = true
         Task {

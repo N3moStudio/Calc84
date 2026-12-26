@@ -190,7 +190,7 @@ struct ExportMediaView: View {
                         }
                     }
                     try Task.checkCancellation()
-                    guard vault.unlocked, ticket == vault.generation else { throw VaultError.locked }
+                    guard vault.unlocked, ticket == vault.generation, vault.items.contains(item) else { throw VaultError.locked }
                     return (main, companion)
                 }
                 if mode == .photos {
@@ -216,7 +216,8 @@ struct ExportMediaView: View {
                         prepared += 1
                     }
                     try Task.checkCancellation()
-                    guard vault.unlocked, ticket == vault.generation else { throw VaultError.locked }
+                    guard vault.unlocked, ticket == vault.generation,
+                          items.allSatisfy({ vault.items.contains($0) }) else { throw VaultError.locked }
                     export = MediaExport(urls: urls, share: mode == .share || mode == .privatePhotos || mode == .datedShare, folder: folder)
                     handedOff = true
                 }

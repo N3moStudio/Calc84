@@ -57,10 +57,11 @@ extension Calc84UITests {
         XCTAssertEqual(calculatorReadout.value as? String, "11")
     }
 
-    func testCalculatorChainsAcrossRotation() {
+    func testCalculatorChainsAcrossRotation() throws {
         app.launch()
         enter("2"); tap("Add"); tap("3"); tap("Equals")
         XCTAssertEqual(calculatorReadout.value as? String, "5")
+        try captureCalculator("basic-tall")
         let device = XCUIDevice.shared
         defer { device.orientation = .portrait }
         rotateCalculator(wide: true)
@@ -73,6 +74,7 @@ extension Calc84UITests {
             XCTAssertGreaterThanOrEqual(button.frame.height, 43.9, key)
             XCTAssertGreaterThanOrEqual(button.frame.width, 43.9, key)
         }
+        try captureCalculator("basic-wide")
         XCTAssertLessThan(calculatorReadout.frame.midX, app.buttons["1"].frame.minX)
         XCTAssertEqual(calculatorReadout.value as? String, "5")
         tap("Multiply"); tap("4"); tap("Equals")
@@ -84,7 +86,7 @@ extension Calc84UITests {
         XCTAssertEqual(calculatorReadout.value as? String, "7")
     }
 
-    func testCalculatorScientificFunctionsAndLandscape() {
+    func testCalculatorScientificFunctionsAndLandscape() throws {
         app.launch()
         tap("Calculator mode"); tap("Scientific Calculator")
         let device = XCUIDevice.shared
@@ -102,6 +104,7 @@ extension Calc84UITests {
         }
         XCTAssertTrue(app.buttons["sin"].waitForExistence(timeout: 8))
         checkKeys()
+        try captureCalculator("science-tall")
         enter("30"); app.buttons["sin"].tap(); tap("Equals")
         XCTAssertEqual(calculatorReadout.value as? String, "0.5")
         app.buttons["2nd"].tap(); app.buttons["asin"].tap(); tap("Equals")
@@ -110,6 +113,7 @@ extension Calc84UITests {
         enter("2"); app.buttons["m−"].tap()
         rotateCalculator(wide: true)
         checkKeys()
+        try captureCalculator("science-wide")
         XCTAssertEqual(app.buttons["("].frame.minY, app.buttons["Clear all"].frame.minY, accuracy: 1)
         XCTAssertEqual(app.buttons["DEG"].frame.maxY, app.buttons["Equals"].frame.maxY, accuracy: 1)
         XCTAssertLessThan(app.buttons["DEG"].frame.maxX, app.buttons["1"].frame.minX)
@@ -147,7 +151,9 @@ extension Calc84UITests {
         holdEquals()
         XCTAssertFalse(app.staticTexts["A space of your own."].exists)
         enter("160160")
+        XCTAssertEqual(calculatorReadout.value as? String, "Number entered")
         holdEquals()
+        XCTAssertEqual(calculatorReadout.value as? String, "0")
         XCTAssertFalse(app.staticTexts["A space of your own."].exists)
         enter("")
         holdEquals()

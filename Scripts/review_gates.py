@@ -28,12 +28,12 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def source_digest():
-    paths = subprocess.check_output(['git', 'ls-files', '-z'], cwd=ROOT).decode().split('\0')
+def source_digest(root=ROOT):
+    paths = subprocess.check_output(['git', 'ls-files', '-z'], cwd=root).decode().split('\0')
     digest = hashlib.sha256()
     for relative in sorted(p for p in paths if p):
         digest.update(relative.encode() + b'\0')
-        digest.update(hashlib.sha256((ROOT / relative).read_bytes()).digest())
+        digest.update(hashlib.sha256((root / relative).read_bytes()).digest())
     return digest.hexdigest()
 
 

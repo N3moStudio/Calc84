@@ -21,7 +21,10 @@ final class MediaPreviewStore: ObservableObject {
     }
 
     func asset(for item: VaultItem) -> MediaPreviewAsset {
-        if let existing = assets[item.id] { return existing }
+        if let existing = assets[item.id] {
+            if existing.item.isPreviewHidden == item.isPreviewHidden { return existing }
+            existing.dispose()
+        }
         let value = MediaPreviewAsset(item: item); assets[item.id] = value; return value
     }
     func focus(_ position: Int, items: [VaultItem], vault: VaultModel, approved: UUID? = nil) {

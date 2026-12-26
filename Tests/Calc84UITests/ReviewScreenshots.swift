@@ -1,28 +1,6 @@
 import XCTest
 
 extension Calc84UITests {
-    #if !CALC84_BASELINE
-    func testCompactPalettesAndSizing() throws {
-        let themes = ["bloom", "glacier", "alpine", "afterhours", "ion", "ember", "porcelain", "blueprint", "sand", "petal"]
-        var reference: [CGRect]?
-        for (index, theme) in themes.enumerated() {
-            app.launchArguments = ["-arithen.theme.v1", theme, "-personal.studio.interfaceSize.v1", String(index % 7 - 2)]
-            app.launch()
-            XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 15))
-            enter("128"); tap("Add"); tap("3"); tap("6"); tap("Equals")
-            let display = app.descendants(matching: .any).matching(identifier: "Calculator display").firstMatch
-            XCTAssertEqual(display.value as? String, "164")
-            let frames = ["Delete last character", "Divide", "5", "1", "0", "Equals"].map { app.buttons[$0].firstMatch.frame }
-            XCTAssertTrue(frames.allSatisfy { $0.width >= 44 && $0.height >= 44 })
-            XCTAssertEqual(display.frame.maxX, frames[5].maxX, accuracy: 2)
-            if let reference { XCTAssertEqual(reference, frames) }
-            else { reference = frames }
-            try recordReview("review-palette-" + theme)
-            app.terminate()
-        }
-    }
-    #endif
-
     func testReviewScreenshots() throws {
         #if CALC84_REVIEW_B || CALC84_BASELINE
         app.launchArguments += ["-arithen.theme.v1", "glacier"]
@@ -153,4 +131,72 @@ extension Calc84UITests {
         capture(name)
     }
     private enum ReviewCaptureError: Error { case unexpectedState }
+}
+
+// Matched calculator captures
+extension Calc84UITests {
+    /// The same test is compiled against the unchanged comparison app.
+    func testCompactPalettesAndSizing() throws {
+        let themes = ["bloom", "glacier", "alpine", "afterhours", "ion", "ember", "porcelain", "blueprint", "sand", "petal"]
+        let keys = ["Delete last character", "Clear all", "Percent", "Divide",
+                    "7", "8", "9", "Multiply", "4", "5", "6", "Subtract",
+                    "1", "2", "3", "Add", "Change sign", "0", ".", "Equals"]
+        var reference: [CGRect]?
+        for (index, theme) in themes.enumerated() {
+            app.launchArguments = ["-arithen.theme.v1", theme, "-personal.studio.interfaceSize.v1", String(index % 7 - 2)]
+            app.launch()
+            XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 15))
+            enter("128"); tap("Add"); tap("3"); tap("6"); tap("Equals")
+            let display = app.descendants(matching: .any).matching(identifier: "Calculator display").firstMatch
+            XCTAssertEqual(display.value as? String, "164")
+            let buttons = keys.map { app.buttons[$0].firstMatch }
+            let frames = buttons.map { $0.frame }
+            XCTAssertTrue(buttons.allSatisfy { $0.isHittable })
+            XCTAssertTrue(frames.allSatisfy { $0.width >= 44 && $0.height >= 44 })
+            for (n, frame) in frames.enumerated() {
+                XCTAssertFalse(frames.prefix(n).contains { $0.intersects(frame) })
+                #if !CALC84_COMPARISON
+                if abs(app.frame.width - 402) <= 1 {
+                    XCTAssertEqual(frame.width, 64, accuracy: 1)
+                    XCTAssertEqual(frame.height, 64, accuracy: 1)
+                    XCTAssertEqual(frame.minX, CGFloat(49 + 80 * (n % 4)), accuracy: 1)
+                    XCTAssertEqual(frame.minY - frames[0].minY, CGFloat(80 * (n / 4)), accuracy: 1)
+                }
+                #endif
+            }
+            #if !CALC84_COMPARISON
+            XCTAssertEqual(display.frame.maxX, frames[19].maxX, accuracy: 2)
+            #endif
+            if let reference { XCTAssertEqual(reference, frames) }
+            else { reference = frames }
+            try captureCalculator("palette-" + theme)
+            if index == 0 {
+                tap("History")
+                XCTAssertTrue(app.buttons["history.equation"].firstMatch.waitForExistence(timeout: 6))
+                XCTAssertTrue(app.buttons["history.copy"].firstMatch.isHittable)
+                try captureCalculator("history")
+            }
+            app.terminate()
+        }
+    }
+
+    func captureCalculator(_ state: String) throws {
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        guard app.state == .runningForeground, !app.alerts.firstMatch.exists, !system.alerts.firstMatch.exists,
+              !app.keyboards.firstMatch.exists, !app.secureTextFields.firstMatch.exists,
+              !app.staticTexts["setup.newRecoveryKey"].exists else { throw CaptureError.interruption }
+        let picture = app.screenshot()
+        let pixels = try XCTUnwrap(picture.image.cgImage)
+        let size = app.frame.size
+        let scale = CGFloat(pixels.width) / size.width
+        XCTAssertEqual(scale, scale.rounded(), accuracy: 0.01)
+        XCTAssertEqual(CGFloat(pixels.height) / size.height, scale, accuracy: 0.01)
+        print("QA_SCREEN \(state) \(Int(size.width)) \(Int(size.height)) \(Int(scale.rounded()))")
+        let attachment = XCTAttachment(screenshot: picture)
+        attachment.name = "review-" + state
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private enum CaptureError: Error { case interruption }
 }

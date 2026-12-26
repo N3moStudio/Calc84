@@ -24,7 +24,8 @@ private struct CalculationLine: View {
                     (Text(verbatim: math.equation + " = ") + Text(verbatim: math.answer).bold())
                         .font(.title3).minimumScaleFactor(0.7)
                 } else {
-                    Text("nooo come back and do sum mathhh").font(.subheadline.weight(.medium))
+                    Text(verbatim: State.emptyLine).font(.subheadline.weight(.medium))
+                        .minimumScaleFactor(0.8)
                 }
             }
             Spacer(minLength: 2)

@@ -48,47 +48,47 @@ struct MediaBrowser: View {
                                  cancel: dismissViewer)
                         .id(current.id)
                 } else {
-                MediaPager(items: liveItems, navigation: $navigation, previews: previews, reduceMotion: reduceMotion,
-                           detailsPull: $detailsPull,
-                           showDetails: { sheet = .details(current) })
-                    .ignoresSafeArea()
-                    .accessibilityAction(named: "Show Photo Info") { sheet = .details(current) }
-                    .accessibilityAction(named: "Next Snap") { navigation.request(navigation.requested + 1) }
-                    .accessibilityAction(named: "Previous Snap") { navigation.request(navigation.requested - 1) }
-                if detailsPull > 0 {
-                    VStack {
-                        Spacer()
-                        Label("Details", systemImage: "info.circle")
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 16).padding(.vertical, 9)
-                            .modifier(Calc84Glass(tint: .clear, shape: Capsule(), interactive: false))
-                            .opacity(Double(detailsPull))
-                            .offset(y: reduceMotion ? 0 : (1 - detailsPull) * 24)
-                    }
-                    .padding(.bottom, 12).allowsHitTesting(false).accessibilityHidden(true)
-                }
-                Calc84GlassGroup { HStack {
-                    Button(action: dismissViewer) { viewerIcon("chevron.down") }
-                        .accessibilityLabel("Close")
-                        .accessibilityIdentifier("media.viewer.close")
-                    Spacer()
-                    Button { previews.clear(); vault.lock(); close() } label: { viewerIcon("lock.fill") }
-                        .accessibilityLabel("Lock & Return to Calculator")
-                    Menu {
-                        Button("Share", systemImage: "square.and.arrow.up") { sheet = .export(current) }
-                        Button(current.favorite == true ? "Remove from Favs" : "Add to Favs", systemImage: "heart") {
-                            vault.update(current, favorite: current.favorite != true)
-                        }.disabled(vault.busy)
-                        Button("Details", systemImage: "info.circle") { sheet = .details(current) }
-                        if allowsDeletion && current.deletedAt == nil {
-                            Divider()
-                            Button("Delete", systemImage: "trash", role: .destructive) {
-                                deletion = LibraryDeletion(items: [current], generation: vault.generation, permanently: false)
-                            }.disabled(vault.busy || current.isDeletionProtected)
+                    MediaPager(items: liveItems, navigation: $navigation, previews: previews, reduceMotion: reduceMotion,
+                               detailsPull: $detailsPull,
+                               showDetails: { sheet = .details(current) })
+                        .ignoresSafeArea()
+                        .accessibilityAction(named: "Show Photo Info") { sheet = .details(current) }
+                        .accessibilityAction(named: "Next Snap") { navigation.request(navigation.requested + 1) }
+                        .accessibilityAction(named: "Previous Snap") { navigation.request(navigation.requested - 1) }
+                    if detailsPull > 0 {
+                        VStack {
+                            Spacer()
+                            Label("Details", systemImage: "info.circle")
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 16).padding(.vertical, 9)
+                                .modifier(Calc84Glass(tint: .clear, shape: Capsule(), interactive: false))
+                                .opacity(Double(detailsPull))
+                                .offset(y: reduceMotion ? 0 : (1 - detailsPull) * 24)
                         }
-                    } label: { viewerIcon("ellipsis", rotation: .degrees(90)) }
-                        .accessibilityLabel("Snap Options")
-                }.buttonStyle(MediaOverlayButtonStyle()) }.padding(.horizontal, 14).padding(.top, 6)
+                        .padding(.bottom, 12).allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                    Calc84GlassGroup { HStack {
+                        Button(action: dismissViewer) { viewerIcon("chevron.down") }
+                            .accessibilityLabel("Close")
+                            .accessibilityIdentifier("media.viewer.close")
+                        Spacer()
+                        Button { previews.clear(); vault.lock(); close() } label: { viewerIcon("lock.fill") }
+                            .accessibilityLabel("Lock & Return to Calculator")
+                        Menu {
+                            Button("Share", systemImage: "square.and.arrow.up") { sheet = .export(current) }
+                            Button(current.favorite == true ? "Remove from Favs" : "Add to Favs", systemImage: "heart") {
+                                vault.update(current, favorite: current.favorite != true)
+                            }.disabled(vault.busy)
+                            Button("Details", systemImage: "info.circle") { sheet = .details(current) }
+                            if allowsDeletion && current.deletedAt == nil {
+                                Divider()
+                                Button("Delete", systemImage: "trash", role: .destructive) {
+                                    deletion = LibraryDeletion(items: [current], generation: vault.generation, permanently: false)
+                                }.disabled(vault.busy || current.isDeletionProtected)
+                            }
+                        } label: { viewerIcon("ellipsis", rotation: .degrees(90)) }
+                            .accessibilityLabel("Snap Options")
+                    }.buttonStyle(MediaOverlayButtonStyle()) }.padding(.horizontal, 14).padding(.top, 6)
                 }
             }
         }
