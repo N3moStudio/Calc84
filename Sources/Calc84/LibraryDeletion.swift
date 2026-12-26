@@ -32,7 +32,7 @@ struct LibraryDeletion {
         guard let first = eligible.first, eligible.count == 1 else { return "\(eligible.count.formatted()) Items" }
         let type = UTType(first.contentType)
         if type?.conforms(to: .movie) == true { return "Video" }
-        if first.companionID != nil { return "Live Photo" }
+        if !first.isPreviewHidden, first.companionID != nil { return "Live Photo" }
         return type?.conforms(to: .image) == true ? "Photo" : "File"
     }
     var title: String {

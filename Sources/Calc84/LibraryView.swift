@@ -538,6 +538,13 @@ private struct LibraryPane: View {
     private var countAndSort: some View {
         HStack(spacing: 8) { snapCount; Spacer(minLength: 0); sortMenu }
     }
+    private var canJumpToMonth: Bool { visible.contains { !$0.isPreviewHidden } }
+    private var sortHint: Text {
+        if canJumpToMonth {
+            return showingAlbums ? Text("Jump to a month.") : Text("Jump to a month or filter by album membership.")
+        }
+        return showingAlbums ? Text("Change the sort order.") : Text("Change the sort order or filter by album membership.")
+    }
     private var sortMenu: some View {
         let order = newestFirst ? "newest first" : "oldest first"
         let albumScope = filteringUnfiledSnaps ? ", \(LibraryQuery.notInAnAlbum)" : ""
@@ -549,14 +556,14 @@ private struct LibraryPane: View {
         }
         .accessibilityLabel("Sort Snaps")
         .accessibilityValue("\((LibraryDateSource(rawValue: dateSource) ?? .captured).title), \(order)\(albumScope)")
-        .accessibilityHint(showingAlbums ? Text("Jump to a month.") : Text("Jump to a month or filter by album membership."))
+        .accessibilityHint(sortHint)
     }
     @ViewBuilder private var sortAndFilterOptions: some View {
         Picker("Sort by", selection: $dateSource) {
             ForEach(LibraryDateSource.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
         }
         Toggle("Newest First", isOn: $newestFirst)
-        if !sections.isEmpty {
+        if canJumpToMonth {
             Button("Jump to Month", systemImage: "calendar") { choosingMonth = true }
         }
         if !showingAlbums {

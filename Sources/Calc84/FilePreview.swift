@@ -77,6 +77,14 @@ struct ExportMediaView: View {
     @State private var operation: Task<Void, Never>?
     private var allMedia: Bool { items.allSatisfy { UTType($0.contentType)?.conforms(to: .image) == true || UTType($0.contentType)?.conforms(to: .movie) == true } }
     private var allImages: Bool { items.allSatisfy { UTType($0.contentType)?.conforms(to: .image) == true } }
+    // Give the same general guidance for every covered photo. The presence
+    // of this note must not disclose a motion resource before confirmation.
+    static func showsLivePhotoGuidance(_ items: [VaultItem]) -> Bool {
+        items.contains { item in
+            item.isPreviewHidden ? !item.isVideoPreview : item.companionID != nil
+        }
+    }
+
     private var hasRemainingPhotos: Bool { savedPhotos > 0 && savedPhotos < items.count }
     var body: some View {
         NavigationStack {
@@ -123,9 +131,9 @@ struct ExportMediaView: View {
                         Text("Saved copies stay in Photos. To save the rest, use Save Remaining to Photos before closing this sheet.")
                     }
                 }
-                if items.contains(where: { $0.companionID != nil }) {
+                if Self.showsLivePhotoGuidance(items) {
                     Section {
-                        Text("Save to Photos recreates a Live Photo. Exporting originals sends both its image and video. The receiving app decides whether to pair them.")
+                        Text("If you select a Live Photo, Save to Photos keeps its motion. Exporting originals sends both the image and video. The receiving app decides whether to pair them.")
                             .font(.footnote).foregroundStyle(Calc84Palette.color(.muted))
                     }
                 }

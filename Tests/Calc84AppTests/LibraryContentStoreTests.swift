@@ -4,6 +4,28 @@ import CalcCore
 
 @MainActor
 final class LibraryContentStoreTests: XCTestCase {
+    func testHiddenLivePhotoAndStillHaveTheSameExportAndDeletionNotices() throws {
+        let still = try item("seed.jpg", metadata: ["previewHidden": true])
+        var paired = still
+        paired.companionID = UUID()
+        let visible = try item("other.jpg")
+        var live = visible
+        live.companionID = UUID()
+        let generation = UUID()
+        for permanent in [false, true] {
+            let normal = LibraryDeletion(items: [still], generation: generation, permanently: permanent)
+            let hidden = LibraryDeletion(items: [paired], generation: generation, permanently: permanent)
+            XCTAssertEqual(normal.title, hidden.title)
+            XCTAssertEqual(normal.detail, hidden.detail)
+            XCTAssertFalse(hidden.title.contains("Live"))
+        }
+        XCTAssertTrue(LibraryDeletion(items: [live], generation: generation, permanently: false).title.contains("Live Photo"))
+        XCTAssertFalse(ExportMediaView.showsLivePhotoGuidance([visible]))
+        XCTAssertTrue(ExportMediaView.showsLivePhotoGuidance([live]))
+        XCTAssertTrue(ExportMediaView.showsLivePhotoGuidance([visible, still]))
+        XCTAssertTrue(ExportMediaView.showsLivePhotoGuidance([visible, paired]))
+    }
+
     func testDuplicateLabelsProtectMatchingCopiesAndDistinguishPhotoLockFromExclusion() throws {
         let copy = try item("seed.jpg", metadata: ["deletionProtected": true])
         let hidden = try item("seed.mov", type: "com.apple.quicktime-movie", metadata: ["previewHidden": true])

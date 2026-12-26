@@ -89,6 +89,12 @@ final class BackupBatch: ObservableObject {
     }
 }
 
+private extension ReviewMatch {
+    // Exact copies share pixels. An older backup can include a visible copy
+    // of a photo hidden in this library. The date and tile must agree.
+    var concealedInOverview: Bool { copies.contains { $0.item.isPreviewHidden } }
+}
+
 struct BackupReviewGrid: View {
     @ObservedObject var batch: BackupBatch
     let plan: ImportReview
@@ -105,9 +111,10 @@ struct BackupReviewGrid: View {
     private var ink: Color { Calc84Palette.color(.text, theme: theme) }
     private var muted: Color { Calc84Palette.color(.muted, theme: theme) }
 
-    private struct Row: Identifiable {
+    struct Row: Identifiable {
         let id: String
-        let date: Date?
+        let startsDay: Bool
+        var date: Date?
         var groups: [ReviewMatch]
         var count: Int { groups.reduce(0) { $0 + $1.copies.count } }
         var importing = 0
@@ -118,20 +125,23 @@ struct BackupReviewGrid: View {
         guard let first = match.copies.first, let kind = UTType(first.item.contentType) else { return false }
         return kind.conforms(to: filter == "Videos" ? .movie : .image)
     }
-    private func rows(columns: Int) -> [Row] {
+    static func rows(_ matches: [ReviewMatch], columns: Int, selected: Set<ReviewItemID>,
+                     calendar: Calendar = .current, visible: (ReviewMatch) -> Bool) -> [Row] {
         var output = [Row]()
-        let calendar = Calendar.current
         var lastDay: Date?
         var start = 0
-        for match in (newest ? plan.matches : Array(plan.matches.reversed())) where visible(match) {
+        for match in matches where visible(match) {
             let day = calendar.startOfDay(for: match.date)
             if day != lastDay { start = output.count }
             if let last = output.last, day == lastDay, last.count + match.copies.count <= columns {
                 output[output.count - 1].groups.append(match)
             } else {
-                output.append(Row(id: match.id, date: day == lastDay ? nil : day, groups: [match]))
+                output.append(Row(id: match.id, startsDay: day != lastDay, groups: [match]))
             }
-            output[start].importing += match.copies.filter { batch.selected.contains($0.id) }.count
+            // A day can span several rows. Only an independently visible
+            // group in the current filter can supply its date.
+            if !match.concealedInOverview { output[start].date = day }
+            output[start].importing += match.copies.filter { selected.contains($0.id) }.count
             lastDay = day
         }
         return output
@@ -165,7 +175,8 @@ struct BackupReviewGrid: View {
     private func gallery(in size: CGSize) -> some View {
         let columns: Int = type.isAccessibilitySize ? 2 : max(4, Int(size.width / 124))
         let side: CGFloat = max(44, (size.width - CGFloat(columns - 1)) / CGFloat(columns))
-        let sections = rows(columns: columns)
+        let sections = Self.rows(newest ? plan.matches : Array(plan.matches.reversed()),
+                                 columns: columns, selected: batch.selected, visible: visible)
         let floating = !type.isAccessibilitySize && size.height >= 300
         // Reserve the footer's full height. Thumbnails, source labels
         // and badges should scroll to the edge of the controls, never
@@ -191,9 +202,9 @@ struct BackupReviewGrid: View {
     }
 
     @ViewBuilder private func groupRow(_ row: Row, columns: Int, side: CGFloat) -> some View {
-        if let date = row.date {
+        if row.startsDay {
             HStack {
-                Text(date.formatted(date: .long, time: .omitted))
+                Text(row.date?.formatted(date: .long, time: .omitted) ?? "Hidden")
                     .font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 6)
                 Text("\(row.importing) to import").font(.footnote).foregroundStyle(muted)
@@ -300,9 +311,7 @@ struct BackupReviewGrid: View {
         let kind = UTType(copy.item.contentType)
         let movie = kind?.conforms(to: .movie) == true
         let media = movie || kind?.conforms(to: .image) == true
-        // Exact copies share pixels. Even an older archive may contain a
-        // visible version of a photo hidden more recently in this library.
-        let concealed = group.copies.contains { $0.item.isPreviewHidden }
+        let concealed = group.concealedInOverview
         let label = concealed ? (movie ? "Hidden video" : "Hidden photo") : copy.item.overviewName
         let height = side / 0.62
         return VStack(alignment: .center, spacing: 0) {

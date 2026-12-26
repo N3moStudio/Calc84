@@ -166,7 +166,8 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         let reset = model.identity != next.identity
         let insertions = newContent && !newLayout && !reset
             ? MemoryGridInsertions(from: model.sections, to: next.sections) : nil
-        let selectionChanged = model.indicators != next.indicators || model.selection != next.selection || model.selecting != next.selecting
+        let modeChanged = model.selecting != next.selecting
+        let selectionChanged = model.indicators != next.indicators || model.selection != next.selection || modeChanged
         let themeChanged = model.theme != next.theme
         let anchorPath = (newContent || newLayout) ? grid.indexPathsForVisibleItems.sorted().first : nil
         let anchor = anchorPath.flatMap { item(at: $0)?.id }
@@ -217,8 +218,9 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         } else if selectionChanged || themeChanged {
             refreshSelection(model.selection)
         }
-        if newContent || newLayout || reset { updateDate(show: false) }
-        if let jump, let index = model.sections.firstIndex(where: { $0.id == jump.sectionID }) {
+        if newContent || newLayout || reset || modeChanged { updateDate(show: false) }
+        if let jump, let index = model.sections.firstIndex(where: { $0.id == jump.sectionID }),
+           model.sections[index].items.contains(where: { !$0.isPreviewHidden }) {
             grid.layoutIfNeeded()
             jumpToSection(index)
         }
@@ -343,9 +345,9 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     }
     private func configureHeader(_ header: MonthHeader, at path: IndexPath) {
         guard model.sections.indices.contains(path.section) else { return }
-        let section = model.sections[path.section]
+        let summary = LibraryOverviewMonth(model.sections[path.section])
         let format: Date.FormatStyle = model.grouping == "Years" ? .dateTime.year() : model.grouping == "Days" ? .dateTime.month(.wide).day().year() : .dateTime.month(.wide).year()
-        header.configure(section.date.formatted(format), count: section.items.count, style: model.style, theme: model.theme)
+        header.configure(summary?.date.formatted(format) ?? "Hidden", count: summary?.count, style: model.style, theme: model.theme)
     }
     func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         (cell as? MemoryCell)?.clear()
@@ -370,11 +372,13 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
             guard let rect = layout.layoutAttributesForItem(at: path)?.frame else { return false }
             return rect.maxY > grid.contentOffset.y + 1
         }.min()
-        if let first = firstVisible, model.sections.indices.contains(first.section) {
-            currentSection = first.section
-            let text = model.sections[first.section].date.formatted(.dateTime.month(.abbreviated).year()).uppercased()
-            month.text = text; scrubber.accessibilityValue = text
+        guard !scrubber.isHidden, let first = firstVisible, model.sections.indices.contains(first.section),
+              let text = LibraryOverviewMonth.scrubberLabel(model.sections[first.section], item: first.item) else {
+            month.text = nil; month.alpha = 0; scrubber.accessibilityValue = nil
+            return
         }
+        currentSection = first.section
+        month.text = text; scrubber.accessibilityValue = text
         scrubber.layoutIfNeeded()
         // The thumb still tracks every scroll frame; text measurement only
         // changes with the month or Dynamic Type font.
@@ -492,12 +496,13 @@ private final class MonthHeader: UICollectionReusableView {
         isAccessibilityElement = true; accessibilityTraits = [.header]
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    func configure(_ value: String, count: Int, style: GalleryStyle, theme: Calc84Theme) {
-        let summary = count == 1 ? "1 item" : "\(count.formatted()) items"
+    func configure(_ value: String, count: Int?, style: GalleryStyle, theme: Calc84Theme) {
+        let summary = count.map { $0 == 1 ? "1 item" : "\($0.formatted()) items" }
         backgroundColor = Calc84Palette.ui(.canvas, theme: theme)
         title.textColor = Calc84Palette.ui(.text, theme: theme)
         self.count.textColor = Calc84Palette.ui(.muted, theme: theme)
-        title.text = value; self.count.text = summary; accessibilityLabel = "\(value), \(summary)"
+        title.text = value; self.count.text = summary
+        accessibilityLabel = summary.map { "\(value), \($0)" } ?? value
         inset = style.inset > 0 ? 0 : 16
         let size: CGFloat = style == .timeline ? 21 : style == .contactSheet ? 14 : 16
         title.font = UIFontMetrics(forTextStyle: .headline).scaledFont(for: .systemFont(ofSize: size, weight: .semibold))

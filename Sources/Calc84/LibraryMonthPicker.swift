@@ -7,6 +7,29 @@ struct LibraryMonthJump {
     let sectionID: String
 }
 
+/// Keep section identity and chronological order. Only uncovered items can
+/// supply a date or contribute to a dated overview count.
+struct LibraryOverviewMonth: Identifiable {
+    let id: String
+    let date: Date
+    let count: Int
+
+    init?(_ section: LibrarySection) {
+        let visible = section.items.reduce(into: 0) { if !$1.isPreviewHidden { $0 += 1 } }
+        guard visible > 0 else { return nil }
+        id = section.id
+        date = section.date
+        count = visible
+    }
+
+    // Called while scrolling. Look at just the leading cell, even in a mixed month.
+    static func scrubberLabel(_ section: LibrarySection, item: Int) -> String? {
+        guard section.items.indices.contains(item) else { return nil }
+        if section.items[item].isPreviewHidden { return "Hidden" }
+        return section.date.formatted(.dateTime.month(.abbreviated).year()).uppercased()
+    }
+}
+
 struct LibraryMonthPicker: View {
     let sections: [LibrarySection]
     let source: LibraryDateSource
@@ -15,8 +38,8 @@ struct LibraryMonthPicker: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selectedYear: Date?
 
-    static func monthsByYear(_ sections: [LibrarySection], calendar: Calendar = .current) -> [Date: [LibrarySection]] {
-        Dictionary(grouping: sections) { section in
+    static func monthsByYear(_ sections: [LibrarySection], calendar: Calendar = .current) -> [Date: [LibraryOverviewMonth]] {
+        Dictionary(grouping: sections.compactMap(LibraryOverviewMonth.init)) { section in
             calendar.dateInterval(of: .year, for: section.date)?.start ?? section.date
         }
     }
@@ -33,7 +56,7 @@ struct LibraryMonthPicker: View {
                                 Text(date, format: .dateTime.year()).tag(date)
                             }
                         }
-                    } footer: { Text("Showing months in the current view by \(source.title).") }
+                    } footer: { Text("Showing months and counts for visible previews by \(source.title).") }
                     Section {
                         let columns = typeSize.isAccessibilitySize ? 1 : 3
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: columns), spacing: 10) {
@@ -44,14 +67,14 @@ struct LibraryMonthPicker: View {
                                 } label: {
                                     VStack(spacing: 4) {
                                         Text(section.date, format: .dateTime.month(.abbreviated)).font(.headline)
-                                        Text(section.items.count.formatted()).font(.subheadline).monospacedDigit()
+                                        Text(section.count.formatted()).font(.subheadline).monospacedDigit()
                                             .foregroundStyle(.secondary)
                                     }
                                     .padding(8).frame(maxWidth: .infinity, minHeight: 58)
                                     .background(Calc84Palette.color(.accent).opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
                                 }.buttonStyle(.plain)
                                     .accessibilityLabel(section.date.formatted(.dateTime.month(.wide).year()))
-                                    .accessibilityValue("\(section.items.count.formatted()) items")
+                                    .accessibilityValue(section.count == 1 ? "1 item" : "\(section.count.formatted()) items")
                             }
                         }
                     }

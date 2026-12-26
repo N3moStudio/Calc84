@@ -84,6 +84,75 @@ final class MemoryGridTests: XCTestCase {
         XCTAssertEqual(update.items, [IndexPath(item: 1, section: 1)])
     }
 
+    func testOverviewDatesExcludeHiddenMonthsAndCountsWithoutReordering() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        func photo(_ day: Double, hidden: Bool = false) throws -> VaultItem {
+            var values: [String: Any] = ["id": UUID().uuidString, "name": "Sample.jpg",
+                                         "contentType": "public.jpeg", "byteCount": 12, "added": day * 86_400]
+            if hidden { values["previewHidden"] = true }
+            return try JSONDecoder().decode(VaultItem.self, from: JSONSerialization.data(withJSONObject: values))
+        }
+        let hiddenYear = try photo(400, hidden: true)
+        let hiddenMonth = try photo(100, hidden: true)
+        let ordinary = try photo(50)
+        let covered = try photo(18, hidden: true)
+        let visible = try photo(15)
+        let ordered = [hiddenYear, hiddenMonth, ordinary, covered, visible]
+        let groups = sections(ordered)
+        let years = LibraryMonthPicker.monthsByYear(groups, calendar: calendar)
+        XCTAssertEqual(years.count, 1)
+        let months = try XCTUnwrap(years.values.first)
+        XCTAssertEqual(months.map(\.id), groups.suffix(2).map(\.id))
+        XCTAssertEqual(months.map(\.count), [1, 1])
+        XCTAssertTrue(LibraryMonthPicker.monthsByYear(sections([covered, hiddenYear]), calendar: calendar).isEmpty)
+        XCTAssertNil(LibraryOverviewMonth(try XCTUnwrap(groups.first)))
+        let mixed = try XCTUnwrap(groups.last)
+        XCTAssertEqual(LibraryOverviewMonth(mixed)?.count, 1)
+        let expected = mixed.date.formatted(.dateTime.month(.abbreviated).year()).uppercased()
+        XCTAssertEqual(LibraryOverviewMonth.scrubberLabel(mixed, item: 1), expected)
+        XCTAssertEqual(LibraryOverviewMonth.scrubberLabel(mixed, item: 0), "Hidden")
+        XCTAssertNil(LibraryOverviewMonth.scrubberLabel(mixed, item: 2))
+        XCTAssertEqual(groups.flatMap(\.items), ordered)
+    }
+
+    func testReviewDatesRespectConcealedDuplicatesAcrossRowsAndFilters() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = VaultRepository(root: root.appendingPathComponent("source"))
+        try source.create(password: VaultCode.generateRecovery())
+        func photo(_ byte: UInt8, _ instant: Double) throws -> VaultItem {
+            try source.add(data: Data([byte]), name: "sample.jpg", contentType: "public.jpeg",
+                           details: .init(captured: Date(timeIntervalSinceReferenceDate: instant)))
+        }
+        let day = 86_400.0
+        let hiddenCopy = try photo(1, 2 * day)
+        _ = try photo(1, 2 * day)
+        let hidden = try photo(2, day + 100)
+        let visible = try photo(3, day)
+        _ = try photo(4, 0)
+        try source.setPreviewHidden(ids: [hiddenCopy.id, hidden.id], enabled: true)
+        let input = try ReviewSource(id: UUID(), root: source.root, credential: source.credential())
+        source.lock()
+        let engine = VaultEngine(root: root.appendingPathComponent("destination"))
+        _ = try await engine.create(password: VaultCode.generateRecovery())
+        let plan = try await engine.reviewBackups([input])
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let rows = BackupReviewGrid.rows(plan.matches, columns: 1, selected: plan.suggested, calendar: calendar) { _ in true }
+        XCTAssertEqual(rows.flatMap(\.groups).map(\.id), plan.matches.map(\.id))
+        XCTAssertEqual(rows.map(\.count), [2, 1, 1, 1])
+        XCTAssertEqual(rows.map(\.startsDay), [true, true, false, true])
+        XCTAssertEqual(rows.map(\.date), [nil, Date(timeIntervalSinceReferenceDate: day), nil, Date(timeIntervalSinceReferenceDate: 0)])
+        XCTAssertEqual(rows.map(\.importing), [1, 2, 0, 1])
+        let filtered = BackupReviewGrid.rows(plan.matches, columns: 2, selected: plan.incoming, calendar: calendar) {
+            !$0.copies.contains { $0.item.id == visible.id }
+        }
+        XCTAssertEqual(filtered.map(\.date), [nil, nil, Date(timeIntervalSinceReferenceDate: 0)])
+        XCTAssertEqual(filtered.map(\.importing), [2, 1, 1])
+    }
+
     func testRemovalEditAndReorderFallBackToReload() throws {
         let oldest = try item(added: 0)
         let newest = try item(added: 20)
