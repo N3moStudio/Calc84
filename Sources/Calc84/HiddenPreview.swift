@@ -38,7 +38,7 @@ final class HiddenCoverView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         glow.frame = bounds
-        let side = min(20, bounds.width * 0.25)
+        let side = min(24, bounds.width * 0.25)
         glyph.frame = CGRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
         CATransaction.commit()
     }
@@ -59,10 +59,19 @@ struct RevealPrompt: View {
     var body: some View {
         ZStack {
             HiddenCover().ignoresSafeArea().accessibilityHidden(true)
-            ViewThatFits(in: .vertical) {
-                question.fixedSize(horizontal: false, vertical: true)
-                ScrollView { question }
-            }.padding(24)
+            GeometryReader { frame in
+                // Balance the sensor and Home insets around the physical center.
+                // Keep the scroll fallback inside the safe area on short screens.
+                let delta = frame.safeAreaInsets.top - frame.safeAreaInsets.bottom
+                ViewThatFits(in: .vertical) {
+                    question.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { question }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(24)
+                .padding(.top, max(0, -delta))
+                .padding(.bottom, max(0, delta))
+            }
         }
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { cancel() }
@@ -75,8 +84,15 @@ struct RevealPrompt: View {
             Text(video ? "This video is hidden in your library." : "This photo is hidden in your library.")
                 .font(.subheadline)
             Button { remember.toggle() } label: {
-                Label("Don’t ask again for this session", systemImage: remember ? "checkmark.square.fill" : "square")
-                    .font(.subheadline).frame(minHeight: 44).multilineTextAlignment(.leading)
+                HStack(spacing: 9) {
+                    Image(systemName: remember ? "checkmark.square.fill" : "square")
+                        .resizable().scaledToFit().frame(width: 20, height: 20)
+                        .accessibilityHidden(true)
+                    Text("Don’t ask again for this session")
+                        .font(.subheadline).multilineTextAlignment(.leading)
+                }
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .accessibilityValue(remember ? "Checked" : "Unchecked")
             HStack(spacing: 10) {
@@ -90,7 +106,8 @@ struct RevealPrompt: View {
                 }.keyboardShortcut(.cancelAction)
             }.font(.headline)
         }
-        .buttonStyle(.plain).padding(18).frame(maxWidth: 320)
+        .dynamicTypeSize(.large...)
+        .buttonStyle(.plain).padding(.horizontal, 14).padding(.vertical, 19).frame(maxWidth: 310)
         .foregroundStyle(Color(red: 0.03, green: 0.09, blue: 0.18))
         .background(Color(red: 0.86, green: 0.89, blue: 0.94), in: RoundedRectangle(cornerRadius: 34))
     }

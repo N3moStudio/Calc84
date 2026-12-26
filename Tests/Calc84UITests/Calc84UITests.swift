@@ -619,7 +619,17 @@ final class Calc84UITests: XCTestCase {
             XCTAssertEqual(checkbox.value as? String, "Unchecked")
             XCTAssertFalse(app.buttons["Snap Options"].exists && app.buttons["Snap Options"].isHittable)
         }
-        ask(); capture("review-consent")
+        ask()
+        let yes = app.buttons["Yes"].firstMatch
+        let no = app.buttons["No"].firstMatch
+        for control in [checkbox, yes, no] {
+            waitForControl(control)
+            XCTAssertGreaterThanOrEqual(control.frame.height, 43.9)
+            XCTAssertGreaterThanOrEqual(control.frame.width, 43.9)
+        }
+        XCTAssertLessThan(yes.frame.maxX, no.frame.minX)
+        XCTAssertLessThan(checkbox.frame.maxY, yes.frame.minY)
+        capture("review-consent")
         checkbox.tap(); tap("No")
         XCTAssertTrue(question.waitForNonExistence(timeout: 8))
         ask(); tap("Yes")
