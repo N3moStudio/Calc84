@@ -78,20 +78,39 @@ extension Calc84UITests {
         XCTAssertGreaterThan(largestHeight, compactHeight + 1)
         minus.tap()
         checkSize("Large")
-        // Drag the native thumb to each actual endpoint. Normalized XCTest
-        // adjustments are approximate for discrete sliders with seven stops.
+        // Changing the app size reflows the section, including the Reset row.
+        // Wait for the two endpoint buttons and a stable slider frame before
+        // starting a new gesture. A label alone can arrive during the redraw.
         func dragSize(from fraction: CGFloat, to endpoint: CGFloat) {
-            let halfThumb = min(16, slider.frame.width / 2)
-            let origin = slider.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
-            let x = halfThumb + fraction * (slider.frame.width - 2 * halfThumb)
-            let thumb = origin.withOffset(CGVector(dx: x, dy: 0))
-            let edge = origin.withOffset(CGVector(dx: slider.frame.width * endpoint, dy: 0))
-            thumb.press(forDuration: 0.15, thenDragTo: edge, withVelocity: .slow, thenHoldForDuration: 0.2)
+            let deadline = ProcessInfo.processInfo.systemUptime + 4
+            var previous = CGRect.zero
+            repeat {
+                let frame = slider.frame
+                if !frame.isEmpty, previous == frame, slider.isHittable,
+                   minus.isEnabled == (fraction > 0), plus.isEnabled {
+                    // Anchor the gesture to one window snapshot. Slider-relative
+                    // coordinates can move as the value changes Dynamic Type.
+                    let origin = app.coordinate(withNormalizedOffset: .zero)
+                    let inset = min(19, frame.width / 2)
+                    let x = frame.minX + inset + fraction * (frame.width - 2 * inset)
+                    let end = endpoint == 0 ? frame.minX + 1 : frame.maxX - 1
+                    let thumb = origin.withOffset(CGVector(dx: x, dy: frame.midY))
+                    let edge = origin.withOffset(CGVector(dx: end, dy: frame.midY))
+                    thumb.press(forDuration: 0.2, thenDragTo: edge, withVelocity: .slow,
+                                thenHoldForDuration: 0.2)
+                    return
+                }
+                previous = frame
+                Thread.sleep(forTimeInterval: 0.15)
+            } while ProcessInfo.processInfo.systemUptime < deadline
+            XCTFail("The size control did not settle before the drag")
         }
         dragSize(from: 5.0 / 6.0, to: 0)
         checkSize("Ultra compact")
+        XCTAssertFalse(minus.isEnabled)
         dragSize(from: 0, to: 1)
         checkSize("Largest")
+        XCTAssertFalse(plus.isEnabled)
         reset.tap()
         checkSize("Standard")
         for name in ["Glacier", "Afterhours", "Porcelain", "Ion", "Ember",

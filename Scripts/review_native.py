@@ -682,6 +682,14 @@ class Review:
         require(not failed, 'Failed privacy checks ' + ', '.join(failed))
         verify_screens(OUT / 'screens', self.report)
 
+    def sizing(self):
+        methods = {UI + '/' + UI + '/' + name for name in
+                   ('testStudioSizeThemesAndRelaunch', 'testStudioAccessibilityLayout')}
+        require(methods <= expected(UI), 'Missing Studio size tests')
+        failed = self.independent_ui(methods)
+        require(not failed and set(self.report['passed']) == methods, 'Failed size checks ' + ', '.join(failed))
+        verify_screens(OUT / 'screens', self.report)
+
     def walkthrough(self):
         failed = self.independent_ui(setup_cases(self.phase))
         require(not failed, 'Failed walkthroughs ' + ', '.join(failed))
@@ -810,7 +818,7 @@ class Review:
         try:
             boot(self.device)
             self.xcode('build')
-            if self.phase in ('devices', 'designs', 'appearance', 'setup', 'walkthrough'):
+            if self.phase in ('devices', 'designs', 'appearance', 'setup', 'walkthrough', 'sizing'):
                 simctl('shutdown', self.device)
             getattr(self, self.phase)()
             require(self.report['source'] == source_digest(), 'Source changed during native QA')
@@ -941,7 +949,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()
