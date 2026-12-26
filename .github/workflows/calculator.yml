@@ -49,7 +49,7 @@ jobs:
           brew install xcodegen
           python3 Scripts/prepare_mega.py --simulator
           python3 Scripts/prepare_simulator.py
-      - name: Check private inputs, repeated Equals, selection, long answers and scientific entries
+      - name: Verify calculator accessibility, backup thumbnails and Settings search
         if: env.CHECKS == 'readout'
         run: python3 -u Scripts/review_native.py --phase readout
       - name: Check setup, recovery, accessibility settings and keyboard dismissal

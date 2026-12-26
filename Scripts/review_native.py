@@ -698,7 +698,21 @@ class Review:
             'testCalculatorRepeatedEqualsChainsFromTheResultAndDigitsStartFresh',
             'testCalculatorScientificReciprocalAndClearingAnExponent')}
         require(methods <= expected(UI), 'Missing readout or adjacent editing tests')
-        self.xcode('readout', methods)
+        layout = {APP + '/BackupReviewLayoutTests/testReviewWithRealEncryptedThumbnailsAndDuplicateSelection',
+                  APP + '/StudioAppearanceTests/testSettingsSearchFindsNestedDestinations'}
+        require(layout <= expected(APP), 'Missing backup or Settings regression tests')
+        failed = []
+        try:
+            self.xcode('readout', methods)
+        except GROUP_ERRORS:
+            failed.append('readout')
+        try:
+            result = self.xcode('review-layout', layout)
+            self.record_extra('bloom', result, BACKUP_SCREENS)
+        except GROUP_ERRORS:
+            failed.append('review-layout')
+        require(not failed, 'Failed checks ' + ', '.join(failed))
+        verify_screens(OUT / 'screens', self.report)
 
     def rotation(self):
         require(ROTATION_METHODS <= expected(UI), 'Missing focused calculator tests')
