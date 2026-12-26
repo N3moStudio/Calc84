@@ -9,6 +9,7 @@ struct AlbumTagEditor: View {
     @State private var mode = OrganizationMode.add
     @State private var chosen = Set<String>()
     @State private var newAlbum = ""
+    @FocusState private var editingName: Bool
     @State private var tags = ""
     private var names: [String] { Set(vault.items.filter(\.visible).flatMap(\.albumNames) + Array(vault.albumPreferences.keys)).sorted() }
     /// A covered selection can still be organized. Its tags and memberships
@@ -41,7 +42,14 @@ struct AlbumTagEditor: View {
                 Text("\(ids.count) selected. A photo can be in several albums without another copy.").font(.footnote).foregroundStyle(Calc84Palette.color(.muted))
             }
             Section("Albums") {
-                TextField(mode == .add ? "New album name" : "Album name", text: $newAlbum)
+                let namePrompt = mode == .add ? "New album name" : "Album name"
+                TextField(namePrompt, text: $newAlbum)
+                    .accessibilityLabel(namePrompt)
+                    .accessibilityIdentifier("album.name")
+                    .autocorrectionDisabled()
+                    .focused($editingName)
+                    .submitLabel(.done)
+                    .onSubmit { editingName = false }
                 ForEach(names, id: \.self) { name in
                     Toggle(isOn: Binding(get: { chosen.contains(name) }, set: { if $0 { chosen.insert(name) } else { chosen.remove(name) } })) {
                         VStack(alignment: .leading) {
@@ -55,7 +63,8 @@ struct AlbumTagEditor: View {
                 }
             }
             Section {
-                TextField("Tags, separated by commas", text: $tags).textInputAutocapitalization(.never)
+                TextField("Tags, separated by commas", text: $tags)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
                 if let summary, !summary.tags.isEmpty {
                     Text("Current: " + summary.tags.joined(separator: ", ")).font(.footnote).foregroundStyle(Calc84Palette.color(.muted))
                 }

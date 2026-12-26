@@ -91,12 +91,22 @@ extension Calc84UITests {
         let save = editor.buttons["Add"]
         XCTAssertTrue(save.exists)
         XCTAssertFalse(save.isEnabled)
-        let title = app.textFields["New album name"]
+        let title = app.textFields["album.name"]
         ready(title)
+        XCTAssertEqual(title.label, "New album name")
         title.tap()
-        title.typeText("Garden")
-        XCTAssertEqual(title.value as? String, "Garden")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        title.typeText("Garden\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         ready(save)
+        // Check the committed field value after Done, and independently
+        // verify the exact saved album name, count and contents below.
+        let committed = title.value as? String
+        if committed != "Garden" {
+            print("QA_ALBUM field=\(title.exists) hasText=\(committed?.isEmpty == false) placeholder=\(committed == title.placeholderValue)")
+        }
+        XCTAssertEqual(committed, "Garden")
+        try captureCalculator("walk-album-editor")
         save.tap()
         XCTAssertTrue(editor.waitForNonExistence(timeout: 10))
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
@@ -169,7 +179,19 @@ extension Calc84UITests {
         clear.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Clear Search Query"].exists)
-        field.typeText("garden\n")
+        ready(app.buttons["2 Snaps"])
+        checkGrid()
+        // Both imports belong to Garden. Clearing the field temporarily
+        // restores both, so edit a second miss directly into a match.
+        field.typeText("gardenx\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "gardenx")
+        XCTAssertTrue(app.staticTexts["No Matches"].waitForExistence(timeout: 5))
+        XCTAssertTrue(first.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(photos.count, 0)
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        field.typeText(XCUIKeyboardKey.delete.rawValue + "\n")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         ready(app.buttons["2 Snaps"])
         checkGrid()

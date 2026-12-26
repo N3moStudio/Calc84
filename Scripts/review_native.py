@@ -137,7 +137,7 @@ WALKS = {
         'walk-calculator-settings', 'walk-calculator-theme', 'walk-calculator-result',
         'walk-calculator-history', 'walk-calculator-scientific', 'walk-calculator-return']),
     'testMediaWalkthrough': ('walk-media', [
-        'walk-library', 'walk-selection', 'walk-albums', 'walk-album-options', 'walk-album-grid',
+        'walk-library', 'walk-selection', 'walk-album-editor', 'walk-albums', 'walk-album-options', 'walk-album-grid',
         'walk-search-empty', 'walk-search-results', 'walk-viewer']),
     'testSettingsSearchAndReturnWalkthrough': ('walk-settings', [
         'walkthrough-settings', 'walkthrough-privacy', 'walkthrough-backups', 'walkthrough-about']),
@@ -283,7 +283,8 @@ class Review:
         if motion and 'QA_OPAQUE_' in log:
             self.report['reduceTransparency'] = ('enabled' if 'QA_OPAQUE_ACTIVE' in log else
                                                  'disabled' if 'QA_OPAQUE_INACTIVE' in log else 'unverified')
-        for measure in re.findall(r'QA_DETAILS bar=\d{1,4} row=-?\d{1,4} ready=(?:true|false)|'
+        for measure in re.findall(r'QA_ALBUM field=(?:true|false) hasText=(?:true|false) placeholder=(?:true|false)|'
+                                  r'QA_DETAILS bar=\d{1,4} row=-?\d{1,4} ready=(?:true|false)|'
                                   r'QA_TARGET line=\d{1,4} exists=(?:true|false) enabled=(?:true|false) hit=(?:true|false)|'
                                   r'QA_FILTER selected=(?:true|false) all=(?:true|false) photos=(?:true|false) reset=(?:true|false)', log):
             print(measure, flush=True)

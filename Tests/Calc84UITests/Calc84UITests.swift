@@ -208,15 +208,15 @@ final class Calc84UITests: XCTestCase {
         let add = mode.buttons["Add"]
         let remove = mode.buttons["Remove"]
         XCTAssertTrue(add.isSelected)
-        XCTAssertTrue(app.textFields["New album name"].exists)
+        XCTAssertEqual(app.textFields["album.name"].label, "New album name")
         XCTAssertFalse(editor.buttons["Add"].isEnabled)
         remove.tap()
         XCTAssertTrue(remove.isSelected)
-        XCTAssertTrue(app.textFields["Album name"].exists)
+        XCTAssertEqual(app.textFields["album.name"].label, "Album name")
         XCTAssertFalse(editor.buttons["Remove"].isEnabled)
         add.tap()
         XCTAssertTrue(add.isSelected)
-        XCTAssertTrue(app.textFields["New album name"].exists)
+        XCTAssertEqual(app.textFields["album.name"].label, "New album name")
         capture("albums-and-tags-segmented")
         editor.buttons["Cancel"].tap()
         assertLibraryTabSelected("Library")
