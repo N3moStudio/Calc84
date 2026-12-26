@@ -215,7 +215,9 @@ struct StudioSizeSection: View {
         return Button {
             if let next { raw = next.rawValue }
         } label: {
-            Image(systemName: icon).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            Image(systemName: icon)
+                .opacity(next == nil ? 0.5 : 1)
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
         .accessibilityLabel(Text(title))

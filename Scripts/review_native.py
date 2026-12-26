@@ -105,6 +105,7 @@ def device_choices():
             'tablet': ['iPad Pro 13-inch (M5)', 'iPad Pro 13-inch (M4)', 'iPad (A16)']}
 
 
+BACKUP_SCREENS = ['bloom-default', 'bloom-manual', 'bloom-end']
 STUDIO_SCREENS = ['size-ultra', 'size-extra-compact', 'size-compact', 'size-small', 'size-standard',
                   'size-large', 'size-largest', 'sand', 'alpine', 'petal']
 WALKS = {
@@ -332,7 +333,9 @@ class Review:
         elif name == 'motion':
             approved = {'review-albums', 'review-search'}
         elif name == 'components':
-            approved = {'review-' + state for state in COMPONENTS}
+            approved = {'review-' + state for state in COMPONENTS + BACKUP_SCREENS}
+        elif name in ('review-layout', 'independent'):
+            approved = {'review-' + state for state in BACKUP_SCREENS}
         elif name == 'testSettingsAndRecoveryMenusReturnWithoutChangingTheLibrary':
             approved = {'review-' + state for state in DIRECTORY_SCREENS}
         elif name in WALKS:
@@ -357,7 +360,8 @@ class Review:
             subprocess.run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', result,
                             '--output-path', folder], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
             hashes = export_screens(folder, OUT / 'screens' / group, approved,
-                                    display=None if name == 'components' else self.report.get('display', {}).get(name, {}))
+                                    display=None if name in ('components', 'review-layout', 'independent')
+                                    else self.report.get('display', {}).get(name, {}))
         except (ValueError, OSError, subprocess.CalledProcessError):
             shutil.rmtree(OUT / 'screens' / group, ignore_errors=True)
             return
@@ -546,7 +550,7 @@ class Review:
                 '/MemoryGridTests/', '/ActivityPrivacyTests/', '/BackupUpdateGuidanceTests/',
                 '/BackupReviewLayoutTests/', '/CalculatorCopyTests/'))}
             result = self.xcode('independent', independent)
-            self.record_extra('bloom', result, ['bloom-default', 'bloom-manual'])
+            self.record_extra('bloom', result, BACKUP_SCREENS)
             raise
         methods = {m for m in expected(APP) - {PROBE, SEED}
                    if '/NativeSelectionAccessibilityTests/' not in m}
@@ -570,8 +574,12 @@ class Review:
             print('Component review failed. Continuing independent media and recovery checks.', flush=True)
         methods -= components
         review_layout = {m for m in methods if '/BackupReviewLayoutTests/' in m}
-        layout = self.xcode('review-layout', review_layout)
-        self.record_extra('bloom', layout, ['bloom-default', 'bloom-manual'])
+        try:
+            layout = self.xcode('review-layout', review_layout)
+            self.record_extra('bloom', layout, BACKUP_SCREENS)
+        except GROUP_ERRORS:
+            component_error = True
+            print('Backup layout failed. Continuing independent media and recovery checks.', flush=True)
         self.xcode('integration', methods - review_layout)
         subprocess.run([sys.executable, 'Scripts/cloud_probe.py', 'loopback'], check=True)
         self.report['loopback'] = True
@@ -584,7 +592,7 @@ class Review:
         require(len(tests) == 5, 'Missing activity, backup or consent coverage')
         result = self.xcode('components', tests)
         self.record_extra('components', result, COMPONENTS)
-        self.record_extra('bloom', result, ['bloom-default', 'bloom-manual'])
+        self.record_extra('bloom', result, BACKUP_SCREENS)
         validate_components(self.report)
         verify_screens(OUT / 'screens', self.report)
 

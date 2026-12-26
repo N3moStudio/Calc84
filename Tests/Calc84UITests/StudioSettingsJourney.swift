@@ -52,6 +52,12 @@ extension Calc84UITests {
         XCTAssertTrue(slider.waitForExistence(timeout: 8))
         checkSize("Ultra compact")
         XCTAssertFalse(minus.isEnabled)
+        for step in [minus, plus] {
+            XCTAssertGreaterThanOrEqual(step.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(step.frame.height, 44)
+        }
+        XCTAssertLessThanOrEqual(minus.frame.maxX, slider.frame.minX)
+        XCTAssertLessThanOrEqual(slider.frame.maxX, plus.frame.minX)
         // A sheet can update the slider and its name but lose the inherited
         // Dynamic Type override. Compare the single-line value at both ends.
         let sizeValue = app.staticTexts["appearance.scaleTitle"].firstMatch
@@ -66,6 +72,7 @@ extension Calc84UITests {
             capture("review-size-" + size.lowercased().replacingOccurrences(of: " ", with: "-"))
         }
         XCTAssertFalse(plus.isEnabled)
+        XCTAssertTrue(minus.isHittable && minus.isEnabled)
         let largestHeight = sizeValue.frame.height
         print("QA_STUDIO_TEXT Ultra=\(compactHeight) Largest=\(largestHeight)")
         XCTAssertGreaterThan(largestHeight, compactHeight + 1)

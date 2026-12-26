@@ -191,6 +191,14 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Incomplete'):
                 validate_candidate_phase(data, phase)
 
+    def test_review_grid_includes_its_last_scroll_position(self):
+        from review_native import BACKUP_SCREENS
+        self.assertEqual(BACKUP_SCREENS, ['bloom-default', 'bloom-manual', 'bloom-end'])
+        swift = (ROOT / 'Tests' / APP / 'BackupReviewLayoutTests.swift').read_text()
+        self.assertIn('for mode in ["default", "manual", "end"]', swift)
+        self.assertIn('attachment.name = "review-bloom-" + mode', swift)
+        self.assertIn('grid.setContentOffset', swift)
+
     def test_current_reports_cannot_authorize_delivery(self):
         from review_gates import check_native, revision, source_digest
         report = dict(sha=revision(), source=source_digest(), scope='current-only',

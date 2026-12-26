@@ -33,7 +33,7 @@ struct ActivityLine: View {
             ActivityMark(state: state, bundle: bundle).frame(width: 28, height: 28)
             VStack(alignment: .leading, spacing: 4) {
                 Text("Calc84").font(.caption.weight(.semibold))
-                    .foregroundStyle(Color(red: 0.83, green: 0.81, blue: 0.95))
+                    .foregroundStyle(Color(red: 208 / 255, green: 205 / 255, blue: 238 / 255))
                 if let math = state.calculation {
                     (Text(verbatim: math.equation + " = ") + Text(verbatim: math.answer).bold())
                         .font(.title3.weight(.medium)).minimumScaleFactor(0.7)
@@ -44,7 +44,8 @@ struct ActivityLine: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Image(systemName: "chevron.right").font(.caption.bold()).fixedSize().accessibilityHidden(true)
+            Image(systemName: "chevron.right").font(.caption.bold()).fixedSize()
+                .foregroundStyle(Color(white: 0.75)).accessibilityHidden(true)
         }
         .fontDesign(.rounded).foregroundStyle(.white).padding(.horizontal, 14)
         .frame(maxWidth: .infinity, alignment: .leading).background(Color.black)
@@ -58,7 +59,7 @@ struct CompactActivityResult: View {
         if let answer = state.compact {
             ViewThatFits(in: .horizontal) {
                 Text(verbatim: answer).font(.subheadline.weight(.semibold)).fontDesign(.rounded)
-                    .foregroundStyle(Color(red: 0.89, green: 0.86, blue: 1)).fixedSize()
+                    .foregroundStyle(Color(red: 228 / 255, green: 220 / 255, blue: 1)).fixedSize()
                 Color.clear.frame(width: 0)
             }
         }

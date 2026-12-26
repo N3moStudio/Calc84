@@ -167,22 +167,25 @@ struct BackupReviewGrid: View {
         let side: CGFloat = max(44, (size.width - CGFloat(columns - 1)) / CGFloat(columns))
         let sections = rows(columns: columns)
         let floating = !type.isAccessibilitySize && size.height >= 300
-        return ScrollView {
-            LazyVStack(alignment: .leading, spacing: 1) {
-                filters
-                if sections.isEmpty {
-                    ContentUnavailableView("No matching items", systemImage: "photo.on.rectangle",
-                        description: Text("Tap the selected filter to show all items."))
+        // Reserve the footer's full height. Thumbnails, source labels
+        // and badges should scroll to the edge of the controls, never
+        // behind them or into the Home indicator below them.
+        return VStack(spacing: 0) {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 1) {
+                    filters
+                    if sections.isEmpty {
+                        ContentUnavailableView("No matching items", systemImage: "photo.on.rectangle",
+                            description: Text("Tap the selected filter to show all items."))
+                    }
+                    ForEach(sections) { row in
+                        groupRow(row, columns: columns, side: side)
+                    }
+                    Button("Cancel Review", role: .cancel, action: cancel)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                    if !floating { dock }
                 }
-                ForEach(sections) { row in
-                    groupRow(row, columns: columns, side: side)
-                }
-                Button("Cancel Review", role: .cancel, action: cancel)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                if !floating { dock }
-            }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+            }.clipped()
             if floating { dock }
         }
     }
@@ -324,7 +327,8 @@ struct BackupReviewGrid: View {
                     }
                     Image(systemName: "checkmark").opacity(selected ? 1 : 0)
                         .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(.white).frame(width: 22, height: 22)
+                        .foregroundStyle(Calc84Palette.color(.onAccent, theme: theme))
+                        .frame(width: 22, height: 22)
                         .background(selected ? accent : Color.black.opacity(0.35), in: Circle())
                         .overlay { Circle().strokeBorder(.white, lineWidth: 1) }.shadow(radius: 1).padding(9)
                 }.clipped().contentShape(Rectangle())

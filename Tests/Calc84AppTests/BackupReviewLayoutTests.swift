@@ -77,18 +77,39 @@ final class BackupReviewLayoutTests: XCTestCase {
         window.rootViewController = host
         window.isHidden = false
         defer { window.isHidden = true; window.rootViewController = nil; batch.clear() }
-        for mode in ["default", "manual"] {
+        func scrollViews(_ view: UIView) -> [UIScrollView] {
+            let here = (view as? UIScrollView).map { [$0] } ?? []
+            return here + view.subviews.flatMap { scrollViews($0) }
+        }
+        for mode in ["default", "manual", "end"] {
             if mode == "manual" {
                 batch.setSkipping(false)
                 let pair = try XCTUnwrap(plan.matches.first { !$0.hasLocal && $0.copies.count == 2 })
                 batch.toggle(try XCTUnwrap(pair.copies.last), in: pair)
                 XCTAssertEqual(batch.selected.count, 15)
             }
+            if mode == "end" {
+                let grid = try XCTUnwrap(scrollViews(host.view).first {
+                    $0.isScrollEnabled && $0.bounds.width > 250 && $0.contentSize.height > $0.bounds.height
+                })
+                // At ordinary sizes reserve the area occupied by the real
+                // import bar. The last source label must scroll above it.
+                let gridRect = grid.convert(grid.bounds, to: window)
+                XCTAssertGreaterThan(window.bounds.maxY - gridRect.maxY - window.safeAreaInsets.bottom, 80)
+                let bottom = grid.contentSize.height - grid.bounds.height + grid.adjustedContentInset.bottom
+                grid.setContentOffset(CGPoint(x: 0, y: bottom), animated: false)
+                try await Task.sleep(for: .milliseconds(400))
+                // Lazy rows can update the estimate as their thumbnails arrive.
+                let end = grid.contentSize.height - grid.bounds.height + grid.adjustedContentInset.bottom
+                grid.setContentOffset(CGPoint(x: 0, y: end), animated: false)
+                XCTAssertTrue(grid.contentOffset.y > 0)
+                XCTAssertEqual(batch.selected.count, 15)
+            }
             try await Task.sleep(nanoseconds: 1_200_000_000)
             host.view.layoutIfNeeded()
             XCTAssertGreaterThan(window.bounds.width, 250)
             let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
-                _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
             }
             let attachment = XCTAttachment(image: image)
             attachment.name = "review-bloom-" + mode
