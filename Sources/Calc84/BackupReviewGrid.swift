@@ -313,6 +313,7 @@ struct BackupReviewGrid: View {
         let media = movie || kind?.conforms(to: .image) == true
         let concealed = group.concealedInOverview
         let label = concealed ? (movie ? "Hidden video" : "Hidden photo") : copy.item.overviewName
+        let showFavorite = !concealed && group.copies.count == 1 && copy.item.favorite == true
         let height = side / 0.62
         return VStack(alignment: .center, spacing: 0) {
             Button { batch.toggle(copy, in: group) } label: {
@@ -330,9 +331,10 @@ struct BackupReviewGrid: View {
                         Text(duration(copy.item.duration)).font(.caption.bold()).foregroundStyle(.white)
                             .shadow(radius: 2).padding(6).frame(width: side, height: height, alignment: .bottomLeading)
                     }
-                    if !concealed && group.copies.count == 1 && copy.item.favorite == true {
+                    if showFavorite {
                         Image(systemName: "heart.fill").font(.subheadline).foregroundStyle(.white)
-                            .shadow(radius: 2).padding(7).frame(width: side, height: height, alignment: .topLeading)
+                            .padding(5).background(Color(white: 0.18), in: Circle())
+                            .padding(4).frame(width: side, height: height, alignment: .topLeading)
                     }
                     Image(systemName: "checkmark").opacity(selected ? 1 : 0)
                         .font(.system(size: 12, weight: .bold))
@@ -342,7 +344,7 @@ struct BackupReviewGrid: View {
                         .overlay { Circle().strokeBorder(.white, lineWidth: 1) }.shadow(radius: 1).padding(9)
                 }.clipped().contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(locked)
-                .accessibilityLabel("\(label), \(source)")
+                .accessibilityLabel(showFavorite ? "\(label), Favorite, \(source)" : "\(label), \(source)")
                 .accessibilityValue(copy.local ? "Kept" : selected ? "Selected" : "Not selected")
             Text(source).fontWeight(selected ? .bold : .medium).foregroundStyle(copy.local ? accent : ink)
                 .frame(minHeight: 26).multilineTextAlignment(.center)

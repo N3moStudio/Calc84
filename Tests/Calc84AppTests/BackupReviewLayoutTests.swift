@@ -30,6 +30,35 @@ final class BackupReviewLayoutTests: XCTestCase {
         }
     }
 
+    private func thumbnailsRendered(in image: UIImage) -> Bool {
+        // Sample every four points anywhere in the window. Each fixture has
+        // a yellow sun, including the dimmed copies in duplicate groups.
+        let width = Int(image.size.width / 4), height = Int(image.size.height / 4)
+        guard let bitmap = image.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                  bytesPerRow: width * 4, space: space,
+                  bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return false }
+        context.draw(bitmap, in: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+        return withExtendedLifetime(context) {
+            guard let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return false }
+            var yellow = 0
+            for x in 0..<width {
+                var blank = 0
+                for y in 0..<height {
+                    let i = (y * width + x) * 4
+                    let r = pixels[i], g = pixels[i + 1], b = pixels[i + 2]
+                    if r > 235 && g > 165 && b < 180 { yellow += 1 }
+                    // An unloaded Bloom tile leaves a near-white strip much
+                    // taller than a toolbar button. Reject partial loads too.
+                    blank = min(r, g, b) > 242 ? blank + 1 : 0
+                    if blank >= 16 { return false }
+                }
+            }
+            return yellow > width * height / 200
+        }
+    }
+
     func testReviewWithRealEncryptedThumbnailsAndDuplicateSelection() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -105,16 +134,24 @@ final class BackupReviewLayoutTests: XCTestCase {
                 XCTAssertTrue(grid.contentOffset.y > 0)
                 XCTAssertEqual(batch.selected.count, 15)
             }
-            try await Task.sleep(nanoseconds: 1_200_000_000)
-            host.view.layoutIfNeeded()
             XCTAssertGreaterThan(window.bounds.width, 250)
-            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
-                XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
-            }
+            let renderer = UIGraphicsImageRenderer(bounds: window.bounds)
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            var image: UIImage
+            var ready: Bool
+            repeat {
+                try await Task.sleep(for: .milliseconds(100))
+                host.view.layoutIfNeeded()
+                image = renderer.image { _ in
+                    XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
+                }
+                ready = thumbnailsRendered(in: image)
+            } while !ready && ContinuousClock.now < deadline
             let attachment = XCTAttachment(image: image)
             attachment.name = "review-bloom-" + mode
             attachment.lifetime = .keepAlways
             add(attachment)
+            XCTAssertTrue(ready, "Synthetic thumbnails did not finish rendering in \(mode)")
         }
     }
 }
