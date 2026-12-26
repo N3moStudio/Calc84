@@ -440,6 +440,15 @@ struct CalculatorView: View {
         UIAccessibility.post(notification: .announcement, argument: copyMessage)
     }
 
+    // A scroll view or ViewThatFits can expose a separate static text element
+    // even when the display itself already reports a masked value. Apply the
+    // label to the text that draws each copy, including the previous expression.
+    private func readoutText(_ value: String, size: CGFloat) -> some View {
+        Text(verbatim: value)
+            .font(.system(size: size, design: .rounded)).fixedSize()
+            .accessibilityLabel(concealReadout ? Text("Number entered") : Text(verbatim: value))
+    }
+
     private func calculatorDisplay(width: CGFloat, compact: Bool, landscape: Bool) -> some View {
         let previous = (didEvaluate || calculationError != nil) && expression != displayValue ? expression : ""
         let typeSize: CGFloat = scientific ? (compact ? 42 : 48) : 50
@@ -449,7 +458,7 @@ struct CalculatorView: View {
         return VStack(alignment: .trailing, spacing: landscape || compact ? 2 : 5) {
             if !previous.isEmpty && !(landscape && compact) {
                 ScrollView(.horizontal) {
-                    Text(verbatim: previous).font(.system(size: subSize, design: .rounded)).monospacedDigit().fixedSize()
+                    readoutText(previous, size: subSize).monospacedDigit()
                         .foregroundStyle(contrast == .increased ? ink : Calc84Palette.color(.muted, theme: theme))
                         .frame(minWidth: width, alignment: .trailing)
                 }.defaultScrollAnchor(.trailing).fixedSize(horizontal: false, vertical: true)
@@ -475,11 +484,11 @@ struct CalculatorView: View {
                     .frame(width: width, height: ceil(font.lineHeight) + 2)
             } else {
                 ViewThatFits(in: .horizontal) {
-                    Text(verbatim: displayValue).font(.system(size: displaySize, design: .rounded)).fixedSize()
+                    readoutText(displayValue, size: displaySize)
                     ScrollViewReader { reader in
                         ScrollView(.horizontal) {
                             HStack(spacing: 0) {
-                                Text(verbatim: displayValue).font(.system(size: smallSize, design: .rounded)).fixedSize()
+                                readoutText(displayValue, size: smallSize)
                                 Color.clear.frame(width: 1).id("resultEnd")
                             }
                         }.defaultScrollAnchor(.trailing)
@@ -948,6 +957,10 @@ private struct CalculatorEntryView: UIViewRepresentable {
         let sizeChanged = view.textContainer.size != containerSize
         if sizeChanged { view.textContainer.size = containerSize }
 
+        // The editable UIKit view participates in native selection. Its
+        // default accessibility value is the unmodified text.
+        view.accessibilityValue = CalculatorReadoutPrivacy.concealsEntry(expression)
+            ? String(localized: "Number entered") : nil
         let textChanged = view.text != expression
         if textChanged {
             coordinator.preserveNumberSelection = false
