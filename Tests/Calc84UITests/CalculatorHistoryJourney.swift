@@ -2,7 +2,11 @@ import XCTest
 
 extension Calc84UITests {
     func testCalculatorHistoryCopyButtonLeavesTheEntryAndHistoryIntact() {
+        // The medium detent is a portrait, standard text-size assertion.
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"]
         app.launch()
+        XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 15))
+        XCTAssertLessThan(app.frame.width, app.frame.height)
         enter("9"); tap("Multiply"); tap("4"); tap("Equals")
         enter("81"); tap("History")
         let copy = app.buttons["history.copy"].firstMatch
@@ -21,7 +25,10 @@ extension Calc84UITests {
         XCTAssertGreaterThanOrEqual(result.frame.height, 43.9)
         XCTAssertEqual(equation.value as? String, "9×4 = 36")
         let bar = app.navigationBars["History"].firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        print("QA_HISTORY \(Int(app.frame.width))x\(Int(app.frame.height)) top=\(Int(bar.frame.minY))")
         XCTAssertGreaterThan(bar.frame.minY, app.frame.height * 0.32)
+        XCTAssertLessThan(bar.frame.minY, app.frame.height * 0.65)
         equation.tap()
         XCTAssertTrue(copy.isHittable)
         copy.tap()

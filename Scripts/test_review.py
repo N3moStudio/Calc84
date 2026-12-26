@@ -141,6 +141,10 @@ class ReviewTests(unittest.TestCase):
             self.assertFalse(hasattr(Review, phase))
         data = dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-2', activityExtension=True, runs={'journey': 1})
         validate_candidate_phase(data, 'journey')
+        for status in ('disabled', 'unverified', None):
+            with self.assertRaisesRegex(ValueError, 'Transparency'):
+                validate_candidate_phase(dict(data, reduceTransparency=status), 'setup')
+        validate_candidate_phase(dict(data, reduceTransparency='enabled'), 'setup')
         for key, value in [('activityExtension', False), ('runtime', 'other'), ('runs', {})]:
             with self.assertRaises(ValueError):
                 validate_candidate_phase(dict(data, **{key: value}), 'journey')

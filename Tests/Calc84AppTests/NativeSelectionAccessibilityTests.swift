@@ -26,6 +26,8 @@ final class NativeSelectionAccessibilityTests: XCTestCase {
                           "Runs in the dedicated Reduce Motion configuration.")
         // A preference write alone does not prove UIKit has applied it.
         print(UIAccessibility.isReduceTransparencyEnabled ? "QA_OPAQUE_ACTIVE" : "QA_OPAQUE_INACTIVE")
+        XCTAssertTrue(UIAccessibility.isReduceTransparencyEnabled,
+                      "UIKit must confirm the opaque fallback before approving these captures.")
         XCTAssertTrue(UIAccessibility.isReduceMotionEnabled,
                       "Enable Reduce Motion on the simulator before running the native tab journey.")
     }

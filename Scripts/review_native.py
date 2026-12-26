@@ -152,6 +152,7 @@ class Review:
         env = dict(os.environ)
         if motion:
             env['TEST_RUNNER_CALC84_MOTION_QA'] = '1'
+            env['TEST_RUNNER_CALC84_REVIEW_DEVICE'] = self.device
         print('Running', name, flush=True)
         logfile = self.path / (name + '.log')
         with logfile.open('wb') as stream:
@@ -169,7 +170,9 @@ class Review:
             print(rotation, flush=True)
         for raster in re.findall(r'QA_RASTER \d{2,5}x\d{2,5} orientation=\d window=\d{2,4}x\d{2,4}', log):
             print(raster, flush=True)
-        if motion:
+        for sheet in re.findall(r'QA_HISTORY \d{2,4}x\d{2,4} top=\d{1,4}', log):
+            print(sheet, flush=True)
+        if motion and 'QA_OPAQUE_' in log:
             self.report['reduceTransparency'] = ('enabled' if 'QA_OPAQUE_ACTIVE' in log else
                                                  'disabled' if 'QA_OPAQUE_INACTIVE' in log else 'unverified')
         for marker in ('QA_RETURN_LOCKED', 'QA_RETURN_REVIEW', 'QA_PICKER_LOCKED',
@@ -435,15 +438,17 @@ class Review:
         boot(self.device)
         simctl('spawn', self.device, 'defaults', 'write', 'com.apple.Accessibility',
                'ReduceMotionEnabled', '-bool', 'true')
-        simctl('spawn', self.device, 'defaults', 'write', 'com.apple.Accessibility',
-               'ReduceTransparencyEnabled', '-bool', 'true')
         simctl('shutdown', self.device)
         boot(self.device)
         require(simctl('spawn', self.device, 'defaults', 'read', 'com.apple.Accessibility',
                        'ReduceMotionEnabled') == '1', 'Motion preference was not retained')
         accessibility = {m for m in expected(APP) if '/NativeSelectionAccessibilityTests/' in m}
         require(accessibility, 'Missing UIKit motion check')
-        result = self.xcode('motion', accessibility | {MOTION}, motion=True)
+        # Configure the real simulator switch in the UI journey, then verify
+        # both effective flags inside the app host in a fresh process.
+        result = self.xcode('motion', {MOTION}, motion=True)
+        self.xcode('motion-flags', accessibility, motion=True)
+        require(self.report.get('reduceTransparency') == 'enabled', 'Missing UIKit transparency evidence')
         folder = self.path / 'navigation-raw'
         subprocess.run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', result,
                         '--output-path', folder], stdout=subprocess.DEVNULL, check=True)
@@ -534,6 +539,8 @@ def validate_candidate_phase(data, phase):
     runtime = '26-5' if phase == 'devices' else '26-2'
     require(data['runtime'] == 'com.apple.CoreSimulator.SimRuntime.iOS-' + runtime and
             data.get('activityExtension') is True and data['runs'], 'Wrong runtime, missing widget or empty phase')
+    if phase == 'setup':
+        require(data.get('reduceTransparency') == 'enabled', 'Reduce Transparency was not active')
     if phase == 'appearance':
         for mode in ('light', 'dark'):
             require(set(data['extraScreens']['palette-' + mode]) == {'review-' + name for name in PALETTE}, 'Incomplete palette evidence')
