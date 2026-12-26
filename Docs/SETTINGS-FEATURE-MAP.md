@@ -51,6 +51,7 @@ device before approving layout. Source checks alone do not verify those states.
 | Settings | Storage Optimizer | Review exact duplicates, potential savings and provider storage forecasts. No automatic removal. |
 | Backups | Transfer to iPhone | Send an encrypted portable archive with AirDrop. The recovery key travels separately. |
 | Backups → Backup Status | Backup health and Require Cloud Backup Before Deletion | Per-item coverage. The optional deletion check uses the local preference requireCloudCopyBeforePhotoDeletion and starts off. |
+| Cloud Copies → How Cloud Copies Work | Matching page titles and a separate explanation for each upload mode | Photo Lock and Never Upload continue to block new transfers. Saved remote copies remain in place. |
 | Cloud Copies → Approved account | Test Connection | Confirm the account before testing an isolated encrypted sample. |
 | Cloud Copies → Restore Items or Test Recovery | Choose Items to Restore | Authenticate a snapshot, then choose items or albums to import into the open library. |
 

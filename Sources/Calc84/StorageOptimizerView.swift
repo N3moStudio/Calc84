@@ -30,7 +30,7 @@ struct StorageOptimizerView: View {
                     let policy = vault.cloudPreferences[provider]
                     let forecast = CloudStorageForecast(items: vault.items, report: report, policy: policy,
                                                         receipt: cloud.receipt(for: provider), libraryID: cloud.libraryID)
-                    ProviderForecast(provider: provider, forecast: forecast,
+                    ProviderForecast(provider: provider, forecast: forecast, emptyLibrary: vault.items.isEmpty,
                                      automatic: policy.mode == .automatic,
                                      approved: cloud.backupConnections.contains(provider))
                 }
@@ -76,6 +76,7 @@ struct StorageOptimizerView: View {
 private struct ProviderForecast: View {
     let provider: CloudProvider
     let forecast: CloudStorageForecast
+    let emptyLibrary: Bool
     let automatic: Bool
     let approved: Bool
     @State private var freeGB = ""
@@ -89,8 +90,12 @@ private struct ProviderForecast: View {
             }
             if forecast.missingCount > 0 {
                 Text("Couldn’t measure all selected files. Check the library before relying on a forecast.")
+            } else if emptyLibrary {
+                Text("Add photos or files to your library to estimate storage.")
             } else if forecast.eligibleCount == 0 {
-                Text("No eligible items. Choose items under Cloud Copies to estimate storage.")
+                Text(automatic
+                     ? "No eligible items. Review your settings for \(provider.title) under Cloud Copies."
+                     : "No eligible items. In Cloud Copies, open \(provider.title) and tap Choose Items.")
             } else {
                 LabeledContent("Outside last backup", value: storageSize(forecast.pendingBytes))
                 LabeledContent("Imported in 30 days", value: storageSize(forecast.recentBytes))

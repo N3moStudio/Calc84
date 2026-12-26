@@ -17,9 +17,9 @@ struct AboutView: View {
                 NavigationLink {
                     ThemedList {
                         Section {
-                            Text("To open your library, enter your calculator code and hold =.")
+                            Text("Enter your calculator code and hold Equals to open your library.")
                             Text("Before updating or removing Calc84, save a backup outside the app. Use Check a Backup to verify the file and key. Keep them in separate safe places.")
-                            Text("On a fresh install, tap AC and hold =. For a file, turn on Start from Existing Backups. For MEGA or Koofr, tap Restore from Cloud.")
+                            Text("On a fresh install, tap AC and hold Equals. For a file, turn on Start from Existing Backups. For MEGA or Koofr, tap Restore from Cloud.")
                             Text("Use the recovery key or original password for that backup. You can still open older backup formats.")
                         }
                     }

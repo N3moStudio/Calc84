@@ -25,7 +25,7 @@ struct CloudPolicySection: View {
             }
             Text("\(policy.itemIDs(in: vault.items).count) eligible items").foregroundStyle(Calc84Palette.color(.muted))
         } header: { Text("What goes to " + provider.title) } footer: {
-            Text("Manual: choose items, then tap Back Up. Automatic: back up all eligible items after changes while open and unlocked. Photo Lock and Never Upload override either mode. Blocks apply to these library items, not separate copies imported later. Recently Deleted is excluded. Older cloud backups are not erased. Files backups still contain the full library.")
+            Text("In Manual selection, choose items and tap Back Up to \(provider.title). Automatic mode backs up all eligible items after changes while Calc84 is open and unlocked. Photo Lock and Never Upload block new uploads in either mode. Separately imported copies have their own settings. Recently Deleted is excluded. Older cloud backups are not erased. Files backups still contain the full library.")
         }.disabled(vault.busy)
     }
 }

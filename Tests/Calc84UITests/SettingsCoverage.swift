@@ -16,6 +16,10 @@ extension Calc84UITests {
                     XCTFail("Replacement form must be closed before capture")
                     return
                 }
+                if name == "optimizer" {
+                    let estimate = app.staticTexts["Add photos or files to your library to estimate storage."].firstMatch
+                    XCTAssertTrue(estimate.waitForExistence(timeout: 10))
+                }
                 XCTAssertNoThrow(try captureCalculator(name))
             }
         }
@@ -27,7 +31,7 @@ extension Calc84UITests {
         visit("Recovery Key", capture: "key-guide"); back()
         visit("Restore after reinstalling", title: "Restore Your Library", capture: "restore-guide"); back()
         back(); back()
-        visit("Cloud Copies", title: "Cloud Backup", capture: "copies")
+        visit("Cloud Copies", capture: "copies")
         for provider in ["MEGA","Koofr"] {
             let destination = app.buttons["cloud.service." + provider]
             reveal(destination)
@@ -36,7 +40,12 @@ extension Calc84UITests {
             XCTAssertTrue(app.textFields["Email"].exists)
             back()
         }
-        visit("How Cloud Copies Work", title: "Cloud Copies", capture: "cloud-guide"); back()
+        visit("How Cloud Copies Work", capture: "cloud-guide")
+        for start in ["In Manual selection", "Automatic mode", "Photo Lock and Never Upload"] {
+            let explanation = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch
+            XCTAssertTrue(explanation.waitForExistence(timeout: 5))
+        }
+        back()
         back()
         visit("Privacy & Access", capture: "access")
         visit("Photo Indexing", capture: "indexing"); back()

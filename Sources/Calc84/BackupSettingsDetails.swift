@@ -219,12 +219,13 @@ private struct RestoreLibraryHelpView: View {
         ThemedList {
             Section("Restore your library") {
                 Text("1. Before deleting anything, save a backup outside the app and test that exact file. Wait for your Files provider to finish uploading.")
-                Text("2. In a fresh installation, clear the calculator and hold =. Choose Start from Existing Backups, then choose your backup in Files.")
-                Text("3. Select the backup file, enter its recovery key, and tap Add Backup to Setup. Save and confirm the new recovery key, choose a calculator code, then create the library.")
-                Text("4. Check photos, videos, and dates. Reconnect your backup folder if you used one.")
+                Text("2. On a fresh install, tap AC and hold Equals. Turn on Start from Existing Backups and tap Choose Backup File.")
+                Text("3. Select your file. Enter its recovery key or original password and tap Add Backup to Setup.")
+                Text("4. Save and confirm your new recovery key. Choose a calculator code and tap Create Library from Backups.")
+                Text("5. Check your photos, videos and dates. Reconnect your backup folder if you used one.")
             }
             Section("Updates and keys") {
-                Text("A normal update using the same app identity or LiveContainer data container should retain your library. Make a verified backup first; do not uninstall just to update.")
+                Text("A normal update using the same app identity or LiveContainer data container should retain your library. Verify a backup first. Keep the app installed when updating.")
                 Text("Every new library gets a new key, even when it starts from the same photos in an old backup. Old archives keep their original keys. Adding more backups later keeps the current library’s key.")
             }
         }.navigationTitle("Restore Your Library").navigationBarTitleDisplayMode(.inline)
