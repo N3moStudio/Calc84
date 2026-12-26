@@ -191,6 +191,15 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Incomplete'):
                 validate_candidate_phase(data, phase)
 
+    def test_focus_preserves_privacy_checks_and_adjacent_regressions(self):
+        from review_native import privacy_cases
+        app, ui = privacy_cases()
+        self.assertTrue({SEED, PROBE, HEAVY}.isdisjoint(app))
+        self.assertEqual(len(app), 10)
+        self.assertTrue(any('testHiddenPreview' in m for m in ui))
+        self.assertTrue(any('testCalculatorEquals' in m for m in ui))
+        self.assertTrue(any('testStudioAccessibilityLayout' in m for m in ui))
+
     def test_review_grid_includes_its_last_scroll_position(self):
         from review_native import BACKUP_SCREENS
         self.assertEqual(BACKUP_SCREENS, ['bloom-default', 'bloom-manual', 'bloom-end'])

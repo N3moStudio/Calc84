@@ -129,6 +129,26 @@ WALK_METHODS = {f'{UI}/{UI}/{method}' for method in WALKS}
 WALK_SCREENS = {state for _, names in WALKS.values() for state in names}
 
 
+def privacy_cases():
+    app = {
+        APP + '/BackupPresentationTests/testCommittedChangeAtLockInvalidatesFilesCoverageWithoutRestoringPrivateUI',
+        APP + '/BackupPresentationTests/testLockKeepsOperationOwnedUntilDrainThenAllowsNextOwner',
+        APP + '/BackupPresentationTests/testExportCompletionCleansOnlyItsOwnedFolderOnce',
+        APP + '/DeviceAccessTests/testReplacementRejectsWrongCodeAndDestinationInsideApp',
+        APP + '/LibraryContentStoreTests/testAlbumEditorHidesTagsAndMembershipsForMixedAndHiddenSelections',
+        APP + '/LibraryContentStoreTests/testAlbumEditorCanOrganizeTheEntireMixedSelectionWithoutUnhiding',
+        APP + '/MemoryGridTests/testHiddenPreviewRejectsCachedPixelsTransitionAndStaleResults',
+        APP + '/PhotosRestoreTests/testPhotoSubmissionRechecksSessionAndItemAfterMetadata',
+        APP + '/PhotosRestoreTests/testPhotoSubmissionKeepsAnAlreadySubmittedSave',
+        APP + '/PhotosRestoreTests/testPendingExportCleansOnlyUnclaimedFolders',
+    }
+    ui = {UI + '/' + UI + '/' + name for name in (
+        'testCalculatorEqualsDistinguishesEvaluationFromFreshSetup', 'testStudioSizeThemesAndRelaunch',
+        'testStudioAccessibilityLayout', 'testHiddenPreviewConsentEndsAtLock')}
+    require(app <= expected(APP) and ui <= expected(UI), 'Missing privacy checks')
+    return app, ui
+
+
 def setup_cases(phase):
     remaining = expected(UI) - {REVIEW, REVIEW_WIDE, JOURNEY, PHOTO, MOTION}
     if os.getenv('CALC84_SPLIT_QA') != '1':
@@ -596,6 +616,22 @@ class Review:
         validate_components(self.report)
         verify_screens(OUT / 'screens', self.report)
 
+    def privacy(self):
+        app, ui = privacy_cases()
+        failed = []
+        try:
+            self.activity()
+        except GROUP_ERRORS:
+            failed.append('components')
+        try:
+            self.xcode('privacy', app)
+        except GROUP_ERRORS:
+            failed.append('privacy')
+        simctl('shutdown', self.device)
+        failed.extend(self.independent_ui(ui))
+        require(not failed, 'Failed privacy checks ' + ', '.join(failed))
+        verify_screens(OUT / 'screens', self.report)
+
     def walkthrough(self):
         failed = self.independent_ui(setup_cases(self.phase))
         require(not failed, 'Failed walkthroughs ' + ', '.join(failed))
@@ -791,7 +827,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()
