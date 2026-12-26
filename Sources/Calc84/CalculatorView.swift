@@ -300,6 +300,9 @@ struct CalculatorView: View {
                     .frame(minHeight: size.height)
                 }
                 .frame(width: columnWidth, height: size.height)
+                // Let the glass toolbar cast its shadow past the column.
+                // Long expressions still clip in their own horizontal scrollers.
+                .scrollClipDisabled()
                 .scrollBounceBehavior(.basedOnSize)
                 numberPad(width: padWidth, height: side, spacing: 7)
                     .frame(width: padWidth).padding(.bottom, 10)

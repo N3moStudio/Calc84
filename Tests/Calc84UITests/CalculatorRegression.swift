@@ -77,7 +77,8 @@ extension Calc84UITests {
             XCTAssertGreaterThanOrEqual(button.frame.width, 43.9, key)
         }
         try captureCalculator("basic-wide")
-        XCTAssertLessThan(calculatorReadout.frame.midX, app.buttons["1"].frame.minX)
+        XCTAssertLessThan(app.buttons["Calculator mode"].frame.maxX, app.buttons["Delete last character"].frame.minX)
+        XCTAssertLessThan(calculatorReadout.frame.maxX, app.buttons["1"].frame.minX)
         XCTAssertEqual(calculatorReadout.value as? String, "5")
         tap("Multiply"); tap("4"); tap("Equals")
         XCTAssertEqual(calculatorReadout.value as? String, "20")
