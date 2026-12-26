@@ -128,9 +128,20 @@ jobs:
           pattern: Candidate-${{ github.run_id }}-${{ github.sha }}-*
           path: .build/phases
           merge-multiple: true
-      - name: Check all current phases, test methods and image digests
+      - name: Check current-app coverage, image digests and the four backup screens
         run: |
           python3 Scripts/review_native.py --collect .build/phases
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path('.build/review/native-review.json').read_text())
+          for group, states in {
+              'backup-resume': {'review-resume-backup'},
+              'backup-route': {'review-overlap-library', 'review-overlap-complete', 'review-overlap-review'},
+          }.items():
+              if set(report['extraScreens'].get(group, {})) != states:
+                  raise SystemExit('Missing ' + group + ' screenshots')
+          PY
           python3 Scripts/review_gallery.py .build/phases/screens .build/review/native-review.json "$RUNNER_TEMP/Calc84-Comparison"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
