@@ -1,46 +1,74 @@
 import XCTest
 
 extension Calc84UITests {
-    func testCalculatorHistoryCopyButtonLeavesTheEntryAndHistoryIntact() {
+    func testCalculatorHistoryCopyButtonLeavesTheEntryAndHistoryIntact() throws {
         // The medium detent is a portrait, standard text-size assertion.
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"]
-        app.launch()
-        XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 15))
-        XCTAssertLessThan(app.frame.width, app.frame.height)
+        launchBasicPortrait()
+        let window = app.windows.firstMatch
+        let portrait = window.frame
+        XCTAssertLessThan(portrait.width, portrait.height)
+        let display = app.descendants(matching: .any).matching(identifier: "Calculator display").firstMatch
         enter("9"); tap("Multiply"); tap("4"); tap("Equals")
-        enter("81"); tap("History")
+        XCTAssertEqual(display.value as? String, "36")
+        enter("81")
+        XCTAssertEqual(display.value as? String, "81")
+        tap("History")
+        let bar = app.navigationBars["History"].firstMatch
         let copy = app.buttons["history.copy"].firstMatch
+        let equation = app.buttons["history.equation"].firstMatch
+        let result = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "9×4")).firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
         XCTAssertTrue(copy.waitForExistence(timeout: 8))
+        XCTAssertTrue(equation.waitForExistence(timeout: 5))
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        // The floating sheet can still be scaling after its controls appear.
+        // Wait for stationary frames independently of the expected detent.
+        let deadline = ProcessInfo.processInfo.systemUptime + 6
+        var previous = [CGRect]()
+        var settled = false
+        repeat {
+            let frames = [window.frame, bar.frame, result.frame, equation.frame, copy.frame]
+            if frames == previous, window.frame == portrait, copy.isHittable, equation.isHittable {
+                settled = true
+                break
+            }
+            previous = frames
+            Thread.sleep(forTimeInterval: 0.25)
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        let top = bar.frame.minY - portrait.minY
+        print("QA_HISTORY \(Int(portrait.width))x\(Int(portrait.height)) top=\(Int(top))")
+        XCTAssertTrue(settled, "History did not settle in the portrait calculator window")
+        XCTAssertEqual(window.frame, portrait)
         XCTAssertTrue(copy.isHittable)
         XCTAssertGreaterThanOrEqual(copy.frame.height, 43.9)
         XCTAssertGreaterThanOrEqual(copy.frame.width, 43.9)
         XCTAssertEqual(copy.value as? String, "36")
-        let equation = app.buttons["history.equation"].firstMatch
-        XCTAssertTrue(equation.waitForExistence(timeout: 5))
         XCTAssertTrue(equation.isHittable)
         XCTAssertGreaterThanOrEqual(equation.frame.height, 43.9)
         XCTAssertGreaterThanOrEqual(equation.frame.width, 43.9)
-        let result = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "9×4")).firstMatch
         XCTAssertTrue(result.isHittable)
         XCTAssertGreaterThanOrEqual(result.frame.height, 43.9)
         XCTAssertEqual(equation.value as? String, "9×4 = 36")
-        let bar = app.navigationBars["History"].firstMatch
-        XCTAssertTrue(bar.waitForExistence(timeout: 5))
-        print("QA_HISTORY \(Int(app.frame.width))x\(Int(app.frame.height)) top=\(Int(bar.frame.minY))")
-        XCTAssertGreaterThan(bar.frame.minY, app.frame.height * 0.32)
-        XCTAssertLessThan(bar.frame.minY, app.frame.height * 0.65)
+        XCTAssertEqual(app.buttons.matching(identifier: "history.equation").count, 1)
+        try captureCalculator("history")
+        XCTAssertGreaterThan(top, portrait.height * 0.32)
+        XCTAssertLessThan(top, portrait.height * 0.65)
         equation.tap()
         XCTAssertTrue(copy.isHittable)
+        XCTAssertEqual(copy.value as? String, "36")
         copy.tap()
         XCTAssertTrue(app.navigationBars["History"].isHittable)
         XCTAssertTrue(copy.exists)
+        XCTAssertEqual(equation.value as? String, "9×4 = 36")
         tap("Done")
-        let display = app.descendants(matching: .any).matching(identifier: "Calculator display").firstMatch
+        XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(display.waitForExistence(timeout: 5))
         XCTAssertEqual(display.value as? String, "81")
     }
 
     func testCalculatorBasicAndScientificKeySizes() {
-        app.launch()
+        launchBasicPortrait()
         let one = app.buttons["1"].firstMatch
         let two = app.buttons["2"].firstMatch
         let delete = app.buttons["Delete last character"].firstMatch
@@ -89,7 +117,7 @@ extension Calc84UITests {
     }
 
     func testCalculatorHistoryClearRequiresConfirmationAndPreservesCurrentEntry() {
-        app.launch()
+        launchBasicPortrait()
         tap("7"); tap("Add"); tap("6"); tap("Equals")
         enter("42")
         tap("History")

@@ -41,8 +41,7 @@ extension Calc84UITests {
             let pixels = CGSize(width: raw.width, height: raw.height)
             guard let scale = ReviewGeometry.scale(window: window.size, pixels: pixels,
                                                   quarterTurn: quarterTurn, wide: wide),
-                  image.size.width * image.scale == window.width * CGFloat(scale),
-                  image.size.height * image.scale == window.height * CGFloat(scale),
+                  CGFloat(scale) == UIScreen.main.scale,
                   app.windows.firstMatch.frame == window, app.state == .runningForeground else {
                 print("QA_RASTER \(raw.width)x\(raw.height) orientation=\(image.imageOrientation.rawValue) window=\(Int(window.width))x\(Int(window.height))")
                 continue
@@ -57,10 +56,16 @@ extension Calc84UITests {
                 let format = UIGraphicsImageRendererFormat()
                 format.scale = 1
                 let size = CGSize(width: raw.height, height: raw.width)
+                let oriented = UIImage(cgImage: raw, scale: 1, orientation: image.imageOrientation)
                 let upright = UIGraphicsImageRenderer(size: size, format: format).image { _ in
-                    image.draw(in: CGRect(origin: .zero, size: size))
+                    oriented.draw(at: .zero)
                 }
+                guard let output = upright.cgImage, upright.imageOrientation == .up,
+                      output.width == raw.height, output.height == raw.width else { break }
                 attachment = XCTAttachment(image: upright, quality: .original)
+            }
+            if wide {
+                print("QA_RASTER \(raw.width)x\(raw.height) orientation=\(image.imageOrientation.rawValue) window=\(Int(window.width))x\(Int(window.height))")
             }
             print("QA_SCREEN \(state) \(Int(window.width)) \(Int(window.height)) \(scale)")
             attachment.name = "review-" + state

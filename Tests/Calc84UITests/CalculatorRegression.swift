@@ -60,7 +60,7 @@ extension Calc84UITests {
     }
 
     func testCalculatorChainsAcrossRotation() throws {
-        app.launch()
+        launchBasicPortrait()
         enter("2"); tap("Add"); tap("3"); tap("Equals")
         XCTAssertEqual(calculatorReadout.value as? String, "5")
         try captureCalculator("basic-tall")
@@ -89,7 +89,7 @@ extension Calc84UITests {
     }
 
     func testCalculatorScientificFunctionsAndLandscape() throws {
-        app.launch()
+        launchBasicPortrait()
         tap("Calculator mode"); tap("Scientific Calculator")
         let device = XCUIDevice.shared
         defer { device.orientation = .portrait }

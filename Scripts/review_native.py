@@ -76,6 +76,15 @@ def export_screens(folder, target, approved=SCREEN_NAMES, *, display=None):
 
 
 DEVICE_SCREENS = ['basic-tall', 'basic-wide', 'science-tall', 'science-wide']
+# A focused pass is separate from the complete native acceptance phases.
+ROTATION_METHODS = {UI + '/' + UI + '/' + method for method in (
+    'testCalculatorBasicAndScientificKeySizes',
+    'testCalculatorChainsAcrossRotation',
+    'testCalculatorHistoryClearRequiresConfirmationAndPreservesCurrentEntry',
+    'testCalculatorHistoryCopyButtonLeavesTheEntryAndHistoryIntact',
+    'testCalculatorScientificFunctionsAndLandscape',
+    'testReviewWideScientific')}
+ROTATION_SCREENS = [*DEVICE_SCREENS, 'scientific', 'scientific-wide', 'history']
 PALETTE = ['palette-' + name for name in
            'bloom glacier alpine afterhours ion ember porcelain blueprint sand petal'.split()] + ['history']
 
@@ -169,8 +178,10 @@ class Review:
             self.report.setdefault('rotation', {}).setdefault(name, []).append(rotation)
             print(rotation, flush=True)
         for raster in re.findall(r'QA_RASTER \d{2,5}x\d{2,5} orientation=\d window=\d{2,4}x\d{2,4}', log):
+            self.report.setdefault('raster', {}).setdefault(name, []).append(raster)
             print(raster, flush=True)
         for sheet in re.findall(r'QA_HISTORY \d{2,4}x\d{2,4} top=\d{1,4}', log):
+            self.report.setdefault('history', {})[name] = sheet
             print(sheet, flush=True)
         if motion and 'QA_OPAQUE_' in log:
             self.report['reduceTransparency'] = ('enabled' if 'QA_OPAQUE_ACTIVE' in log else
@@ -269,6 +280,8 @@ class Review:
         approved = set()
         if re.fullmatch(r'[AB]-(light|dark)(-reboot)?', name):
             approved = SCREEN_NAMES | {'review-scientific', 'review-scientific-wide'}
+        elif name == 'rotation':
+            approved = {'review-' + state for state in ROTATION_SCREENS}
         elif name in ('compact', 'large', 'tablet'):
             approved = {'review-' + state for state in DEVICE_SCREENS}
         elif name == 'testDoubleEqualsBlocksAcrossLaunchAndNeverAuthenticates':
@@ -286,7 +299,8 @@ class Review:
         try:
             subprocess.run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', result,
                             '--output-path', folder], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-            hashes = export_screens(folder, OUT / 'screens' / group, approved)
+            hashes = export_screens(folder, OUT / 'screens' / group, approved,
+                                    display=self.report.get('display', {}).get(name, {}))
         except (ValueError, OSError, subprocess.CalledProcessError):
             shutil.rmtree(OUT / 'screens' / group, ignore_errors=True)
             return
@@ -489,6 +503,13 @@ class Review:
         self.report['loopback'] = True
         self.report['passed'].append(PROBE)
 
+    def rotation(self):
+        require(ROTATION_METHODS <= expected(UI), 'Missing focused calculator tests')
+        result = self.xcode('rotation', ROTATION_METHODS)
+        self.record_extra('rotation', result, ROTATION_SCREENS)
+        check_rotation(self.report)
+        verify_screens(OUT / 'screens', self.report)
+
     def devices(self):
         inventory = json.loads(simctl('list', '--json'))
         runtime = next(r for r in inventory['runtimes'] if r['identifier'] == self.runtime)
@@ -533,6 +554,19 @@ class Review:
             simctl('shutdown', self.device, check=False)
             simctl('delete', self.device, check=False)
             (OUT / (self.phase + '.json')).write_text(json.dumps(self.report, indent=2) + '\n')
+
+
+def check_rotation(data):
+    require(set(data['passed']) == ROTATION_METHODS and data['runs'] == {'rotation': len(ROTATION_METHODS)},
+            'Incomplete focused calculator run')
+    require(data.get('activityExtension') is True and data.get('history', {}).get('rotation'),
+            'Missing activity extension or History check')
+    display = data.get('display', {}).get('rotation', {})
+    for state in ROTATION_SCREENS:
+        size = [874, 402, 3] if state.endswith('-wide') else [402, 874, 3]
+        require(display.get(state) == size, 'Unexpected iPhone 17 Pro geometry for ' + state)
+    require(set(data['extraScreens']['rotation']) == {'review-' + state for state in ROTATION_SCREENS},
+            'Missing focused calculator images')
 
 
 def validate_candidate_phase(data, phase):
@@ -607,7 +641,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()

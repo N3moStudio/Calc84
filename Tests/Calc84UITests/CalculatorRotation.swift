@@ -1,6 +1,20 @@
 import XCTest
 
 extension Calc84UITests {
+    /// Isolate independent methods from an earlier interrupted rotation.
+    /// Only the initial launch is normalized. Relaunch assertions use the real
+    /// saved mode without forcing a default or changing launch arguments.
+    func launchBasicPortrait() {
+        app.launch()
+        XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 20))
+        rotateCalculator(wide: false)
+        if app.buttons["sin"].exists {
+            tap("Calculator mode"); tap("Basic Calculator")
+            XCTAssertTrue(app.buttons["sin"].waitForNonExistence(timeout: 8))
+        }
+        XCTAssertLessThan(app.windows.firstMatch.frame.width, app.windows.firstMatch.frame.height)
+    }
+
     /// The review always uses a fresh simulator. Go straight to first setup.
     func startReviewLibrary() {
         enter("")

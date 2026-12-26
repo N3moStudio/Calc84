@@ -8,8 +8,7 @@ extension Calc84UITests {
         // The old opt-out must not override the user's current theme.
         app.launchArguments += ["-arithen.theme.v1", "bloom", "-calculator.useThemeColors", "NO"]
         #endif
-        app.launch()
-        XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 20))
+        launchBasicPortrait()
         enter("128"); tap("Add"); tap("3"); tap("6"); tap("Equals")
     }
 

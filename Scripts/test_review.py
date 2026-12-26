@@ -217,6 +217,28 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(failed, ['testFirst'])
             self.assertEqual([c.args[0] for c in review.xcode.call_args_list], ['testFirst', 'testSecond'])
 
+    def test_focused_calculator_evidence(self):
+        from review_native import ROTATION_METHODS, ROTATION_SCREENS, check_rotation
+        self.assertEqual(len(ROTATION_METHODS), 6)
+        self.assertLessEqual(ROTATION_METHODS, expected(UI))
+        self.assertEqual(set(ROTATION_SCREENS), {'basic-tall', 'basic-wide', 'science-tall', 'science-wide',
+                                                 'scientific', 'scientific-wide', 'history'})
+        images = {'review-' + state: '0' * 64 for state in ROTATION_SCREENS}
+        display = {s: [874, 402, 3] if s.endswith('-wide') else [402, 874, 3] for s in ROTATION_SCREENS}
+        report = dict(passed=sorted(ROTATION_METHODS), runs={'rotation': 6}, activityExtension=True,
+                      history={'rotation': 'QA_HISTORY 402x874 top=420'},
+                      display={'rotation': display}, extraScreens={'rotation': images})
+        check_rotation(report)
+        for change in (dict(passed=report['passed'][:-1]), dict(runs={'rotation': 5}),
+                       dict(history={}), dict(activityExtension=False),
+                       dict(extraScreens={'rotation': {}})):
+            with self.assertRaises(ValueError):
+                check_rotation(dict(report, **change))
+        for wrong in ([402, 874, 3], [874, 402, 2], [402, 402, 3]):
+            display['basic-wide'] = wrong
+            with self.assertRaises(ValueError):
+                check_rotation(report)
+
     def test_current_ios_review_scope(self):
         workflow = (ROOT / '.github/workflows/ipa.yml').read_text()
         self.assertNotIn('matrix.runtime', workflow)
