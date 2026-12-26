@@ -217,6 +217,32 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(failed, ['testFirst'])
             self.assertEqual([c.args[0] for c in review.xcode.call_args_list], ['testFirst', 'testSecond'])
 
+    def test_viewer_keeps_synthetic_scopes_separate(self):
+        from contextlib import nullcontext
+        from unittest.mock import Mock, call, patch
+        from review_native import Review
+        review = Review.__new__(Review)
+        review.device, review.report = 'disposable', {}
+        review.fresh = nullcontext
+        review.xcode = Mock(side_effect=[None, 'light', 'dark'])
+        review.record_extra = Mock()
+        review.independent_ui = Mock(return_value=[])
+        review.navigation = Mock()
+        with patch('review_native.simctl'), patch('review_native.verify_screens') as verify:
+            review.viewer()
+            verify.assert_called_once()
+        review.navigation.assert_called_once()
+        review.independent_ui.assert_called_once_with({UI + '/' + UI + '/testHiddenPreviewConsentEndsAtLock'})
+        self.assertEqual(review.xcode.call_args_list[1:],
+                         [call('viewer-light', {REVIEW}), call('viewer-dark', {REVIEW})])
+        self.assertEqual(review.record_extra.call_args_list,
+                         [call('viewer-' + m, m, ['viewer', 'details', 'metadata']) for m in ('light', 'dark')])
+        review.xcode = Mock(side_effect=[None, ValueError('light'), 'dark'])
+        with patch('review_native.simctl'), self.assertRaisesRegex(ValueError, 'viewer-light'):
+            review.viewer()
+        self.assertEqual(review.xcode.call_args_list[-1], call('viewer-dark', {REVIEW}))
+        self.assertEqual(review.navigation.call_count, 2)
+
     def test_focused_calculator_evidence(self):
         from review_native import ROTATION_METHODS, ROTATION_SCREENS, check_rotation
         self.assertEqual(len(ROTATION_METHODS), 6)

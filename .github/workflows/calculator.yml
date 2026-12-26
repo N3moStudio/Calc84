@@ -1,4 +1,4 @@
-name: Calc84 calculator checks
+name: Calc84 iPhone 17 Pro checks
 on:
   push:
     branches: [codex/calc84-finish-41]
@@ -9,12 +9,13 @@ concurrency:
   group: calculator-${{ github.sha }}
   cancel-in-progress: false
 jobs:
-  rotation:
-    if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && github.event.head_commit.message == 'QA calculator rotation and History'
-    name: Rotation and History
+  focused:
+    if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && (github.event.head_commit.message == 'QA calculator rotation and History' || github.event.head_commit.message == 'QA viewer and consent')
+    name: ${{ github.event.head_commit.message == 'QA viewer and consent' && 'Viewer, consent and accessibility' || 'Rotation and History' }}
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 55
     env:
+      CHECKS: ${{ github.event.head_commit.message == 'QA viewer and consent' && 'viewer' || 'rotation' }}
       DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
       CALC84_SIMULATOR_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-2
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -30,16 +31,19 @@ jobs:
           python3 Scripts/prepare_mega.py --simulator
           python3 Scripts/prepare_simulator.py
       - name: Check rotation, History, key sizes and mode persistence
+        if: env.CHECKS == 'rotation'
         run: python3 -u Scripts/review_native.py --phase rotation
-      - name: Save only the six-test summary and synthetic calculator captures
-        if: ${{ !cancelled() && hashFiles('.build/review/rotation.json') != '' }}
+      - name: Check viewer contrast, hidden consent, copy and accessibility
+        if: env.CHECKS == 'viewer'
+        run: python3 -u Scripts/review_native.py --phase viewer
+      - name: Save only the focused summary and approved synthetic captures
+        if: ${{ !cancelled() && hashFiles('.build/review/*.json') != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Calculator-${{ github.run_id }}-${{ github.sha }}-rotation
+          name: Focused-${{ github.run_id }}-${{ github.sha }}-${{ env.CHECKS }}
           path: |
-            .build/review/rotation.json
-            .build/review/screens/rotation/review-*.png
-            .build/review/screens/partial-rotation/review-*.png
+            .build/review/${{ env.CHECKS }}.json
+            .build/review/screens/*/review-*.png
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1

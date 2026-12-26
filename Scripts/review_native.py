@@ -459,6 +459,10 @@ class Review:
         methods = setup_cases(self.phase)
         require(any('/testCalculator' in m for m in methods), 'Missing calculator journeys')
         failed = self.independent_ui(methods)
+        self.navigation()
+        require(not failed, 'Failed UI checks ' + ', '.join(failed))
+
+    def navigation(self):
         boot(self.device)
         simctl('spawn', self.device, 'defaults', 'write', 'com.apple.Accessibility',
                'ReduceMotionEnabled', '-bool', 'true')
@@ -480,7 +484,6 @@ class Review:
                                 display=self.report.get('display', {}).get('motion', {}))
         require('review-albums' in hashes, 'Missing Albums review')
         self.report.setdefault('extraScreens', {})['navigation'] = hashes
-        require(not failed, 'Failed UI checks ' + ', '.join(failed))
 
     def media(self):
         simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
@@ -512,6 +515,30 @@ class Review:
         subprocess.run([sys.executable, 'Scripts/cloud_probe.py', 'loopback'], check=True)
         self.report['loopback'] = True
         self.report['passed'].append(PROBE)
+
+    def viewer(self):
+        # The same current app and device as the focused calculator run. Keep
+        # each library disposable and export only the states under review.
+        hidden = UI + '/' + UI + '/testHiddenPreviewConsentEndsAtLock'
+        copy = APP + '/CalculatorCopyTests/testLocalCopySeparatesEquationExpressionAndAnswer'
+        require({REVIEW, hidden, MOTION} <= expected(UI) and copy in expected(APP),
+                'Missing focused UI or pasteboard checks')
+        self.xcode('copy', {copy})
+        simctl('shutdown', self.device)
+        failed = self.independent_ui({hidden})
+        for mode in ('light', 'dark'):
+            name = 'viewer-' + mode
+            try:
+                with self.fresh():
+                    simctl('ui', self.device, 'appearance', mode)
+                    simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
+                    result = self.xcode(name, {REVIEW})
+                    self.record_extra(name, result, ['viewer', 'details', 'metadata'])
+            except GROUP_ERRORS:
+                failed.append(name)
+        self.navigation()
+        require(not failed, 'Failed focused UI checks ' + ', '.join(failed))
+        verify_screens(OUT / 'screens', self.report)
 
     def rotation(self):
         require(ROTATION_METHODS <= expected(UI), 'Missing focused calculator tests')
@@ -649,7 +676,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()
