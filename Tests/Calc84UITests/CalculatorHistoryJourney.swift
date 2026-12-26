@@ -155,6 +155,7 @@ extension Calc84UITests {
         display.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).doubleTap()
         XCTAssertTrue(delete.waitForExistence(timeout: 5))
         requireValue("6 characters selected", on: delete)
+        assertMasked()
         tap("9")
         requireValue("9", on: display)
         XCTAssertEqual(display.value as? String, "9", "A keypad digit should replace the natively selected number")

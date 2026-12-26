@@ -174,22 +174,23 @@ extension Calc84UITests {
         XCTAssertFalse(app.buttons["sin"].exists)
     }
 
+    func assertMasked(_ expectedValue: String = "Number entered", file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(calculatorReadout.value as? String, expectedValue, file: file, line: line)
+        let digits = "123456"
+        let matches = NSPredicate(format: "label CONTAINS %@", digits)
+        XCTAssertFalse(app.staticTexts.matching(matches).firstMatch.exists, file: file, line: line)
+        XCTAssertFalse(app.descendants(matching: .any).matching(matches).firstMatch.exists, file: file, line: line)
+        let rawValue = NSPredicate(format: "value CONTAINS %@", digits)
+        XCTAssertFalse(app.staticTexts.matching(rawValue).firstMatch.exists, file: file, line: line)
+        XCTAssertFalse(app.textViews.matching(rawValue).firstMatch.exists, file: file, line: line)
+    }
+
     func testCalculatorEqualsDistinguishesEvaluationFromFreshSetup() {
         app.launch()
         let equals = app.buttons.matching(identifier: "Equals")
         XCTAssertTrue(equals.firstMatch.waitForExistence(timeout: 15))
         XCTAssertEqual(equals.count, 1)
         XCTAssertTrue(equals.firstMatch.isHittable)
-        func assertMasked(line: UInt = #line) {
-            XCTAssertEqual(calculatorReadout.value as? String, "Number entered", line: line)
-            let digits = "123456"
-            let matches = NSPredicate(format: "label CONTAINS %@", digits)
-            XCTAssertFalse(app.staticTexts.matching(matches).firstMatch.exists, line: line)
-            XCTAssertFalse(app.descendants(matching: .any).matching(matches).firstMatch.exists, line: line)
-            let rawValue = NSPredicate(format: "value CONTAINS %@", digits)
-            XCTAssertFalse(app.staticTexts.matching(rawValue).firstMatch.exists, line: line)
-            XCTAssertFalse(app.textViews.matching(rawValue).firstMatch.exists, line: line)
-        }
         enter("123456")
         assertMasked()
         tap("Change sign")
@@ -198,6 +199,27 @@ extension Calc84UITests {
         assertMasked()
         tap("Equals")
         assertMasked()
+        enter("123456")
+        tap(".")
+        assertMasked()
+        tap("0")
+        tap("Equals")
+        assertMasked()
+        tap("Calculator mode")
+        tap("Scientific Calculator")
+        enter("123456")
+        app.buttons["EE"].tap()
+        tap("0")
+        tap("Equals")
+        assertMasked()
+        enter("123456")
+        app.buttons[")"].tap()
+        tap("Equals")
+        assertMasked("Check the expression.")
+        tap("Delete last character")
+        assertMasked()
+        tap("Calculator mode")
+        tap("Basic Calculator")
         enter("160160")
         tap("Equals")
         XCTAssertEqual(calculatorReadout.value as? String, "Number entered")

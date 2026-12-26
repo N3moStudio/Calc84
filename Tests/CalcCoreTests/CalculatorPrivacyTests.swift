@@ -29,6 +29,21 @@ final class CalculatorPrivacyTests: XCTestCase {
         }
     }
 
+    func testNeutralDecimalAndExponentKeepTheSameStandaloneDigitsPrivate() throws {
+        for entry in ["123456.", "123456.00", "-(123456.)", "123456E0", "(123456.0E-00)", "+123456e+0"] {
+            XCTAssertEqual(abs(try Calculator.evaluate(entry)), 123456, entry)
+            XCTAssertTrue(CalculatorReadoutPrivacy.concealsEntry(entry), entry)
+            XCTAssertFalse(VaultCode.isDirectEntry(entry, evaluated: false), entry)
+            XCTAssertFalse(CompletedMath.isOperation(entry), entry)
+        }
+        for entry in ["123456E", "123456E−", "(123456.0E+"] {
+            XCTAssertTrue(CalculatorReadoutPrivacy.concealsEntry(entry), entry)
+        }
+        for entry in ["12345.0", "123456.1", "123456E−1", "123456.0−1", "123456E0+1"] {
+            XCTAssertFalse(CalculatorReadoutPrivacy.concealsEntry(entry), entry)
+        }
+    }
+
     func testPrivateInputNeverBecomesEligibleMath() {
         for value in ["", "7", "123456", "-125", "9.1", "0.0003", "(123456)", "(-42)",
                       "((+42))", "-(2)", "--1", "1E-3", "(1e+3)", "(π)"] {

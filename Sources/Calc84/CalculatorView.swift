@@ -498,7 +498,7 @@ struct CalculatorView: View {
             }
         }.accessibilityElement(children: .ignore)
             .accessibilityLabel("Calculator display")
-            .accessibilityValue(concealReadout ? "Number entered" : displayValue)
+            .accessibilityValue(calculationError ?? (concealReadout ? "Number entered" : displayValue))
             .accessibilityActions {
                 if isEditingEntry {
                     Button("Move caret left") { moveCaret(forward: false) }

@@ -25,8 +25,17 @@ public enum CalculatorReadoutPrivacy {
     public static func concealsEntry(_ expression: String) -> Bool {
         let operand = expression.drop(while: { "(+−-".contains($0) })
         let digits = operand.prefix(while: { $0.isNumber })
-        return operand[digits.endIndex...].allSatisfy { $0 == ")" }
-            && VaultCode.isDirectEntry(String(digits), evaluated: false)
+        guard VaultCode.isDirectEntry(String(digits), evaluated: false) else { return false }
+        // A trailing decimal point, zero fraction or zero exponent leaves
+        // the same standalone value, even while the suffix is unfinished.
+        var tail = operand[digits.endIndex...]
+        if tail.first == "." { tail = tail.dropFirst().drop(while: { $0 == "0" }) }
+        if tail.first == "E" || tail.first == "e" {
+            tail = tail.dropFirst()
+            if let sign = tail.first, "+−-".contains(sign) { tail = tail.dropFirst() }
+            tail = tail.drop(while: { $0 == "0" })
+        }
+        return tail.allSatisfy { $0 == ")" }
     }
 }
 
