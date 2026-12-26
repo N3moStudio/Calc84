@@ -56,7 +56,9 @@ public struct Calculator {
             let suffix = key == "square" ? "²" : key == "cube" ? "³" : "!"
             let needsGroup = value.first.map { "+-−".contains($0) } ?? false
             return prefix + (needsGroup ? "(" + value + ")" : value) + suffix
-        case "reciprocal": return prefix + "1÷(" + (hasValue ? value + ")" : "")
+        case "reciprocal":
+            // Keep the reciprocal together after division or power, and for the next function.
+            return prefix + "(1÷(" + (hasValue ? value + "))" : "")
         case "exp", "ten", "two":
             let base = key == "exp" ? "e" : key == "ten" ? "10" : "2"
             return prefix + base + "^(" + (hasValue ? value + ")" : "")
@@ -81,9 +83,15 @@ public struct Calculator {
         return expression + String(repeating: ")", count: depth)
     }
 
+    /// Ordinary keypad buttons insert one character. Keep headroom for closing groups.
+    public static func canInsertKey(in expression: String, replacing selection: NSRange, evaluated: Bool) -> Bool {
+        // After Equals the next key starts fresh or appends to the short displayed answer.
+        if evaluated || expression.count < 248 { return true }
+        return selection.length > 0 && Range(selection, in: expression) != nil
+    }
+
     public static func clearEntry(_ expression: String) -> String {
-        guard let boundary = expression.lastIndex(where: { "+−×÷*/^,".contains($0) }) else { return "" }
-        return String(expression[...boundary])
+        splitOperand(expression).0
     }
 
     public static func evaluate(_ expression: String, degrees: Bool = true) throws -> Double {

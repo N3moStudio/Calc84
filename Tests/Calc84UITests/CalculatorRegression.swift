@@ -88,6 +88,38 @@ extension Calc84UITests {
         XCTAssertEqual(calculatorReadout.value as? String, "7")
     }
 
+    func testCalculatorScientificReciprocalAndClearingAnExponent() {
+        launchBasicPortrait()
+        tap("Calculator mode")
+        tap("Scientific Calculator")
+        XCTAssertTrue(app.buttons["reciprocal"].waitForExistence(timeout: 8))
+        enter("12")
+        app.buttons["Divide"].tap()
+        app.buttons["3"].tap()
+        app.buttons["reciprocal"].tap()
+        app.buttons["Equals"].tap()
+        XCTAssertEqual(calculatorReadout.value as? String, "36")
+        enter("18")
+        for key in ["Add", "1", "EE", "Subtract", "3"] {
+            app.buttons[key].tap()
+        }
+        app.buttons["Clear all"].press(forDuration: 0.8)
+        let clear = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label == 'Clear Current Entry'")
+        ).firstMatch
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        XCTAssertTrue(clear.isHittable)
+        clear.tap()
+        XCTAssertTrue(clear.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(calculatorReadout.value as? String, "18+")
+        app.buttons["2"].tap()
+        app.buttons["Equals"].tap()
+        XCTAssertEqual(calculatorReadout.value as? String, "20")
+        tap("Calculator mode")
+        tap("Basic Calculator")
+        XCTAssertTrue(app.buttons["reciprocal"].waitForNonExistence(timeout: 8))
+    }
+
     func testCalculatorScientificFunctionsAndLandscape() throws {
         launchBasicPortrait()
         tap("Calculator mode"); tap("Scientific Calculator")

@@ -51,6 +51,45 @@ final class CalculatorTests: XCTestCase {
         }
     }
 
+    func testReciprocalKeepsItsOperandGrouped() throws {
+        let postfix = Calculator.applying("reciprocal", to: "12÷3")
+        let prefix = Calculator.closingGroups(Calculator.applying("reciprocal", to: "12÷") + "3")
+        for text in [postfix, prefix] {
+            XCTAssertEqual(try Calculator.evaluate(text), 36, accuracy: 1e-12, text)
+        }
+        let power = Calculator.applying("reciprocal", to: "2^4")
+        XCTAssertEqual(try Calculator.evaluate(power), pow(2.0, 0.25), accuracy: 1e-12)
+        let half = Calculator.applying("reciprocal", to: "2")
+        XCTAssertEqual(try Calculator.evaluate(Calculator.applying("sin", to: half)), sin(0.5 * .pi / 180), accuracy: 1e-12)
+        XCTAssertThrowsError(try Calculator.evaluate(Calculator.applying("reciprocal", to: "0")))
+    }
+
+    func testClearEntryDropsTheWholeCurrentOperand() throws {
+        for current in ["1E−3", "1e+3", "−3", "(2×3)", "sqrt(4+5)", "root(27,3)"] {
+            let cleared = Calculator.clearEntry("18+" + current)
+            XCTAssertEqual(cleared, "18+", current)
+            XCTAssertEqual(try Calculator.evaluate(cleared + "2"), 20, current)
+        }
+        XCTAssertEqual(Calculator.clearEntry("1E−3"), "")
+        XCTAssertEqual(Calculator.clearEntry("5+root(27,3"), "5+root(27,")
+    }
+
+    func testKeypadLimitAllowsReplacementAndStartingFromAnAnswer() throws {
+        let full = String(repeating: "1+", count: 123) + "10"
+        let end = NSRange(location: full.utf16.count, length: 0)
+        let first = NSRange(location: 0, length: 1)
+        XCTAssertEqual(full.count, 248)
+        XCTAssertEqual(try Calculator.evaluate(full), 133)
+        XCTAssertFalse(Calculator.canInsertKey(in: full, replacing: end, evaluated: false))
+        XCTAssertTrue(Calculator.canInsertKey(in: full, replacing: first, evaluated: false))
+        XCTAssertTrue(Calculator.canInsertKey(in: full, replacing: end, evaluated: true))
+        let stale = NSRange(location: full.utf16.count, length: 1)
+        XCTAssertFalse(Calculator.canInsertKey(in: full, replacing: stale, evaluated: false))
+        let shorter = String(full.dropLast())
+        let tail = NSRange(location: shorter.utf16.count, length: 0)
+        XCTAssertTrue(Calculator.canInsertKey(in: shorter, replacing: tail, evaluated: false))
+    }
+
     func testScientificSecondFunctionsAndDomains() throws {
         for pair in [("asin","sin"), ("acos","cos"), ("atan","tan"),
                      ("asinh","sinh"), ("acosh","cosh"), ("atanh","tanh")] {

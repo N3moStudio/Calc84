@@ -786,11 +786,11 @@ struct CalculatorView: View {
                 UIAccessibility.post(notification: .announcement, argument: error.localizedDescription)
             }
         case "+/−":
-            guard !expression.isEmpty, expression.count < 252 else { return }
+            guard !expression.isEmpty, didEvaluate || expression.count < 252 else { return }
             directCodeEntry = false
             expression = Calculator.toggleSign(didEvaluate ? result : expression); didEvaluate = false; entrySelection = nil
         default:
-            guard expression.count < 248 else { return }
+            guard Calculator.canInsertKey(in: expression, replacing: selection, evaluated: didEvaluate) else { return }
             if didEvaluate {
                 let continuesResult = ["+", "−", "×", "÷", "^", "%"].contains(value)
                 expression = continuesResult ? result : ""
