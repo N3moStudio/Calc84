@@ -26,8 +26,8 @@ extension Calc84UITests {
             }
             XCTAssertEqual(result, .completed, file: file, line: line)
         }
-        func visit(_ tab: XCUIElement) {
-            ready(tab)
+        func visit(_ tab: XCUIElement, line: UInt = #line) {
+            ready(tab, line: line)
             tab.tap()
             let selected = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 tab.exists && tab.isSelected
@@ -37,9 +37,9 @@ extension Calc84UITests {
             XCTAssertEqual(app.tabBars.count, 1)
             XCTAssertEqual([library, albums, search].filter { $0.isSelected }.count, 1)
         }
-        func checkGrid() {
-            ready(first)
-            ready(second)
+        func checkGrid(line: UInt = #line) {
+            ready(first, line: line)
+            ready(second, line: line)
             XCTAssertEqual(photos.count, 2)
             XCTAssertFalse(first.frame.intersects(second.frame))
         }
@@ -142,7 +142,6 @@ extension Calc84UITests {
         XCTAssertEqual(XCTWaiter.wait(for: [pinned], timeout: 5), .completed)
         XCTAssertEqual(pin.value as? String, "1")
         ready(album.buttons["Save"])
-        try captureCalculator("walk-album-options")
         album.buttons["Save"].tap()
         XCTAssertTrue(album.waitForNonExistence(timeout: 10))
         ready(customize)
@@ -150,6 +149,10 @@ extension Calc84UITests {
         ready(pin)
         XCTAssertEqual(pin.value as? String, "1")
         ready(album.buttons["Cancel"])
+        // Capture the persisted preference on reentry, after the switch
+        // animation and the save have both completed.
+        XCTAssertEqual(covers.count, 2)
+        try captureCalculator("walk-album-options")
         album.buttons["Cancel"].tap()
         XCTAssertTrue(album.waitForNonExistence(timeout: 5))
         XCTAssertTrue(pin.waitForNonExistence(timeout: 5))
@@ -168,7 +171,7 @@ extension Calc84UITests {
         ready(field)
         field.tap()
         field.typeText("no-such-album\n")
-        let clear = app.buttons["Clear Search"].firstMatch
+        let clear = app.buttons.matching(NSPredicate(format: "label == %@", "Clear Search")).firstMatch
         ready(clear)
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertEqual(field.value as? String, "no-such-album")
@@ -201,12 +204,13 @@ extension Calc84UITests {
 
         // Pause only after the viewer is interactive. Alternate short looks
         // with a longer read, and verify which grid each dismissal restores.
-        func view(_ item: XCUIElement, from tab: XCUIElement, dwell: TimeInterval, details: Bool = false) throws {
-            XCTAssertTrue(tab.isSelected)
-            ready(item)
+        func view(_ item: XCUIElement, from tab: XCUIElement, dwell: TimeInterval,
+                  details: Bool = false, line: UInt = #line) throws {
+            XCTAssertTrue(tab.isSelected, line: line)
+            ready(item, line: line)
             item.tap()
-            checkTarget(close)
-            checkTarget(options, beside: [close])
+            checkTarget(close, line: line)
+            checkTarget(options, beside: [close], line: line)
             Thread.sleep(forTimeInterval: dwell)
             XCTAssertTrue(options.isHittable)
             if details {
@@ -221,9 +225,9 @@ extension Calc84UITests {
             }
             close.tap()
             XCTAssertTrue(close.waitForNonExistence(timeout: 5))
-            ready(tab)
-            XCTAssertTrue(tab.isSelected)
-            checkGrid()
+            ready(tab, line: line)
+            XCTAssertTrue(tab.isSelected, line: line)
+            checkGrid(line: line)
         }
         try view(first, from: search, dwell: 0.2)
         XCTAssertEqual(field.value as? String, "garden")
