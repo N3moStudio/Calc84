@@ -31,6 +31,7 @@ jobs:
           python3 Scripts/create_icon.py --check
           python3 Scripts/test_review.py
           python3 Scripts/test_cloud_probe.py
+          python3 Scripts/test_inspect_device.py
           python3 Scripts/verify_release.py --python "$PWD/.build/ci-python/bin/python" --output .build/core-check
           python3 Scripts/check_reset_guard.py
       - name: Verify encrypted readback and recovery on an isolated WebDAV server
@@ -47,12 +48,12 @@ jobs:
           PY
   simulator:
     if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && github.event.head_commit.message == 'QA current app only'
-    name: iOS · ${{ matrix.phase }}
+    name: iPhone 17 Pro Max · ${{ matrix.phase }}
     strategy:
       fail-fast: false
       max-parallel: 6
       matrix:
-        phase: [journey, designs, setup, media, appearance, devices]
+        phase: [journey, designs, setup, media, appearance, devices, walkthrough]
     runs-on: ${{ contains(fromJSON('["devices","journey","designs"]'), matrix.phase) && 'macos-26' || 'macos-15' }}
     timeout-minutes: 110
     env:

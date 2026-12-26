@@ -50,6 +50,82 @@ final class PhotosRestoreTests: XCTestCase {
         try await roundTrip(file, type: UTType.quickTimeMovie.identifier, details: details, importIntoNewVault: true)
     }
 
+    /// Use a playable movie in the real encrypted store. A consent decision for
+    /// another page or an earlier session can never start decoding this movie.
+    func testHiddenMovieStopsOnPagingAndDeactivationBeforeBackground() async throws {
+        let movie = try await video()
+        let original = try Data(contentsOf: movie)
+        let engine = VaultEngine(root: root.appendingPathComponent("playback"))
+        _ = try await engine.create(password: VaultCode.generateRecovery())
+        let first = try await engine.add(data: original, name: "sample.mov", contentType: UTType.quickTimeMovie.identifier)
+        let id = try XCTUnwrap(first.first?.id)
+        _ = try await engine.add(data: Data(contentsOf: photo()), name: "neighbor.jpg", contentType: UTType.jpeg.identifier)
+        let notices = NotificationCenter()
+        let vault = VaultModel(engine: engine, privacyNotifications: notices)
+        vault.items = try await engine.setPreviewHidden(ids: [id], enabled: true)
+        vault.unlocked = true
+        let hidden = try XCTUnwrap(vault.items.first { $0.id == id })
+        let neighbor = try XCTUnwrap(vault.items.first { $0.id != id })
+        let pages = [hidden, neighbor]
+        let visit = RevealVisit(itemID: id, generation: vault.generation)
+        let store = MediaPreviewStore()
+        defer { store.clear() }
+        for permission: RevealVisit? in [nil, RevealVisit(itemID: id, generation: UUID()),
+                                        RevealVisit(itemID: neighbor.id, generation: vault.generation)] {
+            store.focus(0, items: pages, vault: vault, approved: permission)
+            let blocked = store.asset(for: hidden)
+            blocked.preparePlayer()
+            XCTAssertNil(store.activeID)
+            XCTAssertNil(blocked.operation)
+            XCTAssertNil(blocked.url)
+            XCTAssertNil(blocked.player)
+        }
+        for deactivate in [false, true] {
+            store.focus(0, items: pages, vault: vault, approved: visit)
+            let asset = store.asset(for: hidden)
+            await asset.operation?.value
+            let url = try XCTUnwrap(asset.url)
+            XCTAssertEqual(try Data(contentsOf: url), original)
+            XCTAssertTrue(asset.revealed)
+            XCTAssertNil(store.image(for: id))
+            asset.preparePlayer()
+            let player = try XCTUnwrap(asset.player)
+            XCTAssertFalse(player.allowsExternalPlayback)
+            let item = try XCTUnwrap(player.currentItem)
+            let deadline = ProcessInfo.processInfo.systemUptime + 10
+            while item.status == .unknown, ProcessInfo.processInfo.systemUptime < deadline {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            XCTAssertEqual(item.status, .readyToPlay)
+            player.playImmediately(atRate: 1)
+            XCTAssertGreaterThan(player.rate, 0)
+            if deactivate {
+                vault.rememberReveal(generation: visit.generation)
+                XCTAssertTrue(vault.revealForSession)
+                notices.post(name: UIScene.willDeactivateNotification, object: nil)
+                XCTAssertFalse(vault.unlocked)
+                XCTAssertFalse(vault.revealForSession)
+                XCTAssertNotEqual(visit.generation, vault.generation)
+                XCTAssertNil(store.activeID)
+            } else {
+                store.focus(1, items: pages, vault: vault)
+                XCTAssertEqual(store.activeID, neighbor.id)
+            }
+            // Check synchronously, without sending a background notification.
+            XCTAssertEqual(player.rate, 0)
+            XCTAssertNil(player.currentItem)
+            XCTAssertNil(asset.player)
+            XCTAssertNil(asset.url)
+            XCTAssertFalse(asset.revealed)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+            try await Task.sleep(for: .milliseconds(250))
+            asset.preparePlayer()
+            XCTAssertNil(asset.player)
+            XCTAssertNil(asset.image)
+            XCTAssertNil(asset.url)
+        }
+    }
+
     func testNearFullStorageRejectsStagingBeforeWriting() throws {
         let size: Int64 = 5 * 1024 * 1024 * 1024
         let required = StorageBudget.required(sourceBytes: size, copies: 1)

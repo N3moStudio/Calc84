@@ -11,17 +11,21 @@ extension Calc84UITests {
             XCTAssertTrue(link.isHittable && link.isEnabled)
             link.tap()
             XCTAssertTrue(app.navigationBars[title ?? label].waitForExistence(timeout: 10))
-            if let name, !app.alerts.firstMatch.exists && !app.keyboards.firstMatch.exists {
-                capture("review-" + name)
+            if let name {
+                guard !app.buttons["replacement.save"].exists else {
+                    XCTFail("Replacement form must be closed before capture")
+                    return
+                }
+                XCTAssertNoThrow(try captureCalculator(name))
             }
         }
         visit("Backups")
         visit("Connected Folder", capture: "folder"); back()
         visit("Backup Reminders", capture: "reminders"); back()
         visit("Backup Help", capture: "help")
-        visit("How to Import from Files", title: "Import from Files"); back()
-        visit("Recovery Key"); back()
-        visit("Restore after reinstalling", title: "Restore Your Library"); back()
+        visit("How to Import from Files", title: "Import from Files", capture: "files-guide"); back()
+        visit("Recovery Key", capture: "key-guide"); back()
+        visit("Restore after reinstalling", title: "Restore Your Library", capture: "restore-guide"); back()
         back(); back()
         visit("Cloud Copies", title: "Cloud Backup", capture: "copies")
         for provider in ["MEGA","Koofr"] {
@@ -32,9 +36,10 @@ extension Calc84UITests {
             XCTAssertTrue(app.textFields["Email"].exists)
             back()
         }
-        visit("How Cloud Copies Work", title: "Cloud Copies"); back()
+        visit("How Cloud Copies Work", title: "Cloud Copies", capture: "cloud-guide"); back()
         back()
         visit("Privacy & Access", capture: "access")
+        visit("Photo Indexing", capture: "indexing"); back()
         visit("Replace Recovery Key", capture: "replace")
         let generate = app.buttons["replacement.generate"]
         reveal(generate)
@@ -44,12 +49,15 @@ extension Calc84UITests {
         reveal(save)
         XCTAssertFalse(save.isEnabled)
         back()
-        visit("Forgot Your Calculator Code?", title: "Recovery Key")
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+        visit("Forgot Your Calculator Code?", title: "Recovery Key", capture: "code-guide")
         back(); back()
+        visit("Largest Items", capture: "largest-items"); back()
+        visit("Storage Optimizer", capture: "optimizer"); back()
         visit("About", capture: "about")
-        visit("Recovery guide", title: "Recovery Guide"); back()
-        visit("Privacy"); back()
-        visit("Third-party notices", title: "Notices"); back()
+        visit("Recovery guide", title: "Recovery Guide", capture: "recovery-guide"); back()
+        visit("Privacy", capture: "privacy-guide"); back()
+        visit("Third-party notices", title: "Notices", capture: "notices"); back()
         back(); tap("Done")
         XCTAssertTrue(app.buttons["Add to Library"].waitForExistence(timeout: 10))
         tap("Lock & Return to Calculator")

@@ -172,10 +172,10 @@ extension Calc84UITests {
             for (n, frame) in frames.enumerated() {
                 XCTAssertFalse(frames.prefix(n).contains { $0.intersects(frame) })
                 #if !CALC84_COMPARISON
-                if abs(app.frame.width - 402) <= 1 {
+                if abs(app.frame.width - 402) <= 1 || abs(app.frame.width - 440) <= 1 {
                     XCTAssertEqual(frame.width, 64, accuracy: 1)
                     XCTAssertEqual(frame.height, 64, accuracy: 1)
-                    XCTAssertEqual(frame.minX, CGFloat(49 + 80 * (n % 4)), accuracy: 1)
+                    XCTAssertEqual(frame.minX, (app.frame.width - 304) / 2 + CGFloat(80 * (n % 4)), accuracy: 1)
                     XCTAssertEqual(frame.minY - frames[0].minY, CGFloat(80 * (n / 4)), accuracy: 1)
                 }
                 #endif

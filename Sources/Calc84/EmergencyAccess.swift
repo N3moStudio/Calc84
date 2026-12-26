@@ -32,7 +32,12 @@ struct EmergencyAccessSection: View {
         } header: {
             Text("Emergency access block")
         } footer: {
-            Text("Two quick taps on = block private access, even after restarting. Rapid repeated Equals can trigger it accidentally. Pause, then tap twice again to remove the block. Your code is still required. Turn this off in Privacy & Access. A Live Activity may show Calc84 on the Lock Screen, Dynamic Island and paired displays. Only allow completed math if others may see your equations and answers.")
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Tap = twice quickly to block access to your library, even after a restart. Pause, then tap twice again to remove the block. You’ll still need your code.")
+                Text("Repeating = during math can trigger the block. You can turn off Double Equals in Privacy & Access.")
+                Text("A Live Activity can show Calc84 on the Lock Screen, Dynamic Island and paired displays. If you allow public math, others can see completed equations and answers.")
+            }
+            .font(.footnote)
         }
     }
 }

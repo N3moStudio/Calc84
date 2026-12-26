@@ -53,7 +53,7 @@ section[hidden],figure[hidden]{display:none}footer{border-top:1px solid #344a56;
 </style>
 <header><div><strong>CALC84 / iOS</strong><h1>Native comparison</h1></div>
 <div class="filters"><button id="light" aria-pressed="true">Light</button><button id="dark" aria-pressed="false">Dark</button></div></header>
-<p>iPhone 17 Pro Simulator · iOS 26.2 · synthetic media. Swipe across the designs or open an image at full size.</p>
+<p>iPhone 17 Pro Max Simulator · iOS 26.2 · synthetic media. Swipe across the designs or open an image at full size.</p>
 <nav><button id="prev">← Previous</button><select id="screen" aria-label="Screen">OPTIONS</select><button id="next">Next →</button></nav>
 <main aria-live="polite">ROWS</main>
 <footer><strong>Recommendation · A</strong>

@@ -1,10 +1,76 @@
 import XCTest
 import UIKit
+import SwiftUI
 import CalcCore
 @testable import Calc84
 
 @MainActor
 final class MemoryGridTests: XCTestCase {
+    private func contrast(_ ink: UIColor, _ surface: UIColor, traits: UITraitCollection) -> Double {
+        func luminance(_ color: UIColor) -> Double {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            XCTAssertTrue(color.resolvedColor(with: traits).getRed(&r, green: &g, blue: &b, alpha: &a))
+            XCTAssertEqual(a, 1, accuracy: 0.001, "Foreground and background must be opaque")
+            func linear(_ component: CGFloat) -> Double {
+                let c = Double(component)
+                return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        }
+        let a = luminance(ink), b = luminance(surface)
+        return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+    }
+
+    func testSelectionContrastSurvivesReuse() throws {
+        let cell = MemoryCell(frame: CGRect(x: 0, y: 0, width: 110, height: 177))
+        cell.clear()
+        for theme in Calc84Theme.allCases {
+            cell.setSelection(true, selecting: true, theme: theme)
+            let badge = try XCTUnwrap(cell.contentView.subviews.compactMap { $0 as? UIImageView }
+                .first { !$0.isHidden && $0.image != nil })
+            let backing = try XCTUnwrap(badge.backgroundColor)
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                let traits = UITraitCollection(userInterfaceStyle: style)
+                XCTAssertGreaterThanOrEqual(contrast(badge.tintColor, backing, traits: traits), 4.5, theme.rawValue)
+            }
+            XCTAssertTrue(cell.accessibilityTraits.contains(.selected))
+            cell.setSelection(false, selecting: true, theme: theme)
+            XCTAssertFalse(badge.isHidden)
+            XCTAssertEqual(try XCTUnwrap(badge.backgroundColor).cgColor.alpha, 0.35, accuracy: 0.001)
+            XCTAssertFalse(cell.accessibilityTraits.contains(.selected))
+            cell.setSelection(true, selecting: true, theme: theme)
+            cell.prepareForReuse()
+            XCTAssertTrue(badge.isHidden)
+            XCTAssertNil(badge.image)
+            XCTAssertFalse(cell.accessibilityTraits.contains(.selected))
+        }
+    }
+
+    func testLibrarySearchPromptContrast() throws {
+        let scope = "Search names, albums, tags or text"
+        for theme in Calc84Theme.allCases {
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                let traits = UITraitCollection(userInterfaceStyle: style)
+                let ink = Calc84Palette.ui(.muted, theme: theme)
+                let surface = Calc84Palette.ui(.surface, theme: theme)
+                XCTAssertGreaterThanOrEqual(contrast(ink, surface, traits: traits), 4.5, theme.rawValue)
+                for large in [false, true] {
+                    // Check the actual prompt against the expected ink. A default
+                    // inherited foreground would disappear on this backdrop.
+                    let prompt = LibraryView.searchPrompt(scope: scope, largeText: large, theme: theme)
+                    @MainActor func render(_ text: Text) throws -> Data {
+                        let sample = text.font(.body).fixedSize()
+                            .foregroundStyle(Color(uiColor: surface)).background(Color(uiColor: surface))
+                            .environment(\.colorScheme, style == .dark ? .dark : .light)
+                        return try XCTUnwrap(ImageRenderer(content: sample).uiImage?.pngData())
+                    }
+                    let expected: Text = Text(large ? "Search" : scope).foregroundColor(Color(uiColor: ink))
+                    XCTAssertEqual(try render(prompt), try render(expected), theme.rawValue)
+                }
+            }
+        }
+    }
+
     func testImportInsertsIntoExistingMonthAndAddsNewMonth() throws {
         let oldest = try item(added: 0)
         let newest = try item(added: 20)

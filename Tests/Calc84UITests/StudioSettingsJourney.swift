@@ -24,7 +24,7 @@ extension Calc84UITests {
     }
 
     // Limit scroll distance so that a two-column row never passes the viewport in one step.
-    private func scrollToTheme(_ name: String) -> XCUIElement {
+    func scrollToTheme(_ name: String) -> XCUIElement {
         let tile = app.buttons[name].firstMatch
         for _ in 0..<12 {
             if tile.exists && tile.isHittable { return tile }
@@ -42,6 +42,7 @@ extension Calc84UITests {
     }
 
     func testStudioSizeThemesAndRelaunch() {
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"]
         app.launch()
         openCalculatorAppearance()
         let plus = app.buttons["appearance.increase"].firstMatch
@@ -51,6 +52,11 @@ extension Calc84UITests {
         XCTAssertTrue(slider.waitForExistence(timeout: 8))
         checkSize("Ultra compact")
         XCTAssertFalse(minus.isEnabled)
+        // A sheet can update the slider and its name but lose the inherited
+        // Dynamic Type override. Compare the single-line value at both ends.
+        let sizeValue = app.staticTexts["appearance.scaleTitle"].firstMatch
+        let compactHeight = sizeValue.frame.height
+        XCTAssertGreaterThan(compactHeight, 0)
         capture("review-size-ultra")
         for size in ["Extra compact", "Compact", "Small", "Standard", "Large", "Largest"] {
             XCTAssertTrue(plus.isHittable && plus.isEnabled)
@@ -60,6 +66,9 @@ extension Calc84UITests {
             capture("review-size-" + size.lowercased().replacingOccurrences(of: " ", with: "-"))
         }
         XCTAssertFalse(plus.isEnabled)
+        let largestHeight = sizeValue.frame.height
+        print("QA_STUDIO_TEXT Ultra=\(compactHeight) Largest=\(largestHeight)")
+        XCTAssertGreaterThan(largestHeight, compactHeight + 1)
         minus.tap()
         checkSize("Large")
         // Drag the native thumb to each actual endpoint. Normalized XCTest
@@ -241,8 +250,13 @@ extension Calc84UITests {
         XCTAssertGreaterThanOrEqual(minus.frame.height, 43.9)
         XCTAssertGreaterThan(slider.frame.width, 40)
         XCTAssertLessThanOrEqual(plus.frame.maxX, app.frame.maxX + 1)
+        let sizeValue = app.staticTexts["appearance.scaleTitle"].firstMatch
+        checkSize("Ultra compact")
+        XCTAssertGreaterThan(sizeValue.frame.height, 35, "Preserve accessibility text in a compact sheet")
         capture("review-studio-accessibility")
         plus.tap()
+        checkSize("Extra compact")
+        XCTAssertGreaterThan(sizeValue.frame.height, 35)
         XCTAssertTrue(minus.isEnabled)
         minus.tap()
         XCTAssertFalse(minus.isEnabled)

@@ -15,11 +15,25 @@ struct AboutView: View {
             Section("Help") {
                 Link(destination: AppBrand.support) { SettingsRow("Support & source", symbol: "arrow.up.right.square") }
                 NavigationLink {
-                    ThemedList { Section { Text("Open with your code and hold =. On a fresh install clear the calculator and hold =, then choose Files or Cloud Recovery. Use the recovery key belonging to that backup. Save and test an external backup before updating or removing the app. Use Check a Backup to verify the file and key. Earlier backup formats remain readable.") } }
+                    ThemedList {
+                        Section {
+                            Text("To open your library, enter your calculator code and hold =.")
+                            Text("Before updating or removing Calc84, save a backup outside the app. Use Check a Backup to verify the file and key. Keep them in separate safe places.")
+                            Text("On a fresh install, tap AC and hold =. For a file, turn on Start from Existing Backups. For MEGA or Koofr, tap Restore from Cloud.")
+                            Text("Use the recovery key or original password for that backup. You can still open older backup formats.")
+                        }
+                    }
                         .navigationTitle("Recovery Guide").navigationBarTitleDisplayMode(.inline)
                 } label: { SettingsRow("Recovery guide", symbol: "arrow.counterclockwise") }
                 NavigationLink {
-                    ThemedList { Section { Text("Calc84 encrypts its local library. There is no developer account or analytics. Optional backups send encrypted files to your own MEGA or Koofr account. Those services receive account and connection information under their own policies. Exported originals are ordinary files and may include location. The app does not block screenshots. Your recovery key cannot be reset by the developer.") } }
+                    ThemedList {
+                        Section {
+                            Text("Calc84 encrypts your library on this phone. You don’t need a Calc84 account. The app doesn’t collect analytics.")
+                            Text("Optional cloud backups send encrypted files to your MEGA or Koofr account. These providers receive account and connection information under their own policies.")
+                            Text("Exported originals are unencrypted and may include location. Calc84 allows screenshots.")
+                            Text("Keep your recovery key somewhere safe. The developer can’t reset it for you.")
+                        }
+                    }
                         .navigationTitle("Privacy").navigationBarTitleDisplayMode(.inline)
                 } label: { SettingsRow("Privacy", symbol: "hand.raised") }
                 NavigationLink { NoticesView() } label: { SettingsRow("Third-party notices", symbol: "doc.text") }

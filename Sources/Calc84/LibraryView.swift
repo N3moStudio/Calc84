@@ -14,6 +14,10 @@ struct LibraryView: View {
     @State private var navigation = LibraryTabNavigation()
     @State private var selectingTabs = Set<LibraryTab>()
 
+    static func searchPrompt(scope: String, largeText: Bool, theme: Calc84Theme) -> Text {
+        Text(largeText ? "Search" : scope).foregroundColor(Calc84Palette.color(.muted, theme: theme))
+    }
+
     var body: some View {
         destinations
             // Each authenticated session owns its picker bindings. A late
@@ -327,7 +331,8 @@ private struct LibraryPane: View {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(Calc84Palette.color(.muted, theme: theme))
                     .accessibilityHidden(true)
-                TextField(searchScope, text: $search, prompt: textSize.isAccessibilitySize ? Text("Search") : nil)
+                TextField(searchScope, text: $search, prompt: LibraryView.searchPrompt(
+                    scope: searchScope, largeText: textSize.isAccessibilitySize, theme: theme))
                     .accessibilityLabel(searchScope)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()

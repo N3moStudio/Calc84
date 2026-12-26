@@ -77,9 +77,9 @@ extension Calc84UITests {
         let basic = one.frame
         XCTAssertEqual(basic.width, basic.height, accuracy: 1)
         XCTAssertGreaterThanOrEqual(basic.width, 43.9)
-        if abs(app.frame.width - 402) <= 1 {
+        if abs(app.frame.width - 402) <= 1 || abs(app.frame.width - 440) <= 1 {
             XCTAssertEqual(basic.width, 64, accuracy: 1)
-            XCTAssertEqual(basic.minX, 49, accuracy: 1)
+            XCTAssertEqual(basic.minX, (app.frame.width - 304) / 2, accuracy: 1)
             XCTAssertEqual(two.frame.minX - basic.maxX, 16, accuracy: 1)
             XCTAssertEqual(basic.minY - app.buttons["4"].frame.maxY, 16, accuracy: 1)
             let equals = app.buttons["Equals"].frame

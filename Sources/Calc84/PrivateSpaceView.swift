@@ -64,8 +64,8 @@ private struct AccessView: View {
                     Image(systemName: "lock.square.stack").font(.system(size: 40, weight: .medium))
                         .foregroundStyle(CalcTheme.accent).accessibilityHidden(true)
                     Text(creating ? "A space of your own." : "Recover access.").font(.largeTitle.bold())
-                    Text(creating ? "Your calculator code opens this phone. Your recovery key brings your files back on another."
-                         : "Enter your recovery key to keep your photos and set a new calculator code.")
+                    Text(creating ? "Your calculator code opens this library. To restore it on another phone, you need a backup and its recovery key."
+                         : "Enter your recovery key or original password to set a new calculator code and keep your photos.")
                         .foregroundStyle(Calc84Palette.color(.muted))
                 }.padding(.vertical, 12)
             }

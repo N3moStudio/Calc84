@@ -99,6 +99,7 @@ struct BackupImportView: View {
     @EnvironmentObject private var vault: VaultModel
     @EnvironmentObject private var shared: SharedBackupModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.calc84Theme) private var theme
     @StateObject private var input = BackupInputModel()
     @StateObject private var review = BackupReviewModel()
     @StateObject private var batch = BackupBatch()
@@ -155,7 +156,10 @@ struct BackupImportView: View {
                     }
                     if !review.readyToImport {
                         Section {
-                            SecureField("Backup recovery key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            SecureField("Backup recovery key", text: $key,
+                                        prompt: Text("Key or password").foregroundColor(Calc84Palette.color(.muted, theme: theme)))
+                                .accessibilityLabel("Backup recovery key")
+                                .textInputAutocapitalization(.never).autocorrectionDisabled()
                                 .disabled(input.working || review.working || review.recoveryReport != nil || vault.busy)
                             Button("Review Backup") {
                                 if let backup = input.backup { review.prepare(backup, key: key); key = "" }
@@ -169,7 +173,7 @@ struct BackupImportView: View {
                                     .font(.footnote).fixedSize(horizontal: false, vertical: true)
                             }
                         } header: { Text("Recovery Key") } footer: {
-                            Text("Use this backup’s key. Your current library keeps its own key.")
+                            Text("Use this backup’s recovery key or original password. Review the items before adding them. Your current library keeps its own key.")
                         }
                     }
                     if let report = review.recoveryReport, !review.working {

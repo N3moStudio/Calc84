@@ -28,6 +28,7 @@ struct ChangeCodeView: View {
 }
 struct RecoveryTestView: View {
     @EnvironmentObject private var vault: VaultModel
+    @Environment(\.calc84Theme) private var theme
     @StateObject private var backupInput = BackupInputModel()
     @State private var secret = ""
     @State private var passed = false
@@ -36,8 +37,10 @@ struct RecoveryTestView: View {
             BackupInputSection(input: backupInput, enabled: !vault.busy)
             SharedBackupSection(input: backupInput)
             Section {
-                Text("Check that this file and recovery key can restore your photos without changing your library. Extra temporary space is required.")
-                SecureField("Recovery key or original password", text: $secret)
+                Text("Use this backup’s recovery key or original password to check that your photos can be restored. This check needs temporary space and leaves your library unchanged.")
+                SecureField("Recovery key or original password", text: $secret,
+                            prompt: Text("Key or password").foregroundColor(Calc84Palette.color(.muted, theme: theme)))
+                    .accessibilityLabel("Recovery key or original password")
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .disabled(vault.busy)
                 Button("Check Backup") {

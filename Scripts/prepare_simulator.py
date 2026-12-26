@@ -12,6 +12,7 @@ import plistlib
 import shutil
 import subprocess
 from home_icons import catalog, ALTERNATES, PRIMARY
+from review_gates import PHONE
 
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
@@ -33,9 +34,9 @@ def create_device():
     runtime = os.environ['CALC84_SIMULATOR_RUNTIME']
     assert any(r['identifier'] == runtime and r.get('isAvailable') for r in inventory['runtimes']), 'Required iOS simulator runtime unavailable'
     # Use a disposable device, not a runner-image device with stale migration state.
-    device_type = next(d for d in inventory['devicetypes'] if d['name'] == 'iPhone 17 Pro')
+    device_type = next(d for d in inventory['devicetypes'] if d['name'] == PHONE)
     udid = subprocess.check_output(['xcrun', 'simctl', 'create', 'Calc84 CI', device_type['identifier'], runtime], text=True).strip()
-    device = {'name': 'Calc84 CI (iPhone 17 Pro)', 'udid': udid, 'deviceTypeIdentifier': device_type['identifier']}
+    device = {'name': f'Calc84 CI ({PHONE})', 'udid': udid, 'deviceTypeIdentifier': device_type['identifier']}
     (output / 'device.json').write_text(json.dumps({'runtime': runtime, **device}, indent=2))
     (output / 'device-id.txt').write_text(device['udid'])
     print('Simulator:', device['name'], runtime)
@@ -128,9 +129,10 @@ else:
                 'settings': {'base': {'PRODUCT_BUNDLE_IDENTIFIER': 'studio.n3mo.files-sample-exporter',
                                      'INFOPLIST_FILE': str(output / 'SampleInfo.plist')}}},
             'Calc84AppTests': {'type': 'bundle.unit-test', 'platform': 'iOS',
-                'sources': [str(root / 'Tests/Calc84AppTests')],
+                'sources': [str(root / 'Tests/Calc84AppTests'), str(root / 'Activity/ActivityViews.swift')],
                 'dependencies': [{'target': 'Calc84'}, {'package': 'Engine', 'product': 'Engine'}],
                 'settings': {'base': {'PRODUCT_BUNDLE_IDENTIFIER': 'studio.n3mo.calc84.apptests',
+                                     'SWIFT_ACTIVE_COMPILATION_CONDITIONS': '$(inherited) CALC84_WIDGET_VIEWS_TEST',
                                      'GENERATE_INFOPLIST_FILE': 'YES', 'TEST_HOST': '$(BUILT_PRODUCTS_DIR)/Calc84.app/Calc84',
                                      'BUNDLE_LOADER': '$(TEST_HOST)'}}},
             'Calc84UITests': {'type': 'bundle.ui-testing', 'platform': 'iOS',

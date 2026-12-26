@@ -131,15 +131,16 @@ class ReviewTests(unittest.TestCase):
     def test_candidate_uses_current_install_and_every_current_journey(self):
         import os
         from unittest.mock import patch
-        from review_native import Review, validate_candidate_phase
+        from review_native import DIRECTORY_SCREENS, Review, validate_candidate_phase
         with patch.dict(os.environ, CALC84_SPLIT_QA='1'):
-            groups = [setup_cases(phase) for phase in ('journey', 'setup', 'appearance')]
+            groups = [setup_cases(phase) for phase in ('journey', 'setup', 'appearance', 'walkthrough')]
             groups.append({JOURNEY, REVIEW, REVIEW_WIDE, MOTION, PHOTO, PALETTE_TEST})
             self.assertEqual(set.union(*groups), expected(UI))
             self.assertEqual(sum(map(len, groups)), len(expected(UI)))
         for phase in ('upgrade', 'upgrade30', 'upgrade40', 'reference41', 'direct_update'):
             self.assertFalse(hasattr(Review, phase))
-        data = dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-2', activityExtension=True, runs={'journey': 1})
+        data = dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-2', activityExtension=True, defaultDevice='iPhone 17 Pro Max',
+                    extraScreens={'settings': {'review-' + s: '' for s in DIRECTORY_SCREENS}}, runs={'journey': 1})
         validate_candidate_phase(data, 'journey')
         for status in ('disabled', 'unverified', None):
             with self.assertRaisesRegex(ValueError, 'Transparency'):
@@ -148,6 +149,43 @@ class ReviewTests(unittest.TestCase):
         for key, value in [('activityExtension', False), ('runtime', 'other'), ('runs', {})]:
             with self.assertRaises(ValueError):
                 validate_candidate_phase(dict(data, **{key: value}), 'journey')
+
+    def test_walkthrough_requires_each_route_and_its_portrait_captures(self):
+        import copy
+        import re
+        from review_native import WALKS, WALK_METHODS, WALK_SCREENS, validate_candidate_phase
+        self.assertEqual((len(WALK_METHODS), len(WALK_SCREENS)), (3, 18))
+        report = dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-2', defaultDevice='iPhone 17 Pro Max',
+                      runs={}, extraScreens={}, display={}, passed=sorted(WALK_METHODS), activityExtension=True)
+        for method, (group, states) in WALKS.items():
+            report['runs'][method] = 1
+            report['extraScreens'][group] = {'review-' + s: 'a' * 64 for s in states}
+            report['display'][method] = {s: [440, 956, 3] for s in states}
+            files = [p.read_text() for p in (ROOT / 'Tests' / UI).glob('*Walkthrough.swift')
+                     if 'func ' + method + '(' in p.read_text()]
+            self.assertEqual(len(files), 1)
+            self.assertEqual(set(re.findall(r'captureCalculator\("([a-z-]+)"\)', files[0])), set(states))
+        validate_candidate_phase(report, 'walkthrough')
+        for alteration in (dict(defaultDevice='iPhone 17 Pro'), dict(passed=[]), dict(runs={method: 2}), dict(display={})):
+            with self.assertRaises(ValueError):
+                validate_candidate_phase(dict(report, **alteration), 'walkthrough')
+        damaged = copy.deepcopy(report)
+        damaged['extraScreens'][group].popitem()
+        with self.assertRaisesRegex(ValueError, 'Missing walkthrough images'):
+            validate_candidate_phase(damaged, 'walkthrough')
+
+    def test_components_and_settings_are_individually_required(self):
+        from review_native import COMPONENTS, DIRECTORY_SCREENS, validate_candidate_phase
+        data = dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-2', defaultDevice='iPhone 17 Pro Max',
+                    activityExtension=True, reduceTransparency='enabled', extraScreens={}, runs={'suite': 1})
+        for phase, group, states, count in [('media', 'components', COMPONENTS, 25),
+                                             ('setup', 'settings', DIRECTORY_SCREENS, 18)]:
+            self.assertEqual(len(set(states)), count)
+            data['extraScreens'][group] = {'review-' + s: 'a' * 64 for s in states}
+            validate_candidate_phase(data, phase)
+            data['extraScreens'][group].popitem()
+            with self.assertRaisesRegex(ValueError, 'Incomplete'):
+                validate_candidate_phase(data, phase)
 
     def test_current_reports_cannot_authorize_delivery(self):
         from review_gates import check_native, revision, source_digest
@@ -198,7 +236,7 @@ class ReviewTests(unittest.TestCase):
         review.xcode = Mock()
         review.record_extra = Mock()
         inventory = dict(runtimes=[dict(identifier=review.runtime)],
-                         devicetypes=[dict(identifier='phone', name='iPhone 17 Pro')])
+                         devicetypes=[dict(identifier='phone', name='iPhone 17 Pro Max')])
         with patch.dict(os.environ, CALC84_SPLIT_QA='1'), redirect_stdout(io.StringIO()), \
                 patch('review_native.simctl', return_value=json.dumps(inventory)):
             review.devices()
@@ -278,9 +316,9 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(set(ROTATION_SCREENS), {'basic-tall', 'basic-wide', 'science-tall', 'science-wide',
                                                  'scientific', 'scientific-wide', 'history'})
         images = {'review-' + state: '0' * 64 for state in ROTATION_SCREENS}
-        display = {s: [874, 402, 3] if s.endswith('-wide') else [402, 874, 3] for s in ROTATION_SCREENS}
+        display = {s: [956, 440, 3] if s.endswith('-wide') else [440, 956, 3] for s in ROTATION_SCREENS}
         report = dict(passed=sorted(ROTATION_METHODS), runs={'rotation': 6}, activityExtension=True,
-                      history={'rotation': 'QA_HISTORY 402x874 top=420'},
+                      history={'rotation': 'QA_HISTORY 440x956 top=464'},
                       display={'rotation': display}, extraScreens={'rotation': images})
         check_rotation(report)
         for change in (dict(passed=report['passed'][:-1]), dict(runs={'rotation': 5}),
@@ -306,10 +344,10 @@ class ReviewTests(unittest.TestCase):
         for context in ({}, {'GITHUB_REF': 'refs/heads/codex/calc84-finish-41'},
                         {'CALC84_SPLIT_QA': '1', 'GITHUB_REF': 'refs/heads/review/native-36'}):
             with patch.dict(os.environ, context, clear=True):
-                self.assertEqual(device_choices(), {'phone': ['iPhone 17 Pro']})
-        phone = {'phone': 'iPhone 17 Pro'}
+                self.assertEqual(device_choices(), {'phone': ['iPhone 17 Pro Max']})
+        phone = {'phone': 'iPhone 17 Pro Max'}
         check_devices(phone, current_only=True)
-        for other in ({}, {'phone': 'iPhone 17 Pro Max'}, dict(phone, tablet='iPad')):
+        for other in ({}, {'phone': 'iPhone 17 Pro'}, dict(phone, tablet='iPad')):
             with self.assertRaises(ValueError):
                 check_devices(other, current_only=True)
         with self.assertRaises(ValueError):

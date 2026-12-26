@@ -13,7 +13,7 @@ import subprocess
 import sys
 import time
 
-from review_gates import (APP, HEAVY, PHASES, PROBE, REVIEW, ROOT, SCREEN_NAMES, SEED, UI,
+from review_gates import (APP, HEAVY, PHASES, PHONE, PROBE, REVIEW, ROOT, SCREEN_NAMES, SEED, UI,
                           check_native, check_summary, diagnostics, expected, passed_cases, require, revision,
                           source_digest, verify_methods)
 
@@ -99,10 +99,33 @@ def device_choices():
     # Candidate QA uses the same single phone on both supported runtimes.
     # Keep the existing delivery workflow's independent requirements intact.
     if os.getenv('GITHUB_REF') != 'refs/heads/review/native-36' or os.getenv('CALC84_SPLIT_QA') == '1':
-        return {'phone': ['iPhone 17 Pro']}
+        return {'phone': [PHONE]}
     return {'compact': ['iPhone SE (3rd generation)', 'iPhone 13 mini', 'iPhone 16e'],
             'large': ['iPhone 17 Pro Max', 'iPhone 16 Pro Max'],
             'tablet': ['iPad Pro 13-inch (M5)', 'iPad Pro 13-inch (M4)', 'iPad (A16)']}
+
+
+STUDIO_SCREENS = ['size-ultra', 'size-extra-compact', 'size-compact', 'size-small', 'size-standard',
+                  'size-large', 'size-largest', 'sand', 'alpine', 'petal']
+WALKS = {
+    'testWalkthroughCalculatorThemeEditingAndReturn': ('walk-calculator', [
+        'walk-calculator-settings', 'walk-calculator-theme', 'walk-calculator-result',
+        'walk-calculator-history', 'walk-calculator-scientific', 'walk-calculator-return']),
+    'testMediaWalkthrough': ('walk-media', [
+        'walk-library', 'walk-selection', 'walk-albums', 'walk-album-options', 'walk-album-grid',
+        'walk-search-empty', 'walk-search-results', 'walk-viewer']),
+    'testSettingsSearchAndReturnWalkthrough': ('walk-settings', [
+        'walkthrough-settings', 'walkthrough-privacy', 'walkthrough-backups', 'walkthrough-about']),
+}
+DIRECTORY_SCREENS = ['folder', 'reminders', 'help', 'copies', 'access', 'replace', 'about',
+                     'files-guide', 'key-guide', 'restore-guide', 'cloud-guide', 'code-guide', 'recovery-guide',
+                     'privacy-guide', 'notices', 'indexing', 'largest-items', 'optimizer']
+COMPONENTS = ['activity-' + mark + '-' + state
+              for mark in ('division', 'folded', 'keys', 'equals', 'bars', 'split', 'classic')
+              for state in ('empty', 'answer', 'long')] + [
+    'consent-' + kind + '-' + size for kind in ('photo', 'video') for size in ('standard', 'accessibility')]
+WALK_METHODS = {f'{UI}/{UI}/{method}' for method in WALKS}
+WALK_SCREENS = {state for _, names in WALKS.values() for state in names}
 
 
 def setup_cases(phase):
@@ -114,7 +137,10 @@ def setup_cases(phase):
         return studio
     if phase == 'journey':
         return PRIVACY
-    return remaining - studio - PRIVACY - {PALETTE_TEST}
+    if phase == 'walkthrough':
+        require(WALK_METHODS <= remaining, 'Undiscovered walkthrough test')
+        return WALK_METHODS
+    return remaining - studio - PRIVACY - {PALETTE_TEST} - WALK_METHODS
 
 
 # Each isolated group must report its own failure. A failed validator or
@@ -130,11 +156,11 @@ class Review:
         self.path, self.product = SIM, 'Calc84'
         self.report = dict(phase=phase, sha=revision(), source=source_digest(), runtime=self.runtime,
                            passed=[], runs={}, captures={}, devices={}, locale='en_US',
-                           defaultDevice='iPhone 17 Pro',
+                           defaultDevice=PHONE,
                            xcode=subprocess.check_output(['xcodebuild', '-version'], text=True).strip())
 
     @contextmanager
-    def fresh(self, device_type='com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro'):
+    def fresh(self, device_type='com.apple.CoreSimulator.SimDeviceType.' + PHONE.replace(' ', '-')):
         previous = self.device
         self.device = simctl('create', 'Calc84 Review', device_type, self.runtime)
         try:
@@ -178,11 +204,11 @@ class Review:
             process = subprocess.run(command, env=env, stdout=stream, stderr=subprocess.STDOUT)
         log = logfile.read_text(errors='replace')
         for state, width, height, scale in re.findall(r'QA_SCREEN ([a-z-]+) (\d{2,4}) (\d{2,4}) ([123])\b', log):
-            if (state in PALETTE + DEVICE_SCREENS or 'review-' + state in SCREEN_NAMES or state in {
+            if (state in DIRECTORY_SCREENS or state in WALK_SCREENS or state in PALETTE + DEVICE_SCREENS or 'review-' + state in SCREEN_NAMES or state in {
                     'emergency', 'albums', 'search', 'scientific', 'scientific-wide', 'consent', 'concealed',
                     'delete', 'protected', 'permanent', 'lock', 'icons', 'studio-accessibility', 'size-ultra',
                     'size-extra-compact', 'size-compact', 'size-small', 'size-standard', 'size-large', 'size-largest',
-                    'sand', 'alpine', 'petal', 'folder', 'reminders', 'help', 'copies', 'access', 'replace', 'about'}):
+                    'sand', 'alpine', 'petal'}):
                 self.report.setdefault('display', {}).setdefault(name, {})[state] = [int(width), int(height), int(scale)]
         for rotation in re.findall(r'QA_ROTATION \d{2,4}x\d{2,4} layout=(?:true|false) equals=(?:true|false)', log):
             self.report.setdefault('rotation', {}).setdefault(name, []).append(rotation)
@@ -193,6 +219,13 @@ class Review:
         for sheet in re.findall(r'QA_HISTORY \d{2,4}x\d{2,4} top=\d{1,4}', log):
             self.report.setdefault('history', {})[name] = sheet
             print(sheet, flush=True)
+        for heights in re.findall(r'QA_STUDIO_TEXT Ultra=[0-9.]{1,9} Largest=[0-9.]{1,9}', log):
+            self.report.setdefault('headingHeights', {})[name] = heights
+            print(heights, flush=True)
+        if motion:
+            for control in ('Accessibility', 'Display & Text Size', 'Reduce Transparency'):
+                if 'QA_ACCESS ready ' + control in log:
+                    print('Reached Settings control', control, flush=True)
         if motion and 'QA_OPAQUE_' in log:
             self.report['reduceTransparency'] = ('enabled' if 'QA_OPAQUE_ACTIVE' in log else
                                                  'disabled' if 'QA_OPAQUE_INACTIVE' in log else 'unverified')
@@ -290,6 +323,20 @@ class Review:
         approved = set()
         if re.fullmatch(r'[AB]-(light|dark)(-reboot)?', name):
             approved = SCREEN_NAMES | {'review-scientific', 'review-scientific-wide'}
+        elif name == 'testStudioSizeThemesAndRelaunch':
+            approved = {'review-' + state for state in STUDIO_SCREENS}
+        elif name in ('testStudioAccessibilityLayout', 'phone-studio'):
+            approved = {'review-studio-accessibility'}
+        elif name == 'testStudioIconSelectionAndRelaunch':
+            approved = {'review-icons'}
+        elif name == 'motion':
+            approved = {'review-albums', 'review-search'}
+        elif name == 'components':
+            approved = {'review-' + state for state in COMPONENTS}
+        elif name == 'testSettingsAndRecoveryMenusReturnWithoutChangingTheLibrary':
+            approved = {'review-' + state for state in DIRECTORY_SCREENS}
+        elif name in WALKS:
+            approved = {'review-' + state for state in WALKS[name][1]}
         elif name == 'rotation':
             approved = {'review-' + state for state in ROTATION_SCREENS}
         elif name in ('phone', 'compact', 'large', 'tablet'):
@@ -310,7 +357,7 @@ class Review:
             subprocess.run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', result,
                             '--output-path', folder], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
             hashes = export_screens(folder, OUT / 'screens' / group, approved,
-                                    display=self.report.get('display', {}).get(name, {}))
+                                    display=None if name == 'components' else self.report.get('display', {}).get(name, {}))
         except (ValueError, OSError, subprocess.CalledProcessError):
             shutil.rmtree(OUT / 'screens' / group, ignore_errors=True)
             return
@@ -322,8 +369,9 @@ class Review:
         subprocess.run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', result,
                         '--output-path', folder], stdout=subprocess.DEVNULL, check=True)
         approved = {'review-' + key for key in allow}
-        # The backup layout probe uses its own UIKit test window.
-        display = None if name == 'bloom' else self.report.get('display', {}).get(result.stem, {})
+        # Native layout tests draw only their own test window or a SwiftUI component.
+        # The widget components are not system Lock Screen or Island screenshots.
+        display = None if name in ('bloom', 'components') else self.report.get('display', {}).get(result.stem, {})
         hashes = export_screens(folder, OUT / 'screens' / name, approved, display=display)
         require(set(hashes) == approved, 'Missing review pictures for ' + name)
         self.report.setdefault('extraScreens', {})[name] = hashes
@@ -429,13 +477,18 @@ class Review:
         # cannot hide the UI state or icon results in the summary.
         for method in sorted(remaining - keypad, key=lambda m: ('/testStudio' not in m, m)):
             with independent(method.rsplit('/', 1)[1]):
-                simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
+                short = method.rsplit('/', 1)[1]
+                if short not in WALKS or short == 'testMediaWalkthrough':
+                    simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
                 if method.endswith('/testManualBackupAcrossBackground'):
                     # Initialize the local Files provider before testing its export picker,
                     # matching the setup of the full import/export journey.
                     simctl('launch', self.device, 'com.apple.DocumentsApp')
                     time.sleep(5)
                 result = self.xcode(method.rsplit('/', 1)[1], {method})
+                if short in WALKS:
+                    group, states = WALKS[short]
+                    self.record_extra(group, result, states)
                 if method.endswith('/testDoubleEqualsBlocksAcrossLaunchAndNeverAuthenticates'):
                     self.record_extra('block', result, ['emergency'])
                 if method.endswith('/testHiddenPreviewConsentEndsAtLock'):
@@ -445,14 +498,11 @@ class Review:
                 if method.endswith('/testStudioIconSelectionAndRelaunch'):
                     self.record_extra('icons', result, ['icons'])
                 if method.endswith('/testStudioSizeThemesAndRelaunch'):
-                    self.record_extra('studio', result, ['size-ultra', 'size-extra-compact', 'size-compact',
-                                                         'size-small', 'size-standard', 'size-large',
-                                                         'size-largest', 'sand', 'alpine', 'petal'])
+                    self.record_extra('studio', result, STUDIO_SCREENS)
                 if method.endswith('/testStudioAccessibilityLayout'):
                     self.record_extra('studio-default-phone', result, ['studio-accessibility'])
                 if method.endswith('/testSettingsAndRecoveryMenusReturnWithoutChangingTheLibrary'):
-                    self.record_extra('settings', result, ['folder', 'reminders', 'help', 'copies',
-                                                           'access', 'replace', 'about'])
+                    self.record_extra('settings', result, DIRECTORY_SCREENS)
         return failed
 
     def setup(self):
@@ -508,6 +558,16 @@ class Review:
             methods.remove(HEAVY)
             self.report['highBitrate'] = 'unavailable: requires 28 GiB free'
             print('::warning::4 GiB media case unavailable, requires 28 GiB free.', flush=True)
+        components = {m for m in methods if '/WidgetComponentTests/' in m or '/ConsentLayoutTests/' in m}
+        require(len(components) == 2, 'Missing production component layout tests')
+        component_error = False
+        try:
+            components_result = self.xcode('components', components)
+            self.record_extra('components', components_result, COMPONENTS)
+        except GROUP_ERRORS:
+            component_error = True
+            print('Component review failed. Continuing independent media and recovery checks.', flush=True)
+        methods -= components
         review_layout = {m for m in methods if '/BackupReviewLayoutTests/' in m}
         layout = self.xcode('review-layout', review_layout)
         self.record_extra('bloom', layout, ['bloom-default', 'bloom-manual'])
@@ -515,6 +575,13 @@ class Review:
         subprocess.run([sys.executable, 'Scripts/cloud_probe.py', 'loopback'], check=True)
         self.report['loopback'] = True
         self.report['passed'].append(PROBE)
+        require(not component_error, 'Component review failed')
+
+    def walkthrough(self):
+        failed = self.independent_ui(setup_cases(self.phase))
+        require(not failed, 'Failed walkthroughs ' + ', '.join(failed))
+        validate_candidate_phase(self.report, self.phase)
+        verify_screens(OUT / 'screens', self.report)
 
     def viewer(self):
         # The same current app and device as the focused calculator run. Keep
@@ -580,7 +647,7 @@ class Review:
         try:
             boot(self.device)
             self.xcode('build')
-            if self.phase in ('devices', 'designs', 'appearance', 'setup'):
+            if self.phase in ('devices', 'designs', 'appearance', 'setup', 'walkthrough'):
                 simctl('shutdown', self.device)
             getattr(self, self.phase)()
             require(self.report['source'] == source_digest(), 'Source changed during native QA')
@@ -598,8 +665,8 @@ def check_rotation(data):
             'Missing activity extension or History check')
     display = data.get('display', {}).get('rotation', {})
     for state in ROTATION_SCREENS:
-        size = [874, 402, 3] if state.endswith('-wide') else [402, 874, 3]
-        require(display.get(state) == size, 'Unexpected iPhone 17 Pro geometry for ' + state)
+        size = [956, 440, 3] if state.endswith('-wide') else [440, 956, 3]
+        require(display.get(state) == size, 'Unexpected ' + PHONE + ' geometry for ' + state)
     require(set(data['extraScreens']['rotation']) == {'review-' + state for state in ROTATION_SCREENS},
             'Missing focused calculator images')
 
@@ -608,8 +675,20 @@ def validate_candidate_phase(data, phase):
     runtime = '26-5' if phase == 'devices' else '26-2'
     require(data['runtime'] == 'com.apple.CoreSimulator.SimRuntime.iOS-' + runtime and
             data.get('activityExtension') is True and data['runs'], 'Wrong runtime, missing widget or empty phase')
+    require(data.get('defaultDevice') == PHONE, 'Wrong candidate simulator')
+    if phase == 'media':
+        require(set(data.get('extraScreens', {}).get('components', {})) == {'review-' + state for state in COMPONENTS},
+                'Incomplete component captures')
+    if phase == 'walkthrough':
+        require(set(data['passed']) == WALK_METHODS, 'Incorrect walkthrough scope')
+        for method, (group, states) in WALKS.items():
+            require(data['runs'].get(method) == 1, 'Missing walkthrough result')
+            require(set(data['extraScreens'][group]) == {'review-' + s for s in states}, 'Missing walkthrough images')
+            require(all(data.get('display', {}).get(method, {}).get(s) == [440, 956, 3] for s in states), 'Unexpected walkthrough window')
     if phase == 'setup':
         require(data.get('reduceTransparency') == 'enabled', 'Reduce Transparency was not active')
+        require(set(data.get('extraScreens', {}).get('settings', {})) == {'review-' + s for s in DIRECTORY_SCREENS},
+                'Incomplete settings directory')
     if phase == 'appearance':
         for mode in ('light', 'dark'):
             require(set(data['extraScreens']['palette-' + mode]) == {'review-' + name for name in PALETTE}, 'Incomplete palette evidence')
@@ -649,7 +728,7 @@ def merge_screens(result, data):
 def collect(folder):
     result = dict(scope='current-only', sha=revision(), source=source_digest(), phases={}, captures={}, passed=[])
     split = os.getenv('CALC84_SPLIT_QA') == '1'
-    phases = (*PHASES, 'appearance') if split else PHASES
+    phases = (*PHASES, 'appearance', 'walkthrough') if split else PHASES
     for phase in phases:
         paths = list(folder.rglob(phase + '.json'))
         require(len(paths) == 1, 'Missing or duplicate phase ' + phase)
@@ -685,7 +764,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()

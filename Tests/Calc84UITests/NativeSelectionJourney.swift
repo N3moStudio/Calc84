@@ -13,26 +13,41 @@ extension Calc84UITests {
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
         settings.launch()
         defer { settings.terminate() }
-        func revealSetting(_ item: XCUIElement) {
-            for _ in 0..<6 {
-                if item.exists && item.isHittable { return }
-                settings.swipeUp()
+        func revealSetting(_ item: XCUIElement, label: String) -> Bool {
+            // Settings can use a short navigation title or a large title
+            // outside the bar. Require the destination control itself.
+            _ = item.waitForExistence(timeout: 3)
+            for step in 0...6 {
+                if item.exists, item.isHittable, item.isEnabled {
+                    print("QA_ACCESS ready " + label)
+                    return true
+                }
+                if step < 6 { settings.swipeUp() }
             }
-            XCTAssertTrue(item.exists && item.isHittable)
+            XCTFail("Missing accessible Settings control " + label)
+            return false
         }
         XCTAssertTrue(settings.navigationBars.firstMatch.waitForExistence(timeout: 8))
         for name in ["Accessibility", "Display & Text Size"] {
-            let item = settings.staticTexts[name].firstMatch
-            revealSetting(item)
+            let names = NSPredicate(format: "label ==[c] %@", name)
+            let item = settings.descendants(matching: .any).matching(names).firstMatch
+            guard revealSetting(item, label: name) else { return }
             item.tap()
-            XCTAssertTrue(settings.navigationBars[name].waitForExistence(timeout: 8))
         }
-        let row = settings.switches["Reduce Transparency"].firstMatch
-        revealSetting(row)
+        let name = "Reduce Transparency"
+        let label = NSPredicate(format: "label BEGINSWITH[c] %@", name)
+        let named = settings.switches.matching(label).firstMatch
+        let cell = settings.cells.containing(label).firstMatch
+        // Some Settings builds put the label on the row and give the
+        // switch inside it only a value. Never tap an unrelated switch.
+        _ = settings.switches.firstMatch.waitForExistence(timeout: 6)
+        let row = named.exists ? named : cell.switches.firstMatch
+        guard revealSetting(row, label: name) else { return }
         let toggle = row.switches.firstMatch.exists ? row.switches.firstMatch : row
         if toggle.value as? String == "0" { toggle.tap() }
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: toggle)
         XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed)
+        XCTAssertEqual(toggle.value as? String, "1")
     }
     #endif
 

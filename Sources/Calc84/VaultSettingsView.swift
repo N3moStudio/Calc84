@@ -2,6 +2,23 @@
 import SwiftUI
 import CalcCore
 
+// Match the fixed names of nested settings to their top-level destinations.
+// Never include account names, file paths or library contents in this list.
+extension StudioQuery {
+    var matchesBackups: Bool {
+        matches("Backups import export restore folder reminders help recovery transfer AirDrop check status update updating")
+    }
+    var matchesCloudCopies: Bool {
+        matches("Cloud Copies backups MEGA Koofr sync Never Upload")
+    }
+    var matchesPrivacy: Bool {
+        matches("Privacy & Access change Forgot Your Calculator Code? replace recovery key photo indexing photo lock protected deletion security hide preview emergency double equals")
+    }
+    var matchesAbout: Bool {
+        matches("Help About version Recovery Guide")
+    }
+}
+
 struct VaultSettingsView: View {
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.dismiss) private var dismiss
@@ -13,12 +30,12 @@ struct VaultSettingsView: View {
         let icons = HomeIcon.allCases.map(\.title).joined(separator: " ")
         let themes = Calc84Theme.allCases.map(\.title).joined(separator: " ")
         let look = query.matches("Appearance theme text spacing interface size ultra extra compact small standard large largest font color app icon \(icons) \(themes)")
-        let backups = query.matches("Backups import export restore folder reminder recovery transfer AirDrop check status update updating")
-        let cloud = query.matches("Cloud Copies backups MEGA Koofr sync")
-        let privacy = query.matches("Privacy & Access change calculator code replace recovery key photo indexing photo lock protected deletion never upload security hide preview emergency double equals")
+        let backups = query.matchesBackups
+        let cloud = query.matchesCloudCopies
+        let privacy = query.matchesPrivacy
         let largest = query.matches("Library Largest Items size storage files photos videos")
         let optimize = query.matches("Library Storage Optimizer duplicates space")
-        let about = query.matches("Help About version")
+        let about = query.matchesAbout
         return ThemedList {
             if look { Section { AppearanceSettingsCard() } }
             if backups || cloud || privacy {

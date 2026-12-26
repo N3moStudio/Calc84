@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+PHONE = 'iPhone 17 Pro Max'
 APP = 'Calc84AppTests'
 UI = 'Calc84UITests'
 PHASES = ('media', 'setup', 'designs', 'journey', 'devices')
@@ -83,7 +84,7 @@ def verify_methods(log, methods):
 
 def check_devices(devices, *, current_only):
     if current_only:
-        require(devices == {'phone': 'iPhone 17 Pro'}, 'Expected iPhone 17 Pro only')
+        require(devices == {'phone': PHONE}, 'Expected only ' + PHONE)
     else:
         require({'compact', 'large', 'tablet'} <= set(devices), 'Missing device sizes')
 

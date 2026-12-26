@@ -268,7 +268,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     private func refreshSelection(_ selection: Set<UUID>) {
         for cell in grid.visibleCells.compactMap({ $0 as? MemoryCell }) {
             if let id = cell.itemID {
-                cell.setSelection(selection.contains(id), selecting: model.selecting)
+                cell.setSelection(selection.contains(id), selecting: model.selecting, theme: model.theme)
                 cell.showBackup(model.indicators.status(id), excluded: model.indicators.exclusions(id))
             }
         }
@@ -290,7 +290,8 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
                 self.model.beginSelection?(item); return true
             })]
             cell.showBackup(model.indicators.status(item.id), excluded: model.indicators.exclusions(item.id))
-            cell.setSelection((dragSelection?.selection ?? model.selection).contains(item.id), selecting: model.selecting)
+            cell.setSelection((dragSelection?.selection ?? model.selection).contains(item.id),
+                              selecting: model.selecting, theme: model.theme)
         }
         return cell
     }
@@ -544,7 +545,7 @@ final class MemoryCell: UICollectionViewCell {
         duration.layer.shadowColor = UIColor.black.cgColor; duration.layer.shadowOpacity = 1; duration.layer.shadowRadius = 3; duration.layer.shadowOffset = .zero
         favorite.image = UIImage(systemName: "heart.fill"); favorite.tintColor = .white
         favorite.layer.shadowColor = UIColor.black.cgColor; favorite.layer.shadowOpacity = 1; favorite.layer.shadowRadius = 3
-        check.backgroundColor = UIColor.black.withAlphaComponent(0.35); check.layer.cornerRadius = 13
+        check.layer.cornerRadius = 13
         waiting.backgroundColor = .white; waiting.layer.cornerRadius = 3.5; waiting.isHidden = true
         transfer.color = .white; transfer.hidesWhenStopped = true
         protectionLock.image = UIImage(systemName: "lock.fill")
@@ -683,10 +684,12 @@ final class MemoryCell: UICollectionViewCell {
         updateAccessibility()
         setNeedsLayout()
     }
-    func setSelection(_ selected: Bool, selecting: Bool) {
+    func setSelection(_ selected: Bool, selecting: Bool, theme: Calc84Theme) {
         check.isHidden = !selecting
         check.image = UIImage(systemName: selected ? "checkmark.circle.fill" : "circle")
-        check.tintColor = selected ? Calc84Palette.ui(.accent) : .white
+        // The tick is a cutout in the symbol. Keep its ink independent of the thumbnail.
+        check.backgroundColor = selected ? Calc84Palette.ui(.onAccent, theme: theme) : UIColor.black.withAlphaComponent(0.35)
+        check.tintColor = selected ? Calc84Palette.ui(.accent, theme: theme) : .white
         photo.alpha = selected ? 0.7 : 1
         accessibilityTraits = selected ? [.button, .selected] : [.button]
         accessibilityHint = selecting ? (selected ? "Double-tap to deselect." : "Double-tap to select.") : "Double-tap to open."
@@ -699,6 +702,8 @@ final class MemoryCell: UICollectionViewCell {
         task?.cancel(); task = nil; photo.image = nil; itemID = nil; hasThumbnail = false
         placeholder.image = nil; placeholder.isHidden = true; accessibilityValue = nil
         duration.text = nil; favorite.isHidden = true; check.isHidden = true
+        check.image = nil; check.backgroundColor = nil; photo.alpha = 1
+        accessibilityTraits = [.button]
         accessibilityLabel = nil; accessibilityHint = nil; accessibilityCustomActions = nil
     }
     override func prepareForReuse() { super.prepareForReuse(); clear() }

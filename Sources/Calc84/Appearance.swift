@@ -83,6 +83,9 @@ struct SettingsScreen: ViewModifier {
             .listStyle(.insetGrouped).listRowSpacing(0)
             .listSectionSpacing((theme == .porcelain ? 28 : Calc84Layout.sectionGap) + scale.extraTextSpacing)
             .environment(\.defaultMinListRowHeight, 56)
+            // A sheet can supply its own system Dynamic Type category. Apply
+            // the stored scale inside it, always relative to the original size.
+            .modifier(StudioPresentation())
             // Sheets intercept this preference; keep native chrome in sync with
             // the themed surface without replacing navigation or its active work.
             .preferredColorScheme(theme.colorMode == "system" ? nil : theme.colorMode == "dark" ? .dark : .light)

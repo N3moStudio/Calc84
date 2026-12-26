@@ -6,6 +6,8 @@
 
 The shorter [development review](.github/workflows/candidate.yml) covers only the current revision. It excludes building prior versions and testing installs over builds 30 and 40. Report these upgrades as **untested** for this revision. Opening an older backup checks archive compatibility. It does not establish that an in-place update preserved the installed library, preferences or device credentials.
 
+The current check selects the iPhone 17 Pro Max on iOS 26.2 and 26.5. The walkthrough follows calculator edits and a theme change, repeated album and search navigation, Settings search, locking and reentry. Component captures show the SwiftUI activity views and consent prompts on synthetic inputs. Verify system Live Activity presentation and physical device behavior separately. A private unsigned test package alone does not establish readiness to install over an existing library.
+
 Record the commit, completed checks, failures and skips for each run. Historical results below apply only to the revisions tested. This scope leaves private delivery requirements unchanged.
 
 **Before updating an existing installation**, [create and verify a full backup](SETUP.md#before-updating). Keep the file outside the app and its recovery key separately.

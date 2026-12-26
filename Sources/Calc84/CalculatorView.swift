@@ -367,8 +367,9 @@ struct CalculatorView: View {
                 entrySelection = nil; directCodeEntry = false; calculationError = nil; showingHistory = false
             } label: {
                 VStack(alignment: .trailing, spacing: 3) {
-                    Text(verbatim: item.expression).font(.subheadline)
-                        .foregroundStyle(contrast == .increased ? ink : Calc84Palette.color(.muted, theme: theme))
+                    // The operator color shows through the medium glass sheet.
+                    // Keep the hierarchy in the type sizes and use full ink on both lines.
+                    Text(verbatim: item.expression).font(.subheadline).foregroundStyle(ink)
                     Text(verbatim: item.result).font(.title.bold()).foregroundStyle(ink)
                 }
                 .monospacedDigit().multilineTextAlignment(.trailing)

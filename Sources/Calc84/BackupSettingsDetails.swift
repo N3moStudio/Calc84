@@ -106,7 +106,7 @@ struct ConnectedBackupFolderSettings: View {
                     SettingsRow(BackupFolder.configured ? "Reconnect or Change Folder" : "Connect Backup Folder", symbol: "folder.badge.plus")
                 }.disabled(vault.busy)
             } footer: {
-                Text("Choose a private folder in iCloud Drive or another Files location that allows folder access. This saves the entire encrypted library, including Recently Deleted and items excluded from direct cloud backups.")
+                Text("Choose a private folder in Files, such as one in iCloud Drive. Then tap Back Up to Connected Folder. The encrypted copy includes Recently Deleted and items excluded from direct cloud backups.")
             }
             if let notice { Section { Text(notice).font(.subheadline) } }
             if BackupFolder.configured {
@@ -192,7 +192,7 @@ struct BackupHelpSettingsView: View {
             Section("Save a backup") {
                 Text("Create Backup saves an encrypted copy to a separate folder in Files. Connecting a folder is optional.")
                 Text("Before updating Calc84, save a fresh copy. Use Check a Backup to open that file with its recovery key or original password. Keep the key somewhere safe, separate from the file.")
-                Text("Preparation continues while you visit Help or Backup Status. Return to Backups to choose where to save. Cancel Backup stops preparation; locking the library also cancels it.")
+                Text("You can read Help or check Backup Status while Calc84 prepares your file. Return to Backups to save it. Tapping Cancel Backup or locking the library stops preparation.")
                 Text("In LiveContainer, choose a location outside Calc84 and LiveContainer so the copy survives removal of the app or its container.")
                 Text("Space Details includes temporary encrypted copies and working space on this phone. The Files destination also needs room for the finished backup. Wait for your provider to finish uploading before relying on a cloud copy.")
             }
