@@ -6,7 +6,11 @@ On a fresh installation, tap **AC** to clear the display and hold **= for half a
 
 For normal access, type your own code and hold **=**. A short press evaluates the number. Holding an already evaluated result cannot unlock the library. Retype the code. The former shared code no longer works, including on installations that once opted in. With a clear display, holding **=** opens recovery for an existing library. Recovery requires its recovery key or legacy password and a new personal code.
 
-Install updates into the same app identity/data container. A normal update keeps the library and its keys. If access is lost, recovery requires the matching recovery key. Erase and Start Over is a separately confirmed destructive action. It does not recover forgotten keys or old photos.
+## Before updating
+
+[Save and check a fresh backup](#save-and-check-a-backup) outside the app before updating. Keep the recovery key separately. If the check fails, keep the existing installation and your originals until you can verify the backup.
+
+Update in place using the same app identity and data container. Do not uninstall first. If access is lost, recovery requires the matching recovery key. Erase and Start Over is a separately confirmed destructive action. It does not recover forgotten keys or old photos.
 
 If your previous installation only opens with the former shared code, set a working personal code there before updating. Lock and test it first. Keep the original installation if you cannot unlock it.
 
@@ -69,7 +73,7 @@ For dated copies in other photo apps, select photos and open **Save or Share →
 
 - Hold a snap to select. Share, Add to Album or Delete. Tap Cancel or deselect all to exit.
 - Albums keeps its own navigation, including Recently Deleted. Reselect Albums to return to its home.
-- The **Make it yours** card in Settings offers seven themes. Liquid Glass is standard, with accessibility and older-iOS fallbacks. Legacy appearance values remain decodable.
+- Open **Settings → Appearance** on the calculator or in the library to choose from ten themes. Liquid Glass is standard, with accessibility and older-iOS fallbacks. Legacy appearance values remain decodable.
 - Open **Settings → Largest Items** for file sizes or **Storage Optimizer → Find Exact Copies** for duplicates. Review every removal. Moving an item to Recently Deleted does not free all of its space.
 - Privacy & Access contains Change Calculator Code and Photo Indexing. Indexing runs locally after import. Busy state, Low Power Mode, heat and inactivity defer work.
 - Backups contains Create, Import, Check, Connected Folder, Backup Status and private reminders. Backup Help includes recovery-key guidance.

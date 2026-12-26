@@ -8,7 +8,7 @@ import unittest
 
 from review_gates import (APP, SOURCE_30, UI, ROOT, HEAVY, SEED, PROBE, REVIEW, PHASES, SCREEN_NAMES, SCIENTIFIC_NAMES,
                           check_summary, diagnostics, expected, passed_cases, verify_methods)
-from review_native import JOURNEY_UPDATES, PHOTO, MOTION, JOURNEY, REVIEW_WIDE, export_screens
+from review_native import PHOTO, MOTION, JOURNEY, REVIEW_WIDE, PALETTE_TEST, export_screens, setup_cases
 
 
 class ReviewTests(unittest.TestCase):
@@ -116,6 +116,9 @@ class ReviewTests(unittest.TestCase):
             current['journeyUpdates'] = {}
             with self.assertRaises(ValueError):
                 build(root, current, root/'missing-upgrade')
+            current.update(scope='current-only', installed={'name': 'Calc84'})
+            build(root, current, root/'clean')
+            self.assertEqual(len(list((root/'clean').rglob('*.png'))), 68)
             wide = root/'calculator-A-light'/'review-scientific-wide.png'
             wide.write_bytes(b'corrupt')
             with self.assertRaises(ValueError):
@@ -125,19 +128,31 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 build(root, report, root/'wrong')
 
-    def test_candidate_requires_each_upgrade_install_and_read(self):
-        from review_native import validate_candidate_phase, SOURCE_40
-        from review_gates import SEED
-        for build, field, commit in [('30', 'journeyUpdates', SOURCE_30), ('40', 'directUpdates', SOURCE_40)]:
-            data = dict(sameContainer=True, runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-2', activityExtension=True,
-                        installed=dict(name='Calc84', build=json.loads((ROOT / 'Brand.json').read_text())['build']),
-                        passed=[SEED], runs={'seed-' + build: 1, 'read-' + build: 1})
-            data[field] = {build: commit}
-            validate_candidate_phase(data, 'upgrade' + build)
-            for key, value in [('passed', []), ('runs', {'seed-' + build: 1}), (field, {}), ('installed', {}),
-                               ('activityExtension', False), ('runtime', 'other'), ('sameContainer', False)]:
-                with self.assertRaises(ValueError):
-                    validate_candidate_phase(dict(data, **{key: value}), 'upgrade' + build)
+    def test_candidate_uses_current_install_and_every_current_journey(self):
+        import os
+        from unittest.mock import patch
+        from review_native import Review, validate_candidate_phase
+        with patch.dict(os.environ, CALC84_SPLIT_QA='1'):
+            groups = [setup_cases(phase) for phase in ('journey', 'setup', 'appearance')]
+            groups.append({JOURNEY, REVIEW, REVIEW_WIDE, MOTION, PHOTO, PALETTE_TEST})
+            self.assertEqual(set.union(*groups), expected(UI))
+            self.assertEqual(sum(map(len, groups)), len(expected(UI)))
+        for phase in ('upgrade', 'upgrade30', 'upgrade40', 'reference41', 'direct_update'):
+            self.assertFalse(hasattr(Review, phase))
+        data = dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-2', activityExtension=True, runs={'journey': 1})
+        validate_candidate_phase(data, 'journey')
+        for key, value in [('activityExtension', False), ('runtime', 'other'), ('runs', {})]:
+            with self.assertRaises(ValueError):
+                validate_candidate_phase(dict(data, **{key: value}), 'journey')
+
+    def test_current_reports_cannot_authorize_delivery(self):
+        from review_gates import check_native, revision, source_digest
+        report = dict(sha=revision(), source=source_digest(), scope='current-only',
+                      passed=sorted((expected(APP) | expected(UI)) - {SEED}), phases=dict.fromkeys(PHASES))
+        with self.assertRaisesRegex(ValueError, 'Missing same-device'):
+            check_native(report)
+        with self.assertRaisesRegex(ValueError, 'Unexpected installed candidate'):
+            check_native(report, current_only=True)
 
     def test_all_ancillary_images_are_bound_to_the_report(self):
         import hashlib
@@ -172,7 +187,10 @@ class ReviewTests(unittest.TestCase):
         self.assertNotIn('needs: [core, older', workflow)
         self.assertNotIn('upgrade', PHASES)
         self.assertEqual(set(PHASES), {'media', 'setup', 'journey', 'designs', 'devices'})
-        self.assertEqual(JOURNEY_UPDATES, {'30': SOURCE_30})
+        candidate = (ROOT / '.github/workflows/candidate.yml').read_text()
+        for token in ('upgrade30', 'upgrade40', 'reference41', 'build_ipa', '--ipa', 'secrets.', 'contents: write'):
+            self.assertNotIn(token, candidate)
+        self.assertIn('contents: read', candidate)
 
     def test_review_upload_allowlist(self):
         review = (ROOT / '.github/workflows/ipa.yml').read_text()

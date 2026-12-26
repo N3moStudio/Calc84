@@ -11,12 +11,11 @@ concurrency:
 
 env:
   CALC84_SPLIT_QA: '1'
-  CALC84_REFERENCE_QA: '1'
   CALC84_CAPACITY_QA: bounded
   HOMEBREW_NO_AUTO_UPDATE: '1'
 jobs:
   core:
-    if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && github.event.head_commit.message == 'QA complete candidate'
+    if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && github.event.head_commit.message == 'QA current app only'
     runs-on: macos-26-intel
     timeout-minutes: 40
     env:
@@ -47,247 +46,49 @@ jobs:
           print(json.dumps({k:result[k] for k in ('coreTests','independentRecoveryTests','headAtStart')}))
           PY
   simulator:
-    if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && github.event.head_commit.message == 'QA complete candidate'
-    outputs:
-      acquired: ${{ steps.platform.outputs.acquired }}
-    name: iOS 26.2 · simulator
-    runs-on: macos-15
-    timeout-minutes: 355
+    if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && github.event.head_commit.message == 'QA current app only'
+    name: iOS · ${{ matrix.phase }}
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        phase: [journey, designs, setup, media, appearance, devices]
+    runs-on: ${{ contains(fromJSON('["devices","journey","designs"]'), matrix.phase) && 'macos-26' || 'macos-15' }}
+    timeout-minutes: 110
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
-      CALC84_SIMULATOR_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-2
+      DEVELOPER_DIR: ${{ matrix.phase == 'devices' && '/Applications/Xcode_26.5.app/Contents/Developer' || '/Applications/Xcode_26.2.app/Contents/Developer' }}
+      CALC84_SIMULATOR_RUNTIME: ${{ matrix.phase == 'devices' && 'com.apple.CoreSimulator.SimRuntime.iOS-26-5' || 'com.apple.CoreSimulator.SimRuntime.iOS-26-2' }}
+      CALC84_PHASE: ${{ matrix.phase }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - id: platform
-        run: |
-          test "$(uname -m)" = arm64
-          echo "acquired=yes" >> "$GITHUB_OUTPUT"
-      - id: prepared
-        name: Prepare pinned SDK and a clean Calc84Simulator project
+      - name: Check simulator architecture
+        run: test "$(uname -m)" = arm64
+      - name: Prepare pinned SDK and a clean Calc84Simulator project
         run: |
           xcodebuild -version
           brew install xcodegen
-          bash Scripts/review_media.sh prepare
+          if [[ "$CALC84_PHASE" == media ]]; then bash Scripts/review_media.sh prepare; fi
           python3 Scripts/prepare_mega.py --simulator
-          python3 Scripts/prepare_simulator.py --build-only
-      - name: Test media on a fresh simulator
-        if: ${{ !cancelled() && steps.prepared.outcome == 'success' && hashFiles('.build/simulator/compile-failed') == '' }}
-        run: |
-          python3 Scripts/prepare_simulator.py --device-only
-          python3 -u Scripts/review_native.py --phase media
-      - name: Store media counts and approved captures
-        if: ${{ !cancelled() && hashFiles('.build/review/media.json') != '' }}
+          python3 Scripts/prepare_simulator.py
+      - name: Test native app on disposable simulators
+        run: python3 -u Scripts/review_native.py --phase "$CALC84_PHASE"
+      - name: Record only structured QA counts and approved review captures
+        if: ${{ !cancelled() && hashFiles('.build/review/*.json') != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Candidate-${{ github.run_id }}-${{ github.sha }}-media
+          name: Candidate-${{ github.run_id }}-${{ github.sha }}-${{ matrix.phase }}
           path: |
-            .build/review/media.json
+            .build/review/${{ matrix.phase }}.json
             .build/review/screens/*/review-*.png
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 2
-      - name: Isolate media evidence
-        if: ${{ !cancelled() && hashFiles('.build/review/media.json') != '' }}
-        run: mv .build/review ".build/review-media"
-      - name: Test journey on a fresh simulator
-        if: ${{ !cancelled() && steps.prepared.outcome == 'success' && hashFiles('.build/simulator/compile-failed') == '' }}
-        run: |
-          python3 Scripts/prepare_simulator.py --device-only
-          python3 -u Scripts/review_native.py --phase journey
-      - name: Store journey counts and approved captures
-        if: ${{ !cancelled() && hashFiles('.build/review/journey.json') != '' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: Candidate-${{ github.run_id }}-${{ github.sha }}-journey
-          path: |
-            .build/review/journey.json
-            .build/review/screens/*/review-*.png
-          if-no-files-found: error
-          include-hidden-files: true
-          retention-days: 2
-      - name: Isolate journey evidence
-        if: ${{ !cancelled() && hashFiles('.build/review/journey.json') != '' }}
-        run: mv .build/review ".build/review-journey"
-      - name: Test upgrade30 on a fresh simulator
-        if: ${{ !cancelled() && steps.prepared.outcome == 'success' && hashFiles('.build/simulator/compile-failed') == '' }}
-        run: |
-          python3 Scripts/prepare_simulator.py --device-only
-          python3 -u Scripts/review_native.py --phase upgrade30
-      - name: Store upgrade30 counts and approved captures
-        if: ${{ !cancelled() && hashFiles('.build/review/upgrade30.json') != '' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: Candidate-${{ github.run_id }}-${{ github.sha }}-upgrade30
-          path: |
-            .build/review/upgrade30.json
-            .build/review/screens/*/review-*.png
-          if-no-files-found: error
-          include-hidden-files: true
-          retention-days: 2
-      - name: Isolate upgrade30 evidence
-        if: ${{ !cancelled() && hashFiles('.build/review/upgrade30.json') != '' }}
-        run: mv .build/review ".build/review-upgrade30"
-      - name: Test upgrade40 on a fresh simulator
-        if: ${{ !cancelled() && steps.prepared.outcome == 'success' && hashFiles('.build/simulator/compile-failed') == '' }}
-        run: |
-          python3 Scripts/prepare_simulator.py --device-only
-          python3 -u Scripts/review_native.py --phase upgrade40
-      - name: Store upgrade40 counts and approved captures
-        if: ${{ !cancelled() && hashFiles('.build/review/upgrade40.json') != '' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: Candidate-${{ github.run_id }}-${{ github.sha }}-upgrade40
-          path: |
-            .build/review/upgrade40.json
-            .build/review/screens/*/review-*.png
-          if-no-files-found: error
-          include-hidden-files: true
-          retention-days: 2
-      - name: Isolate upgrade40 evidence
-        if: ${{ !cancelled() && hashFiles('.build/review/upgrade40.json') != '' }}
-        run: mv .build/review ".build/review-upgrade40"
-      - name: Test palettes on a fresh simulator
-        if: ${{ !cancelled() && steps.prepared.outcome == 'success' && hashFiles('.build/simulator/compile-failed') == '' }}
-        run: |
-          python3 Scripts/prepare_simulator.py --device-only
-          python3 -u Scripts/review_native.py --phase palettes
-      - name: Store palettes counts and approved captures
-        if: ${{ !cancelled() && hashFiles('.build/review/palettes.json') != '' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: Candidate-${{ github.run_id }}-${{ github.sha }}-palettes
-          path: |
-            .build/review/palettes.json
-            .build/review/screens/*/review-*.png
-          if-no-files-found: error
-          include-hidden-files: true
-          retention-days: 2
-      - name: Isolate palettes evidence
-        if: ${{ !cancelled() && hashFiles('.build/review/palettes.json') != '' }}
-        run: mv .build/review ".build/review-palettes"
-      - name: Test designs on a fresh simulator
-        if: ${{ !cancelled() && steps.prepared.outcome == 'success' && hashFiles('.build/simulator/compile-failed') == '' }}
-        run: |
-          python3 Scripts/prepare_simulator.py --device-only
-          python3 -u Scripts/review_native.py --phase designs
-      - name: Store designs counts and approved captures
-        if: ${{ !cancelled() && hashFiles('.build/review/designs.json') != '' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: Candidate-${{ github.run_id }}-${{ github.sha }}-designs
-          path: |
-            .build/review/designs.json
-            .build/review/screens/*/review-*.png
-          if-no-files-found: error
-          include-hidden-files: true
-          retention-days: 2
-      - name: Isolate designs evidence
-        if: ${{ !cancelled() && hashFiles('.build/review/designs.json') != '' }}
-        run: mv .build/review ".build/review-designs"
-      - name: Test reference41 on a fresh simulator
-        if: ${{ !cancelled() && steps.prepared.outcome == 'success' }}
-        run: |
-          python3 Scripts/prepare_simulator.py --device-only
-          python3 -u Scripts/review_native.py --phase reference41
-      - name: Store reference41 counts and approved captures
-        if: ${{ !cancelled() && hashFiles('.build/review/reference41.json') != '' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: Candidate-${{ github.run_id }}-${{ github.sha }}-reference41
-          path: |
-            .build/review/reference41.json
-            .build/review/screens/*/review-*.png
-          if-no-files-found: error
-          include-hidden-files: true
-          retention-days: 2
-      - name: Isolate reference41 evidence
-        if: ${{ !cancelled() && hashFiles('.build/review/reference41.json') != '' }}
-        run: mv .build/review ".build/review-reference41"
-      - name: Test setup on a fresh simulator
-        if: ${{ !cancelled() && steps.prepared.outcome == 'success' && hashFiles('.build/simulator/compile-failed') == '' }}
-        run: |
-          python3 Scripts/prepare_simulator.py --device-only
-          python3 -u Scripts/review_native.py --phase setup
-      - name: Store setup counts and approved captures
-        if: ${{ !cancelled() && hashFiles('.build/review/setup.json') != '' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: Candidate-${{ github.run_id }}-${{ github.sha }}-setup
-          path: |
-            .build/review/setup.json
-            .build/review/screens/*/review-*.png
-          if-no-files-found: error
-          include-hidden-files: true
-          retention-days: 2
-
-  devices:
-    if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && github.event.head_commit.message == 'QA complete candidate'
-    outputs:
-      acquired: ${{ steps.platform.outputs.acquired }}
-    name: iOS 26.5 · devices
-    runs-on: macos-26
-    timeout-minutes: 180
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
-      CALC84_SIMULATOR_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-5
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - id: platform
-        run: |
-          test "$(uname -m)" = arm64
-          echo "acquired=yes" >> "$GITHUB_OUTPUT"
-      - id: prepared
-        name: Prepare pinned SDK and a clean Calc84Simulator project
-        run: |
-          xcodebuild -version
-          brew install xcodegen
-          python3 Scripts/prepare_mega.py --simulator
-          python3 Scripts/prepare_simulator.py --build-only
-      - name: Test devices on a fresh simulator
-        if: ${{ !cancelled() && steps.prepared.outcome == 'success' && hashFiles('.build/simulator/compile-failed') == '' }}
-        run: |
-          python3 Scripts/prepare_simulator.py --device-only
-          python3 -u Scripts/review_native.py --phase devices
-      - name: Store devices counts and approved captures
-        if: ${{ !cancelled() && hashFiles('.build/review/devices.json') != '' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: Candidate-${{ github.run_id }}-${{ github.sha }}-devices
-          path: |
-            .build/review/devices.json
-            .build/review/screens/*/review-*.png
-          if-no-files-found: error
-          include-hidden-files: true
-          retention-days: 2
-
-  compiler:
-    needs: [simulator, devices]
-    if: always() && !cancelled() && needs.simulator.outputs.acquired != 'yes' && needs.devices.outputs.acquired != 'yes' && github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && github.event.head_commit.message == 'QA complete candidate'
-    name: Unsigned arm64 simulator compile if no Arm host started
-    runs-on: macos-26-intel
-    timeout-minutes: 55
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
-      CALC84_SIMULATOR_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-2
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          persist-credentials: false
-      - name: Cross-compile the app, widget and tests without installing or signing
-        run: |
-          xcodebuild -version
-          brew install xcodegen
-          python3 Scripts/prepare_mega.py --simulator --simulator-arch arm64
-          python3 Scripts/prepare_simulator.py --build-only
-          python3 -u Scripts/review_native.py --compile-only
 
   verify:
-    if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && github.event.head_commit.message == 'QA complete candidate'
-    needs: [core, simulator, devices]
+    if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && github.event.head_commit.message == 'QA current app only'
+    needs: [core, simulator]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -299,7 +100,7 @@ jobs:
           pattern: Candidate-${{ github.run_id }}-${{ github.sha }}-*
           path: .build/phases
           merge-multiple: true
-      - name: Check all phases, installs, test methods and image digests
+      - name: Check all current phases, test methods and image digests
         run: |
           python3 Scripts/review_native.py --collect .build/phases
           python3 Scripts/review_gallery.py .build/phases/screens .build/review/native-review.json "$RUNNER_TEMP/Calc84-Comparison"

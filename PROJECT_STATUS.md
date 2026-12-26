@@ -1,22 +1,24 @@
 # Calc84 review status
 
-**0.17.0 (41) is a review candidate.** The public repository is [N3moStudio/Calc84](https://github.com/N3moStudio/Calc84). Its in-place rename preserved repository ID `1430640983` and the default branch `main`. The public testing branch is `review/native-36`. Keep the installable IPA private.
+**0.17.0 (41) is a review candidate.** Development on `codex/calc84-finish-41` started from `review/native-36` in [N3moStudio/Calc84](https://github.com/N3moStudio/Calc84). The in-place rename preserved repository ID `1430640983` and the default branch `main`. Keep the installable IPA private.
 
 ## Current iOS review scope
 
-Run the five iOS 26 simulator phases in parallel when runners are available. Keep media and backup integration, setup and settings, both design variants, device layouts and the library walkthrough. Exercise one in-place upgrade from build 30 on the current OS. Keep the legacy comparison phase available locally only. Prioritize newer runtimes as they become available. This testing scope leaves the minimum deployment target unchanged.
+The shorter [development review](.github/workflows/candidate.yml) covers only the current revision. It excludes building prior versions and testing installs over builds 30 and 40. Report these upgrades as **untested** for this revision. Opening an older backup checks archive compatibility. It does not establish that an in-place update preserved the installed library, preferences or device credentials.
 
-## Build 41 review
+Record the commit, completed checks, failures and skips for each run. Historical results below apply only to the revisions tested. This scope leaves private delivery requirements unchanged.
 
-Both keypads use the selected palette. Compare Bloom with Glacier at the same dimensions, including scientific landscape. Confirm the selected mode after a cold launch. Check immediate locking on scene deactivation, repeated UIKit notifications, Home from the photo viewer, and return from Files before authorizing a fresh unlock. The first Photos access prompt has a narrow foreground exception. Backgrounding always locks. Verify the real app switcher on a signed phone.
+**Before updating an existing installation**, [create and verify a full backup](SETUP.md#before-updating). Keep the file outside the app and its recovery key separately.
 
-## Build 40 review
+## Build 41 baseline checklist
 
-Keep system prompts independent of the app tint. Check the actual foreground colors with Bloom enabled, the locked selection's disabled Delete button and the month header for a single item. The simulator matrix also tests a direct upgrade with a locked build 39 photo. This entry describes required checks, pending the results for this exact revision.
+Compare both keypads in Bloom and Glacier at the same dimensions, including scientific landscape. Confirm the selected mode after a cold launch. Check immediate locking on scene deactivation, repeated UIKit notifications, Home from the photo viewer, first Photos access and return from Files before authorizing a fresh unlock. Verify the real app switcher on a signed phone.
 
-## Build 39 review
+## Earlier review plans and results
 
-Photo Lock in Details and Privacy & Access blocks deletion and new provider uploads together. The selection bar keeps Share, Add to Album and Delete. Both deletion prompts emphasize Cancel. Provider-specific Never Upload choices are preserved. Check active, protected and mixed selections, cancel and confirm, and verify a protected Live Photo survives an attempted removal. The journey now includes direct simulator installs from builds 30 and 38 in addition to the upgrade matrix. The [build 39 verification](https://github.com/N3moStudio/Calc84/actions/runs/51504713314) passed on retry. Its screenshots revealed low-contrast alert labels with Bloom.
+**Build 40** called for checking system prompt colors in Bloom, the disabled Delete button for locked selections, single-item month headers and a direct upgrade with a locked build 39 photo. These were planned checks.
+
+**Build 39** included Photo Lock, provider exclusions and deletion checks. Its review plan included simulator installs over builds 30 and 38. The [build 39 verification](https://github.com/N3moStudio/Calc84/actions/runs/51504713314) passed on retry. Its screenshots revealed low-contrast alert labels with Bloom.
 
 ## Evidence by revision
 

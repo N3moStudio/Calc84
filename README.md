@@ -2,14 +2,20 @@
 
 Calc84 combines a scientific calculator with a local encrypted library for photos, videos and files. It runs on iOS 17 or later. The calculator works offline. Optional cloud backups use your MEGA or Koofr account.
 
-**0.16.0 (32) is a review candidate.** This branch is for public simulator testing with synthetic data. The installable IPA is private. Older releases have different names and capabilities. No public download is offered for this build.
+**0.17.0 (41) is a review candidate.** This branch uses synthetic data for simulator testing. The current review covers the candidate alone. In-place updates from earlier builds remain unverified for this revision. No public download is offered.
+
+## Before updating
+
+**Back up your library and test the saved file before you update.** In the unlocked library, open **Settings → Backups → Create Backup**. Save the encrypted file outside Calc84, keep its recovery key separately, then use **Check a Backup** on that exact file. Wait for **Recovery test passed**. If the check fails, keep the existing installation and originals while you [check your recovery options](SETUP.md#save-and-check-a-backup).
+
+Keep the same app identity and data container when updating. Do not uninstall Calc84 first.
 
 ## Find the right control
 
 | Task | Where to go |
 | --- | --- |
 | Correct a calculation | Select digits in the display and enter their replacement. Open History to reuse a result. |
-| Change the look | Open **Make it yours** in Settings. Choose one of seven themes. Bloom is the default. |
+| Change the look | On the calculator, tap **Settings → Appearance**. Choose one of ten themes. Bloom is the default. |
 | Organize your library | Select items to add albums and tags. Browse Smart Albums or jump to a month and year. |
 | Correct a capture date | Open item details and choose **Edit Date & Location**. Save to Photos uses the saved date when available. The original file keeps its embedded tags. |
 | Bring in files | In Library, tap **+ → Import from Files → Import**, review the selection and tap **Add to Library**. |
@@ -33,7 +39,7 @@ See [setup and recovery](SETUP.md), [the source map](Docs/PROJECT-MAP.md), [desi
 
 Each provider starts with an empty manual selection. Check the account, review exclusions and approve it before uploading. **Never Upload** blocks future uploads for those item identities. It cannot remove earlier backups or detect every reimported copy. Automatic jobs require the app to be open and unlocked. Cloud backups are one-way snapshots.
 
-A checked save to Files can still be local to the phone. Verify recovery from an independent copy before uninstalling, changing signing identity or deleting originals. For an upgrade, keep the same app identity and data container. [Learn how dates and formats work](Docs/BACKUP-AND-PHOTOS.md) and [review security limits](SECURITY.md).
+A checked save to Files can still be local to the phone. Verify recovery from an independent copy before uninstalling, changing signing identity or deleting originals. [Learn how dates and formats work](Docs/BACKUP-AND-PHOTOS.md) and [review security limits](SECURITY.md).
 
 ## Build and test
 

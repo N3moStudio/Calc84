@@ -2,6 +2,42 @@
 import SwiftUI
 import CalcCore
 
+enum BackupUpdateStep: Equatable {
+    case create, check, checked
+
+    init(currentFilesCopy: Bool, digest: String, evidence: Data) {
+        // A successful export verifies the copied bytes. Only a recovery check
+        // of that exact archive also proves the key opened it.
+        guard currentFilesCopy, digest.utf8.count == 64, digest.allSatisfy(\.isHexDigit) else {
+            self = .create
+            return
+        }
+        let records = try? JSONDecoder().decode([RecoveryCheck].self, from: evidence)
+        self = records?.contains(where: { $0.matchesFiles(digest: digest) }) == true ? .checked : .check
+    }
+}
+
+struct BackupUpdateGuidance: View {
+    @EnvironmentObject private var vault: VaultModel
+    @AppStorage("libraryNeedsBackup") private var changed = true
+    @AppStorage("lastBackupDigest") private var digest = ""
+    @AppStorage(RecoveryEvidenceStore.key) private var evidence = Data()
+
+    var body: some View {
+        if vault.unlocked {
+            let current = !changed && vault.cloud.backupHealth(for: vault).currentFilesCopy
+            switch BackupUpdateStep(currentFilesCopy: current, digest: digest, evidence: evidence) {
+            case .create:
+                Text("**Before updating Calc84**, use Create Backup to save a copy in a separate Files folder outside the app. Then use Check a Backup with that file and its recovery key.")
+            case .check:
+                Text("**Before updating Calc84**, use Check a Backup to test your latest Files copy with its recovery key.")
+            case .checked:
+                Text("Your latest Files backup passed a recovery check. **Before updating Calc84**, confirm you still have the file and its recovery key outside the app.")
+            }
+        }
+    }
+}
+
 struct BackupActivity {
     let id: UUID
     var title: String
@@ -155,6 +191,7 @@ struct BackupHelpSettingsView: View {
         ThemedList {
             Section("Save a backup") {
                 Text("Create Backup saves an encrypted copy to a separate folder in Files. Connecting a folder is optional.")
+                Text("Before updating Calc84, save a fresh copy. Use Check a Backup to open that file with its recovery key or original password. Keep the key somewhere safe, separate from the file.")
                 Text("Preparation continues while you visit Help or Backup Status. Return to Backups to choose where to save. Cancel Backup stops preparation; locking the library also cancels it.")
                 Text("In LiveContainer, choose a location outside Calc84 and LiveContainer so the copy survives removal of the app or its container.")
                 Text("Space Details includes temporary encrypted copies and working space on this phone. The Files destination also needs room for the finished backup. Wait for your provider to finish uploading before relying on a cloud copy.")

@@ -115,9 +115,17 @@ final class Calc84UITests: XCTestCase {
 
     func selectSeededPhoto() throws {
         let picker = XCUIApplication(bundleIdentifier: "com.apple.mobileslideshow.photospicker")
-        let photo = picker.images.matching(identifier: "PXGGridLayout-Info").firstMatch
+        // Photos can expose its tile as a cell or an image. Still require the
+        // system grid identifier, the actual seeded pixels and enabled Add.
+        let photo = picker.descendants(matching: .any).matching(identifier: "PXGGridLayout-Info").firstMatch
         let add = picker.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ OR label == %@", "Add", "Done")).firstMatch
-        XCTAssertTrue(photo.waitForExistence(timeout: 15), picker.debugDescription)
+        guard photo.waitForExistence(timeout: 15) else {
+            if app.buttons["Equals"].firstMatch.isHittable { print("QA_PICKER_LOCKED") }
+            else if add.exists { print("QA_PICKER_NO_TILE") }
+            else { print("QA_PICKER_NOT_PRESENTED") }
+            XCTFail("The system picker did not present its seeded grid")
+            return
+        }
         XCTAssertTrue(add.waitForExistence(timeout: 10), picker.debugDescription)
         XCTAssertFalse(add.isEnabled, "Picker must begin with zero selected items")
         let iconURL = try XCTUnwrap(Bundle(for: Calc84UITests.self).url(forResource: "AppIcon", withExtension: "png"))
@@ -556,6 +564,7 @@ final class Calc84UITests: XCTestCase {
                 // Initial permission can deactivate the app before reading any media.
                 // Authenticate, then make a new explicit selection.
                 granted = false
+                print("QA_PICKER_REAUTH")
                 enter("963852"); holdEquals()
                 XCTAssertTrue(app.buttons["Add to Library"].waitForExistence(timeout: 10))
                 tap("Add to Library"); tap("Photos & Videos")

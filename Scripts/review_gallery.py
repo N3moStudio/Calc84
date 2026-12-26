@@ -79,6 +79,9 @@ def build(input_dir, report, out):
     historical = 'baseline' in report
     if historical:
         require(report['baseline'] == BASE and report['directUpdates']['37'] == ORIGINAL, 'Invalid revisions')
+    elif report.get('scope') == 'current-only':
+        require(not report.get('journeyUpdates') and report.get('installed', {}).get('name') == 'Calc84',
+                'Missing current installation evidence')
     else:
         require(report.get('journeyUpdates') == {'30': SOURCE_30}, 'Missing build 30 upgrade evidence')
     variants = list(zip(VARIANTS, ('Original · 37','A · 41','B · 41')))
@@ -125,7 +128,7 @@ def build(input_dir, report, out):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('screens', type=Path, help='Merged extracted screens folders from designs and upgrade')
+    parser.add_argument('screens', type=Path, help='Merged extracted native QA screenshots')
     parser.add_argument('report', type=Path, help='Verified native-review.json from the same revision')
     parser.add_argument('out', type=Path)
     args = parser.parse_args()

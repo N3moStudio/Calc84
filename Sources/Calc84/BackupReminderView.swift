@@ -38,7 +38,7 @@ struct BackupReminderView: View {
                             // of competing with the icon and reminder action.
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("Time for a backup").font(.subheadline.weight(.semibold))
-                                Text("Save changes to Files.").font(.caption)
+                                Text("Back up before updating Calc84.").font(.caption)
                                     .foregroundStyle(Calc84Palette.color(.muted, theme: theme))
                             }.multilineTextAlignment(.leading)
                                 .fixedSize(horizontal: false, vertical: true)

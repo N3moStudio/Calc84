@@ -16,6 +16,9 @@ struct LibraryView: View {
 
     var body: some View {
         destinations
+            // Each authenticated session owns its picker bindings. A late
+            // delivery to an old pane cannot write into a replacement session.
+            .id(vault.generation)
             .accessibilityHidden(vault.photoImportReview != nil)
             .allowsHitTesting(vault.photoImportReview == nil)
             .overlay {
@@ -52,7 +55,8 @@ struct LibraryView: View {
     }
 
     private func pane(_ tab: LibraryTab) -> some View {
-        LibraryPane(pageTab: tab, navigation: $navigation, selecting: selectionBinding(for: tab), close: close)
+        LibraryPane(session: vault.generation, pageTab: tab, navigation: $navigation,
+                    selecting: selectionBinding(for: tab), close: close)
     }
 
     private func selectionBinding(for tab: LibraryTab) -> Binding<Bool> {
@@ -78,6 +82,7 @@ private struct LibraryExportSelection: Identifiable {
 }
 
 private struct LibraryPane: View {
+    let session: UUID
     let pageTab: LibraryTab
     @Binding var navigation: LibraryTabNavigation
     @Binding var selecting: Bool
@@ -119,14 +124,10 @@ private struct LibraryPane: View {
     }
     private var isActive: Bool { navigation.selected == pageTab }
     private enum AddDestination { case photos, files, backup }
-    private struct AddRequest: Equatable {
-        let id = UUID()
-        let generation: UUID
-    }
     @State private var adding = false
-    @State private var addRequest: AddRequest?
     @State private var pendingAdd: AddDestination?
     @State private var photoPicker = false
+    @State private var awaitingPhotos = false
     @State private var addingBackup = false
     @State private var removeReceived = false
     @State private var selection = Set<UUID>()
@@ -195,6 +196,9 @@ private struct LibraryPane: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { backupCenter = false } } }
         } }
         .sheet(isPresented: $adding, onDismiss: routeAdd) { addSheet }
+        .onChange(of: adding) { _, presented in
+            if presented { awaitingPhotos = false }
+        }
         .sheet(isPresented: $addingBackup) { NavigationStack { BackupImportView() } }
         .sheet(item: $exportSelection) { selection in
             ExportMediaView(items: selection.items).environmentObject(vault)
@@ -204,12 +208,13 @@ private struct LibraryPane: View {
         .sheet(item: fileReview) {
             FileImportReviewView(review: $0).environmentObject(vault)
         }
-        .photosPicker(isPresented: $photoPicker, selection: pickerSelection, maxSelectionCount: 250, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current, photoLibrary: .shared())
-        .onChange(of: photos) { [request = addRequest] _, value in
-            guard !value.isEmpty, let request, request == addRequest else { return }
+        .photosPicker(isPresented: $photoPicker, selection: $photos, maxSelectionCount: 250, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current, photoLibrary: .shared())
+        .onChange(of: photos) { _, value in
+            guard !value.isEmpty else { return }
             photos = []
-            addRequest = nil
-            guard request.generation == vault.generation, vault.unlocked else { return }
+            // The system may clear isPresented before delivering the selection.
+            guard awaitingPhotos, session == vault.generation, vault.unlocked else { return }
+            awaitingPhotos = false
             vault.importPhotos(value)
         }
         .onChange(of: selection) { _, value in if value.isEmpty { selecting = false } }
@@ -387,7 +392,7 @@ private struct LibraryPane: View {
                     .accessibilityHint("Clears the current library filter.")
             }
             else if pageTab == .library && filter == "All" && !selecting && !vault.busy {
-                Button(action: beginAdd) {
+                Button { adding = true } label: {
                     Label("Add Photos or Files", systemImage: "plus")
                         .foregroundStyle(Calc84Palette.color(.onAccent, theme: theme))
                 }
@@ -435,7 +440,7 @@ private struct LibraryPane: View {
             .frame(width: 44, height: 44).contentShape(Rectangle())
     }
     @ViewBuilder private var headerActions: some View {
-        let add = Button(action: beginAdd) { librarySymbol("plus") }
+        let add = Button { adding = true } label: { librarySymbol("plus") }
             .accessibilityLabel("Add to Library").disabled(vault.busy)
         let settingsButton = Button { settings = true } label: { librarySymbol("gearshape") }
             .accessibilityLabel("Settings")
@@ -605,16 +610,8 @@ private struct LibraryPane: View {
             }
         }
     }
-    private func beginAdd() {
-        guard vault.unlocked, isActive, !vault.busy else { return }
-        addRequest = AddRequest(generation: vault.generation)
-        pendingAdd = nil
-        photos = []
-        adding = true
-    }
-
     private func cancelAdd() {
-        addRequest = nil
+        awaitingPhotos = false
         pendingAdd = nil
         photos = []
         adding = false
@@ -622,17 +619,6 @@ private struct LibraryPane: View {
         files = false
         addingBackup = false
         backupCenter = false
-    }
-
-    private var pickerSelection: Binding<[PhotosPickerItem]> {
-        // Photos can finish delivering after its presentation flag has cleared.
-        // Accept the binding from this request only, even after a quick re-login.
-        let request = addRequest
-        return Binding(get: { request == addRequest ? photos : [] }, set: { value in
-            guard let request, request == addRequest,
-                  request.generation == vault.generation, vault.unlocked else { return }
-            photos = value
-        })
     }
 
     private var fileReview: Binding<FileImportReview?> {
@@ -658,12 +644,11 @@ private struct LibraryPane: View {
     }
     private func routeAdd() {
         defer { pendingAdd = nil }
-        guard let request = addRequest, request.generation == vault.generation, vault.unlocked,
-              isActive, let destination = pendingAdd else { addRequest = nil; return }
+        guard session == vault.generation, vault.unlocked, let destination = pendingAdd else { return }
         switch destination {
-        case .photos: photoPicker = true
-        case .files: addRequest = nil; files = true
-        case .backup: addRequest = nil; addingBackup = true
+        case .photos: awaitingPhotos = true; photoPicker = true
+        case .files: files = true
+        case .backup: addingBackup = true
         }
     }
     private var actionBar: some View {

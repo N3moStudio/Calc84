@@ -13,7 +13,7 @@ struct VaultSettingsView: View {
         let icons = HomeIcon.allCases.map(\.title).joined(separator: " ")
         let themes = Calc84Theme.allCases.map(\.title).joined(separator: " ")
         let look = query.matches("Appearance theme text spacing interface size ultra extra compact small standard large largest font color app icon \(icons) \(themes)")
-        let backups = query.matches("Backups import export restore folder reminder recovery transfer AirDrop check status")
+        let backups = query.matches("Backups import export restore folder reminder recovery transfer AirDrop check status update updating")
         let cloud = query.matches("Cloud Copies backups MEGA Koofr sync")
         let privacy = query.matches("Privacy & Access change calculator code replace recovery key photo indexing photo lock protected deletion never upload security hide preview emergency double equals")
         let largest = query.matches("Library Largest Items size storage files photos videos")
@@ -146,7 +146,7 @@ struct BackupSettingsView: View {
                 }.disabled(vault.busy)
             } footer: {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Save to a separate folder in Files.")
+                    BackupUpdateGuidance()
                     StorageEstimateView(bytes: vault.items.reduce(Int64(0)) { $0 + Int64($1.byteCount) }, copies: 3)
                 }
             }

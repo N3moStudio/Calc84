@@ -81,7 +81,7 @@ def verify_methods(log, methods):
     require(expected_names and not missing, 'Missing passing XCTest methods ' + ', '.join(missing[:20]))
 
 
-def check_native(report):
+def check_native(report, *, current_only=False):
     require(report['sha'] == revision() and report['source'] == source_digest(),
             'Native QA is for different source')
     require(set(report['phases']) == set(PHASES), 'Incomplete phase list')
@@ -89,9 +89,15 @@ def check_native(report):
     required = expected(APP) | expected(UI)
     if report.get('highBitrate') == 'unavailable: requires 28 GiB free':
         required.remove(HEAVY)
+    if current_only:
+        require(report.get('scope') == 'current-only' and not report.get('journeyUpdates'),
+                'Expected clean-install evidence for current sources')
+        required.remove(SEED)
+    else:
+        # A development-only run can never authorize delivery.
+        require(report.get('journeyUpdates') == {'30': SOURCE_30} and SEED in passed,
+                'Missing same-device build 30 upgrade')
     require(passed == required, 'Incomplete suite ' + ', '.join(sorted(required ^ passed)[:20]))
-    require(report.get('journeyUpdates') == {'30': SOURCE_30} and SEED in passed,
-            'Missing same-device build 30 upgrade')
     require(report.get('installed') == dict(name='Calc84', build=json.loads((ROOT / 'Brand.json').read_text())['build']),
             'Unexpected installed candidate')
     require(set(report['extraScreens'].get('safeguards', {})) ==

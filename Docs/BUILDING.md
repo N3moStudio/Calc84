@@ -2,9 +2,11 @@
 
 Use a clean checkout of the approved revision on a Mac with Swift 6, Xcode, the matching iOS SDK and simulator runtime, XcodeGen, Python 3.11+ and xtool. The minimum deployment target is iOS 17.0. Native device and simulator builds need different MEGA dependency slices. Prepare the correct slice before each phase.
 
-## GitHub simulator testing
+## Current development checks
 
-Use the [Calc84 iPhone review workflow](../.github/workflows/ipa.yml) on `N3moStudio/Calc84`, branch `review/native-36`. Inspect the exact revision, workflow permissions, uploads and trigger before pushing or running it manually. Treat branch content, logs and Actions artifacts as public. Only approved sanitized synthetic screenshots, structured QA results, a summary and the encrypted device package belong in the review artifacts. Keep the decryption key, original app data, raw logs, Xcode result bundles, recovery files and unencrypted IPA private. The app release and website deployment each require separate approval.
+For `codex/calc84-finish-41`, follow the [current review scope](../PROJECT_STATUS.md#current-ios-review-scope). Check the [candidate workflow](../.github/workflows/candidate.yml) at the exact revision for the phases, permissions, trigger and uploads. The shorter development check is limited to the current source. Skip prior app builds and in-place upgrades. Record untested upgrade paths separately from historical archive recovery results.
+
+Treat branch content, logs and Actions artifacts as public. Limit development evidence to approved sanitized synthetic screenshots and structured QA summaries. Keep original app data, raw logs, Xcode result bundles, recovery files and keys private. Device packaging, public release and website deployment are outside this check.
 
 From the repository root, install the pinned recovery dependency and start with the core and offline recovery suites.
 
@@ -16,7 +18,9 @@ python3 Scripts/verify_release.py --python "$PWD/.build/ci-python/bin/python"
 
 The verifier runs the Swift and Python tests and records their logs, counts and input hashes under `.build/verification`. Existing reports apply only to the matching source. Apple builds use system CryptoKit and CommonCrypto. The Linux test path uses Swift Crypto with `Scripts/Linux-Package.resolved`. Neither a core build nor a project specification runs the iOS app.
 
-## Native review
+## Historical native review procedure
+
+The six-phase example below describes an earlier review. Its upgrade and packaging steps are outside the current development scope. The [private delivery conditions](../PROJECT_STATUS.md#conditions-for-private-delivery) still apply to any separately authorized delivery.
 
 Run each phase on the same source revision in a separate clean checkout. Use macOS with an installed runtime and room for synthetic videos, simulator data and DerivedData. Set `phase` to one of `upgrade`, `designs`, `setup`, `journey`, `media` and `devices`. Check the current pinned Xcode version and runtime in the workflow.
 
@@ -42,7 +46,7 @@ The generator creates `.build/simulator/Calc84Simulator.xcodeproj` with scheme `
 
 See [provider test boundaries](CLOUD-TESTS.md), [phone acceptance](../DEVICE-CHECKS.md) and [design notes](../DESIGN.md).
 
-## Verified device package
+## Historical private delivery example
 
 After collecting all six phases, prepare the device slice in the final checkout. The verifier reads the completed native report from `.build/review/native-review.json` by default. Supply the Python environment above.
 
@@ -71,7 +75,7 @@ For a provider snapshot, download the complete `c84/v1/<library ID>` folder with
 
 [Compatibility](BRANDING.md) · [Security](../SECURITY.md) · [Rights and notices](../NOTICE.md)
 
-## Local review files
+## Historical review files
 
 Extract the approved designs and upgrade capture folders into a single local
 screens directory. Keep the simulator report from the same run beside it.
