@@ -78,11 +78,17 @@ final class StudioAppearanceTests: XCTestCase {
     }
 
     func testSettingsSearchFindsNestedDestinations() {
-        for text in ["Create Backup", "Import Backup", "Check a Backup", "Transfer to iPhone", "Space Details",
+        for text in ["Create Backup", "Import Backup", "Transfer to iPhone", "Space Details",
                      "Connected Folder", "Back Up to Connected Folder", "Automatic Daily Backup", "Backup Status",
                      "Backup Health", "Require Cloud Backup Before Deletion", "Backup Reminders", "Private Backup Reminders",
                      "reminder", "backup HELP", "AirDrop", "How to Import from Files", "Restore after reinstalling"] {
             XCTAssertTrue(StudioQuery(text).matchesBackups, text)
+        }
+        for text in ["Choose Backup File", "Choose Backup Files", "  FILES backup CHOOSE ", "Add from Backup",
+                     "Review Backup", "Review Import", "Check a Backup", "Check Backup"] {
+            let query = StudioQuery(text)
+            XCTAssertTrue(query.matchesBackups, text)
+            XCTAssertFalse(query.matchesCloudCopies, text)
         }
         for text in ["Originals and resources", "Stored resources", "Support & source", "guide recovery",
                      "Privacy", "Third-party notices"] {
@@ -97,7 +103,8 @@ final class StudioAppearanceTests: XCTestCase {
         for text in ["Never Upload", "Koofr never upload", "MEGA", "Back Up Now", "iCloud Drive & Files",
                      "Allow cellular data", "How Cloud Copies Work", "Upload mode", "Manual selection",
                      "Choose Items to Restore", "Restore Items or Test Recovery", "cloud recovery", "Test Connection",
-                     "Allow Backups", "Recheck All Remote Files"] {
+                     "Allow Backups", "Recheck All Remote Files", "MEGA choose items to restore",
+                     "Koofr recheck all remote files", "MEGA backup recheck", "Koofr restore backups"] {
             XCTAssertTrue(StudioQuery(text).matchesCloudCopies, text)
         }
         XCTAssertTrue(StudioQuery("Lock & Return to Calculator").matchesCalculatorLock)
@@ -106,6 +113,8 @@ final class StudioAppearanceTests: XCTestCase {
         XCTAssertFalse(StudioQuery("Require Cloud Backup Before Deletion").matchesCloudCopies)
         XCTAssertFalse(StudioQuery("Require Cloud Backup Before Deletion").matchesPrivacy)
         XCTAssertFalse(StudioQuery("Restore Items or Test Recovery").matchesBackups)
+        XCTAssertFalse(StudioQuery("Choose Items to Restore").matchesBackups)
+        XCTAssertFalse(StudioQuery("choose backup files qzx").matchesBackups)
         XCTAssertFalse(StudioQuery("Lock Screen").matchesCalculatorLock)
         XCTAssertFalse(StudioQuery("Privacy & Access").matchesAbout)
         XCTAssertFalse(StudioQuery("Create Backup").matchesCloudCopies)

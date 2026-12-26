@@ -8,7 +8,7 @@ Use this as a guide for future screens. The two patches carry the implementation
 - Group destinations by task. Use short, semibold sentence-case headings. Use one background for a related group with subtle separators aligned to its labels. Avoid nesting a second card around every row.
 - Use a 20 pt SF Symbol fitted inside a 28 pt square, then a 14 pt gap to the text. Keep a consistent 42 pt divider inset from the row content origin. Allow 56 pt minimum Settings row height and a minimum 44 pt interactive region. Make the whole row tappable.
 - Reserve dimming for genuinely unavailable actions. Dim only the unavailable size stepper symbol at the two ends of the slider. Show a clear title and at most one useful detail. Let labels wrap at larger sizes. No extra confirmation when switching size or color.
-- Search works on the English Settings destination labels and selected terms in these patches. It never searches private content. Add localized terms when localizing the Settings directory.
+- Search works on the English Settings destination labels and selected terms in these patches. Choose Backup Files and Check a Backup find Backups. Keep provider tasks searchable without combining unrelated words across controls. Search never includes private content. Add localized terms when localizing the Settings directory.
 
 ## Size
 
@@ -37,7 +37,9 @@ Use the existing theme storage and semantic colors. The reference JSON includes 
 
 ## Prove the interaction
 
-In the calculator, protect each accessibility label and value for a code-length standalone number, including the editor, previous expression, fitted result and scrolling result. A unary sign, parentheses and repeated Equals keep that protection. Ordinary equations and recalled answers remain accessible.
+In the calculator, protect each accessibility label and value for a code-length standalone number, including the editor, previous expression, fitted result and scrolling result. A unary sign, parentheses, a trailing decimal point, a zero fraction or zero exponent and repeated Equals keep that protection. An error still announces its generic correction. Ordinary equations and recalled answers remain accessible.
+
+In a backup review, put a solid dark circle behind the white Favorite heart. Mirror this badge in the spoken label. Omit both from covered items and grouped copies. Check the loaded thumbnails, source names, selection badges and the last row above the import bar.
 
 On a photo or movie, keep the 44 pt Close, Lock and Snap Options symbols and the Details gesture hint readable over black letterboxing and bright frames. Pair the active theme’s text with its own surface just inside the native glass edge. Use a solid fill for Reduce Transparency or increased contrast. Check a fixed light theme and both adaptive appearances with actual media.
 

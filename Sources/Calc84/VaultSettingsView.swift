@@ -5,16 +5,27 @@ import CalcCore
 // Match the fixed names of nested settings to their top-level destinations.
 // Never include account names, file paths or library contents in this list.
 extension StudioQuery {
+    private static let backupFileActions = "Choose Backup Files Check a Backup"
+
     var matchesBackups: Bool {
-        matches("Backups Create Backup Import Backup Check a Backup Transfer to iPhone Space Details " +
+        matches("Backups Create Backup Import Backup \(Self.backupFileActions) Transfer to iPhone Space Details " +
+                "Add from Backup Review Backup Review Import " +
                 "Back Up to Connected Folder Automatic Daily Backup Backup Status Backup Health " +
                 "Require Cloud Backup Before Deletion Private Backup Reminders Backup Help How to Import from Files " +
                 "Restore after reinstalling export recovery AirDrop update updating")
     }
     var matchesCloudCopies: Bool {
-        matches("How Cloud Copies Work backups MEGA Koofr sync Never Upload Back Up Now iCloud Drive & Files " +
-                "Allow cellular data Upload mode Manual selection Automatic Choose Items to Restore " +
-                "Restore Items or Test Recovery Test Connection Allow Backups Recheck All Remote Files")
+        let common = "How Cloud Copies Work backups MEGA Koofr sync Never Upload Back Up Now iCloud Drive & Files " +
+                     "Allow cellular data Upload mode Manual selection Automatic " +
+                     "Restore Items or Test Recovery Test Connection Allow Backups"
+        let choose = "Choose Items to Restore"
+        let recheck = "Recheck All Remote Files"
+        // Don't assemble a local file action from unrelated cloud labels.
+        // Provider and task terms can still be combined in any order.
+        if matches(Self.backupFileActions) {
+            return matches(common) || matches(choose) || matches(recheck)
+        }
+        return matches("\(common) \(choose) \(recheck)")
     }
     var matchesPrivacy: Bool {
         matches("Privacy & Access Change Calculator Code Forgot Your Calculator Code? Replace Recovery Key " +
