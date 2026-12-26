@@ -201,6 +201,7 @@ struct StudioAction: ButtonStyle {
 struct StudioSizeSection: View {
     @AppStorage(StudioSize.preference, store: .standard) private var raw = StudioSize.ultraCompact.rawValue
     @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.colorScheme) private var scheme
     var surface: Color
     var symbolColor: Color
     var valueColor: Color = .secondary
@@ -240,7 +241,16 @@ struct StudioSizeSection: View {
                     change(-1, icon: "textformat.size.smaller", title: "Decrease interface size")
                     Slider(value: selection, in: -2...4, step: 1) { Text("Interface size") }
                         .labelsHidden().frame(minHeight: 44)
-                        .accessibilityValue(Text(scale.title))
+                        .background {
+                            // Raise contrast under the translucent dark track.
+                            // Keep the native thumb, stops, and interaction.
+                            if #available(iOS 26.0, *), scheme == .dark {
+                                Capsule().fill(valueColor.opacity(0.66))
+                                    .frame(height: 5).padding(.horizontal, 1)
+                                    .allowsHitTesting(false).accessibilityHidden(true)
+                            }
+                        }
+                        .accessibilityValue(Text("\(scale.title), \(scale.rawValue - StudioSize.ultraCompact.rawValue + 1) of \(StudioSize.allCases.count)"))
                         .accessibilityIdentifier("appearance.interfaceScale")
                     change(1, icon: "textformat.size.larger", title: "Increase interface size")
                 }

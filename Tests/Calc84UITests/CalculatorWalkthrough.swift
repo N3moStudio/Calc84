@@ -71,7 +71,22 @@ extension Calc84UITests {
         XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 6), .completed)
         Thread.sleep(forTimeInterval: 1.5)
         XCTAssertTrue(appearance.exists && theme.isSelected && theme.isHittable)
+        let slider = app.sliders["appearance.interfaceScale"].firstMatch
+        XCTAssertTrue(slider.isHittable)
         try captureCalculator("walk-calculator-theme")
+        let increase = app.buttons["appearance.increase"].firstMatch
+        let decrease = app.buttons["appearance.decrease"].firstMatch
+        func sizeLabel(_ title: String) -> XCUIElement {
+            app.staticTexts.matching(NSPredicate(format: "identifier == %@ AND label == %@",
+                                                 "appearance.scaleTitle", title)).firstMatch
+        }
+        XCTAssertFalse(decrease.isEnabled)
+        increase.tap()
+        XCTAssertTrue(sizeLabel("Extra compact").waitForExistence(timeout: 5))
+        XCTAssertTrue(decrease.isEnabled)
+        decrease.tap()
+        XCTAssertTrue(sizeLabel("Ultra compact").waitForExistence(timeout: 5))
+        XCTAssertFalse(decrease.isEnabled)
         leaveAppearance()
         XCTAssertEqual(display.value as? String, "164")
         XCTAssertEqual(basicFrames(), original)

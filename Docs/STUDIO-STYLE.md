@@ -13,9 +13,9 @@ Use this as a guide for future screens. The two patches carry the implementation
 ## Size
 
 - Apply StudioPresentation to the app’s existing view tree. It reads the original system size even when a sheet reapplies it. Use StudioSizeSection in a native List or Form and let the host supply its surface and icon colors.
-- Use a rounded system font design for ordinary SwiftUI text. Respect custom fonts, numeric displays and native controls. Use semantic font sizes so the slider can act on them. Keep existing geometry for the keypad, grids, charts and widget families. Check content at large sizes.
+- Use a rounded system font design for ordinary SwiftUI text. Respect custom fonts, numeric displays and native controls. Use semantic font sizes so the slider can act on them. Keep existing geometry for the keypad, grids, charts and widget families. Let landscape toolbar shadows extend past the readout column while long expressions stay inside it. Check content at large sizes.
 - Use the shared scale for padding and label gaps on Settings screens. The app saves the raw value in its own standard defaults domain under personal.studio.interfaceSize.v1. Changing one app does not update another.
-- The scale follows Elsepin. Standard keeps the earlier one-step reduction. Large matches the system’s ordinary size. Clamp to the ordinary range from xSmall through xxxLarge. Accessibility categories retain their full size. Several compact positions can share a minimum font size, so the Settings margins also change.
+- The scale follows Elsepin. Standard keeps the earlier one-step reduction. Large matches the system’s ordinary size. Clamp to the ordinary range from xSmall through xxxLarge. Accessibility categories retain their full size. The native slider reports its named position out of seven. In dark mode on iOS 26, check the contrast of the unfilled track against the surface. Several compact positions can share a minimum font size, so the Settings margins also change.
 
 | Slider | Stored | Ordinary category shift | Appearance card vertical padding |
 | --- | --- | --- | --- |
