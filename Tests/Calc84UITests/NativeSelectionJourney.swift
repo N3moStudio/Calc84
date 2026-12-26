@@ -24,6 +24,7 @@ extension Calc84UITests {
         let recentlyDeleted = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Recently Deleted")).firstMatch
         XCTAssertTrue(recentlyDeleted.waitForExistence(timeout: 5))
 
+        try captureCalculator("albums")
         search.tap()
         XCTAssertTrue(search.isSelected)
         XCTAssertFalse(library.isSelected)
@@ -32,7 +33,13 @@ extension Calc84UITests {
             format: "label BEGINSWITH %@ OR placeholderValue BEGINSWITH %@", "Search names, albums", "Search names, albums"
         )).firstMatch
         XCTAssertTrue(searchField.waitForExistence(timeout: 5))
-        capture("reduce-motion-native-search-tab")
+        if app.keyboards.firstMatch.exists {
+            // Do not record a keyboard or any suggestion bar. Exercise search
+            // with the empty field and only authenticate its tab state.
+            XCTAssertTrue(search.isSelected)
+        } else {
+            try captureCalculator("search")
+        }
 
         library.tap()
         XCTAssertTrue(library.isSelected)

@@ -56,13 +56,10 @@ extension Calc84UITests {
             XCTAssertTrue(plus.isHittable && plus.isEnabled)
             plus.tap()
             checkSize(size)
-            if size == "Standard" {
-                XCTAssertFalse(reset.exists)
-                capture("review-size-standard")
-            }
+            if size == "Standard" { XCTAssertFalse(reset.exists) }
+            capture("review-size-" + size.lowercased().replacingOccurrences(of: " ", with: "-"))
         }
         XCTAssertFalse(plus.isEnabled)
-        capture("review-size-largest")
         minus.tap()
         checkSize("Large")
         // Drag the native thumb to each actual endpoint. Normalized XCTest

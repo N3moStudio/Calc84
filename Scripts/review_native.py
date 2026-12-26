@@ -241,6 +241,9 @@ class Review:
         for state, width, height, scale in re.findall(r'QA_SCREEN ([a-z-]+) (\d{2,4}) (\d{2,4}) ([123])\b', log):
             if state in PALETTE + DEVICE_SCREENS + ['emergency']:
                 self.report.setdefault('display', {}).setdefault(name, {})[state] = [int(width), int(height), int(scale)]
+        if motion:
+            self.report['reduceTransparency'] = ('enabled' if 'QA_OPAQUE_ACTIVE' in log else
+                                                 'disabled' if 'QA_OPAQUE_INACTIVE' in log else 'unverified')
         for marker in ('QA_RETURN_LOCKED', 'QA_RETURN_REVIEW'):
             if marker in log:
                 print(marker, flush=True)
@@ -650,8 +653,9 @@ class Review:
                 if method.endswith('/testStudioIconSelectionAndRelaunch'):
                     self.record_extra('icons', result, ['icons'])
                 if method.endswith('/testStudioSizeThemesAndRelaunch'):
-                    self.record_extra('studio', result, ['size-ultra', 'size-standard', 'size-largest',
-                                                         'sand', 'alpine', 'petal'])
+                    self.record_extra('studio', result, ['size-ultra', 'size-extra-compact', 'size-compact',
+                                                         'size-small', 'size-standard', 'size-large',
+                                                         'size-largest', 'sand', 'alpine', 'petal'])
                 if method.endswith('/testStudioAccessibilityLayout'):
                     self.record_extra('studio-phone', result, ['studio-accessibility'])
                 if method.endswith('/testSettingsAndRecoveryMenusReturnWithoutChangingTheLibrary'):
@@ -660,13 +664,21 @@ class Review:
         boot(self.device)
         simctl('spawn', self.device, 'defaults', 'write', 'com.apple.Accessibility',
                'ReduceMotionEnabled', '-bool', 'true')
+        simctl('spawn', self.device, 'defaults', 'write', 'com.apple.Accessibility',
+               'ReduceTransparencyEnabled', '-bool', 'true')
         simctl('shutdown', self.device)
         boot(self.device)
         require(simctl('spawn', self.device, 'defaults', 'read', 'com.apple.Accessibility',
                        'ReduceMotionEnabled') == '1', 'Motion preference was not retained')
         accessibility = {m for m in expected(APP) if '/NativeSelectionAccessibilityTests/' in m}
         require(accessibility, 'Missing UIKit motion check')
-        self.xcode('motion', accessibility | {MOTION}, motion=True)
+        result = self.xcode('motion', accessibility | {MOTION}, motion=True)
+        folder = self.path / 'navigation-raw'
+        subprocess.run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', result,
+                        '--output-path', folder], stdout=subprocess.DEVNULL, check=True)
+        hashes = export_screens(folder, OUT / 'screens/navigation', {'review-albums', 'review-search'})
+        require('review-albums' in hashes, 'Missing Albums review')
+        self.report.setdefault('extraScreens', {})['navigation'] = hashes
         require(not failed, 'Failed UI checks ' + ', '.join(failed))
 
     def media(self):
@@ -787,7 +799,7 @@ def collect(folder):
         if split:
             validate_candidate_phase(data, phase)
             result.setdefault('environments', {})[phase] = {k: data[k] for k in
-                ('runtime', 'defaultDevice', 'locale', 'xcode', 'display', 'sameContainer', 'activityExtension')
+                ('runtime', 'defaultDevice', 'locale', 'xcode', 'display', 'sameContainer', 'activityExtension', 'reduceTransparency')
                 if k in data}
         if phase in PHASES:
             result['phases'][phase] = data['runs']

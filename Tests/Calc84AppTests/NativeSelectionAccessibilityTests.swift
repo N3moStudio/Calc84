@@ -24,6 +24,8 @@ final class NativeSelectionAccessibilityTests: XCTestCase {
     func testSimulatorReduceMotionIsEnabled() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["CALC84_MOTION_QA"] == "1",
                           "Runs in the dedicated Reduce Motion configuration.")
+        // A preference write alone does not prove UIKit has applied it.
+        print(UIAccessibility.isReduceTransparencyEnabled ? "QA_OPAQUE_ACTIVE" : "QA_OPAQUE_INACTIVE")
         XCTAssertTrue(UIAccessibility.isReduceMotionEnabled,
                       "Enable Reduce Motion on the simulator before running the native tab journey.")
     }
