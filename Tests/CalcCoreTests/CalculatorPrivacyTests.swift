@@ -44,6 +44,18 @@ final class CalculatorPrivacyTests: XCTestCase {
         }
     }
 
+    func testMalformedStandaloneDecimalsStayPrivateBeforeAndAfterErrors() {
+        let signed = Calculator.toggleSign("123456")
+        for entry in [signed + ".", signed + ".0", "123456..", "123456.0.", "123456E0."] {
+            XCTAssertThrowsError(try Calculator.evaluate(entry))
+            XCTAssertTrue(CalculatorReadoutPrivacy.concealsEntry(entry), entry)
+            XCTAssertFalse(VaultCode.isDirectEntry(entry, evaluated: false))
+        }
+        for entry in [signed + "+0", signed + "−0", "123456.0×0", "123456E0+0"] {
+            XCTAssertFalse(CalculatorReadoutPrivacy.concealsEntry(entry), entry)
+        }
+    }
+
     func testPrivateInputNeverBecomesEligibleMath() {
         for value in ["", "7", "123456", "-125", "9.1", "0.0003", "(123456)", "(-42)",
                       "((+42))", "-(2)", "--1", "1E-3", "(1e+3)", "(π)"] {

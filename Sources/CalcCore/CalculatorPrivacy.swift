@@ -26,16 +26,20 @@ public enum CalculatorReadoutPrivacy {
         let operand = expression.drop(while: { "(+−-".contains($0) })
         let digits = operand.prefix(while: { $0.isNumber })
         guard VaultCode.isDirectEntry(String(digits), evaluated: false) else { return false }
-        // A trailing decimal point, zero fraction or zero exponent leaves
-        // the same standalone value, even while the suffix is unfinished.
-        var tail = operand[digits.endIndex...]
-        if tail.first == "." { tail = tail.dropFirst().drop(while: { $0 == "0" }) }
-        if tail.first == "E" || tail.first == "e" {
-            tail = tail.dropFirst()
-            if let sign = tail.first, "+−-".contains(sign) { tail = tail.dropFirst() }
-            tail = tail.drop(while: { $0 == "0" })
+        // Editing can put a point outside a sign group or leave a second
+        // point after a zero fraction. Protect these even on a parse error.
+        // Only a sign directly after E belongs to a numeric suffix.
+        var afterExponent = false
+        for symbol in operand[digits.endIndex...] {
+            switch symbol {
+            case ")", ".", "0": break
+            case "E", "e": afterExponent = true; continue
+            case "+", "−", "-": guard afterExponent else { return false }
+            default: return false
+            }
+            afterExponent = false
         }
-        return tail.allSatisfy { $0 == ")" }
+        return true
     }
 }
 
