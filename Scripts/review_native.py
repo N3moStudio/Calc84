@@ -174,6 +174,19 @@ def privacy_cases():
     return app, ui
 
 
+def capture_geometry(log):
+    """Keep only approved XCTest window sizes, including the backup journeys."""
+    approved = {*DIRECTORY_SCREENS, *FILTER_SCREENS, *HIDDEN_SCREENS, *WALK_SCREENS, *PALETTE,
+                *DEVICE_SCREENS, *STUDIO_SCREENS, *BACKUP_ROUTE_SCREENS, 'resume-backup',
+                'emergency', 'albums', 'search', 'scientific', 'scientific-wide',
+                'delete', 'protected', 'permanent', 'lock', 'icons', 'studio-accessibility'}
+    display = {}
+    for state, width, height, scale in re.findall(r'QA_SCREEN ([a-z-]+) (\d{2,4}) (\d{2,4}) ([123])\b', log):
+        if state in approved or 'review-' + state in SCREEN_NAMES:
+            display[state] = [int(width), int(height), int(scale)]
+    return display
+
+
 def setup_cases(phase):
     remaining = expected(UI) - {REVIEW, REVIEW_WIDE, JOURNEY, PHOTO, MOTION}
     if os.getenv('CALC84_SPLIT_QA') != '1':
@@ -249,13 +262,8 @@ class Review:
         with logfile.open('wb') as stream:
             process = subprocess.run(command, env=env, stdout=stream, stderr=subprocess.STDOUT)
         log = logfile.read_text(errors='replace')
-        for state, width, height, scale in re.findall(r'QA_SCREEN ([a-z-]+) (\d{2,4}) (\d{2,4}) ([123])\b', log):
-            if (state in DIRECTORY_SCREENS + FILTER_SCREENS + HIDDEN_SCREENS or state in WALK_SCREENS or state in PALETTE + DEVICE_SCREENS or 'review-' + state in SCREEN_NAMES or state in {
-                    'emergency', 'albums', 'search', 'scientific', 'scientific-wide', 'consent', 'concealed',
-                    'delete', 'protected', 'permanent', 'lock', 'icons', 'studio-accessibility', 'size-ultra',
-                    'size-extra-compact', 'size-compact', 'size-small', 'size-standard', 'size-large', 'size-largest',
-                    'sand', 'alpine', 'petal'}):
-                self.report.setdefault('display', {}).setdefault(name, {})[state] = [int(width), int(height), int(scale)]
+        if display := capture_geometry(log):
+            self.report.setdefault('display', {})[name] = display
         for rotation in re.findall(r'QA_ROTATION \d{2,4}x\d{2,4} layout=(?:true|false) equals=(?:true|false)', log):
             self.report.setdefault('rotation', {}).setdefault(name, []).append(rotation)
             print(rotation, flush=True)

@@ -50,7 +50,7 @@ jobs:
           brew install xcodegen
           python3 Scripts/prepare_mega.py --simulator
           python3 Scripts/prepare_simulator.py
-      - name: Check pending backup, independent keys, overlapping imports and return to Library
+      - name: Check backup resume, separate keys, Library return and all four capture dimensions
         if: env.CHECKS == 'backups'
         run: python3 -u Scripts/review_native.py --phase backups
       - name: Verify calculator accessibility, backup thumbnails and Settings search
