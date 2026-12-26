@@ -18,6 +18,8 @@ extension Calc84UITests {
         if sine.exists {
             tap("Calculator mode"); tap("Basic Calculator")
             XCTAssertTrue(sine.waitForNonExistence(timeout: 8))
+            XCTAssertTrue(app.buttons["Equals"].isHittable, "Equals after selecting Basic")
+            XCTAssertTrue(app.buttons["Clear all"].isHittable, "Clear after selecting Basic")
         }
         XCTAssertLessThan(app.windows.firstMatch.frame.width, app.windows.firstMatch.frame.height)
     }

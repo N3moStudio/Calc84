@@ -124,13 +124,19 @@ struct CalculatorView: View {
             }.foregroundStyle(ink)
                 .tint(ink)
                 .background { canvas.ignoresSafeArea() }
-                .allowsHitTesting(!showingMode)
-                .accessibilityHidden(showingMode)
+                // The modal layer owns every touch while open. Never disable
+                // or reactivate the keypad's gesture recognizers to present it.
                 .overlayPreferenceValue(ModeAnchor.self) { anchor in
-                    if let anchor {
+                    if showingMode, let anchor {
                         GeometryReader { proxy in
                             modeOverlay(source: proxy[anchor], available: proxy.size)
-                        }.allowsHitTesting(showingMode)
+                        }
+                        .accessibilityElement(children: .contain)
+                        .accessibilityAddTraits(.isModal)
+                        .transition(reduceMotion ? .opacity : .asymmetric(
+                            insertion: .scale(scale: 0.16, anchor: .topTrailing).combined(with: .opacity),
+                            removal: .opacity
+                        ))
                     }
                 }
         }
@@ -300,24 +306,21 @@ struct CalculatorView: View {
                     label: degrees ? "Use Radians" : "Use Degrees", selected: false) { degrees.toggle() }
         }.padding(.vertical, 6).foregroundStyle(ink).font(.body)
         return ZStack(alignment: .topLeading) {
-            if showingMode {
-                Button { setModeMenu(false) } label: {
-                    Color.clear.contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Close calculator menu")
-                .accessibilitySortPriority(-1)
-                .keyboardShortcut(.cancelAction)
-                ViewThatFits(in: .vertical) {
-                    rows.fixedSize(horizontal: false, vertical: true)
-                    ScrollView { rows }.scrollBounceBehavior(.basedOnSize)
-                }
-                .frame(width: width)
-                .modifier(Calc84Glass(tint: .clear, shape: RoundedRectangle(cornerRadius: 27), interactive: false))
-                .frame(maxHeight: max(44, available.height - y - 8), alignment: .top)
-                .transition(reduceMotion ? .opacity : .scale(scale: 0.16, anchor: .topTrailing).combined(with: .opacity))
-                .padding(.leading, x).padding(.top, y)
+            Button { setModeMenu(false) } label: {
+                Color.clear.contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close calculator menu")
+            .accessibilitySortPriority(-1)
+            .keyboardShortcut(.cancelAction)
+            ViewThatFits(in: .vertical) {
+                rows.fixedSize(horizontal: false, vertical: true)
+                ScrollView { rows }.scrollBounceBehavior(.basedOnSize)
+            }
+            .frame(width: width)
+            .modifier(Calc84Glass(tint: .clear, shape: RoundedRectangle(cornerRadius: 27), interactive: false))
+            .frame(maxHeight: max(44, available.height - y - 8), alignment: .top)
+            .padding(.leading, x).padding(.top, y)
         }
         .accessibilityAction(.escape) { setModeMenu(false) }
     }
@@ -362,7 +365,10 @@ struct CalculatorView: View {
             if scientific {
                 scientificKeys(width: width, height: height, spacing: spacing).padding(.bottom, spacing)
             }
-            numberPad(width: width, height: height, spacing: spacing).padding(.bottom, bottom)
+            // A mode change replaces all twenty key frames at once. Give
+            // the new pad fresh hit regions, keeping input in CalculatorView.
+            numberPad(width: width, height: height, spacing: spacing)
+                .id(scientific).transition(.identity).padding(.bottom, bottom)
         }.frame(width: max(width, toolbarWidth))
             .frame(minHeight: size.height, alignment: .bottom).frame(maxWidth: .infinity)
         return ViewThatFits(in: .vertical) {
@@ -657,22 +663,32 @@ struct CalculatorView: View {
     }
     @ViewBuilder private func key(_ value: String, side: CGFloat, height: CGFloat) -> some View {
         if value == "=" {
-            // One control owns tap and hold across both layouts. A separate
-            // SwiftUI high-priority gesture could leave Equals unreachable
-            // after switching between the expanded and scientific pads.
-            CalculatorEqualsButton(evaluate: { press("=") }, hold: unlockLibrary,
-                                   emergency: (doubleEquals || EmergencyAccess.blocked) ? emergencyAction : nil,
-                                   highlight: UIColor(operatorInk))
-                .frame(width: side, height: height)
-                .background(operatorFill, in: Capsule())
-                .overlay {
-                    keyLabel("=", side: side, height: height)
-                        .foregroundStyle(operatorInk)
-                        .allowsHitTesting(false).accessibilityHidden(true)
-                }
+            if #available(iOS 26.0, *), !doubleEquals, !EmergencyAccess.blocked {
+                modernEquals(side: side, height: height)
+            } else {
+                // SwiftUI on iOS 17 can consume the tap when a high-priority hold fails.
+                // Keep the same appearance and give the native button both actions.
+                CalculatorEqualsButton(evaluate: { press("=") }, hold: unlockLibrary,
+                                       emergency: (doubleEquals || EmergencyAccess.blocked) ? emergencyAction : nil,
+                                       highlight: UIColor(operatorInk))
+                    .frame(width: side, height: height)
+                    .background(operatorFill, in: Capsule())
+                    .overlay {
+                        keyLabel("=", side: side, height: height)
+                            .foregroundStyle(operatorInk)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+            }
         } else { keyFace(value, side: side, height: height) }
     }
 
+    private func modernEquals(side: CGFloat, height: CGFloat) -> some View {
+        keyFace("=", side: side, height: height)
+            // Recognize at the threshold while still held; a short tap remains Equals.
+            .highPriorityGesture(LongPressGesture(minimumDuration: 0.5, maximumDistance: 10)
+                .onEnded { _ in unlockLibrary() })
+            .accessibilityAction(named: "Hold Equals") { unlockLibrary() }
+    }
     private func keyFill(_ value: String) -> Color {
         if ["÷", "×", "−", "+", "="].contains(value) { return operatorFill }
         let utility = ["⌫", "AC", "%"].contains(value)
@@ -730,6 +746,7 @@ struct CalculatorView: View {
     }
 
     private func unlockLibrary() {
+        guard !showingMode else { return }
         finishPair()
         guard directCodeEntry, !didEvaluate, expression.isEmpty || VaultCode.isDirectEntry(expression, evaluated: didEvaluate),
               scenePhase == .active, !access else { return }
@@ -812,7 +829,7 @@ struct CalculatorView: View {
     }
 
     private func press(_ value: String) {
-        guard scenePhase == .active, !access else { return }
+        guard scenePhase == .active, !access, !showingMode else { return }
         // An edit followed by AC must not revive an earlier in-flight hold.
         unlockRequest = nil
         if value == "=", EmergencyAccess.enabled {
