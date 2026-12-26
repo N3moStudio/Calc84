@@ -117,7 +117,7 @@ private struct BackupHealthItems: View {
                 ForEach(items) { item in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(item.overviewName)
-                        Text(reason(item.id, report: report)).font(.footnote)
+                        Text(reason(item, report: report)).font(.footnote)
                             .foregroundStyle(Calc84Palette.color(.muted))
                         if !item.isPreviewHidden { Text(item.chronologicalDate, format: .dateTime.month().day().year().hour().minute())
                             .font(.caption).foregroundStyle(Calc84Palette.color(.muted))
@@ -129,9 +129,9 @@ private struct BackupHealthItems: View {
             .searchable(text: $search, prompt: "Search filenames")
     }
 
-    private func reason(_ id: UUID, report: BackupHealth) -> String {
+    private func reason(_ item: VaultItem, report: BackupHealth) -> String {
         func names(_ sets: [CloudProvider: Set<UUID>]) -> [String] {
-            CloudProvider.allCases.filter { sets[$0]?.contains(id) == true }.map(\.title)
+            CloudProvider.allCases.filter { sets[$0]?.contains(item.id) == true }.map(\.title)
         }
         switch group {
         case .protected:
@@ -143,7 +143,9 @@ private struct BackupHealthItems: View {
             return "Backup failed for " + names(report.failed).joined(separator: " and ")
         case .uncovered:
             return CloudProvider.allCases.map { provider in
-                if vault.cloudPreferences[provider].blocked.contains(id) { return provider.title + " · Never Upload" }
+                if let reason = BackupSelectionSummary.Exclusion(item, policy: vault.cloudPreferences[provider]) {
+                    return provider.title + " · " + reason.rawValue
+                }
                 if !cloud.connected.contains(provider) { return provider.title + " · not connected" }
                 if !cloud.backupConnections.contains(provider) { return provider.title + " · approval needed" }
                 return provider.title + " · not selected"

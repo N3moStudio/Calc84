@@ -132,9 +132,11 @@ private struct ProviderForecast: View {
 
 enum CopyReviewLabel {
     static func policy(_ policy: CloudBackupPolicy, item: VaultItem) -> String {
-        if policy.blocked.contains(item.id) { return "Never Upload" }
-        if item.isDeletionProtected { return "paused by Photo Lock" }
-        return policy.includes(item) ? "eligible" : "not selected"
+        switch BackupSelectionSummary.Exclusion(item, policy: policy) {
+        case .neverUpload: return "Never Upload"
+        case .photoLock: return "paused by Photo Lock"
+        case nil: return policy.includes(item) ? "eligible" : "not selected"
+        }
     }
 
     static func title(_ item: VaultItem, number: Int, covered: Bool) -> String {

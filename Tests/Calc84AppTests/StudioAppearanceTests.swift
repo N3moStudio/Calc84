@@ -79,7 +79,9 @@ final class StudioAppearanceTests: XCTestCase {
 
     func testSettingsSearchFindsNestedDestinations() {
         for text in ["Create Backup", "Import Backup", "Check a Backup", "Transfer to iPhone", "Space Details",
-                     "Connected Folder", "Backup Status", "Backup Reminders", "reminder", "backup HELP", "AirDrop"] {
+                     "Connected Folder", "Back Up to Connected Folder", "Automatic Daily Backup", "Backup Status",
+                     "Backup Health", "Require Cloud Backup Before Deletion", "Backup Reminders", "Private Backup Reminders",
+                     "reminder", "backup HELP", "AirDrop", "How to Import from Files", "Restore after reinstalling"] {
             XCTAssertTrue(StudioQuery(text).matchesBackups, text)
         }
         for text in ["Originals and resources", "Stored resources", "Support & source", "guide recovery",
@@ -93,10 +95,17 @@ final class StudioAppearanceTests: XCTestCase {
             XCTAssertTrue(StudioQuery(text).matchesPrivacy, text)
         }
         for text in ["Never Upload", "Koofr never upload", "MEGA", "Back Up Now", "iCloud Drive & Files",
-                     "Allow cellular data", "How Cloud Copies Work"] {
+                     "Allow cellular data", "How Cloud Copies Work", "Upload mode", "Manual selection",
+                     "Choose Items to Restore", "Restore Items or Test Recovery", "cloud recovery", "Test Connection",
+                     "Allow Backups", "Recheck All Remote Files"] {
             XCTAssertTrue(StudioQuery(text).matchesCloudCopies, text)
         }
         XCTAssertTrue(StudioQuery("Lock & Return to Calculator").matchesCalculatorLock)
+        XCTAssertTrue(StudioQuery("Find Exact Copies").matchesStorageOptimizer)
+        XCTAssertFalse(StudioQuery("Find Exact Copies").matchesCloudCopies)
+        XCTAssertFalse(StudioQuery("Require Cloud Backup Before Deletion").matchesCloudCopies)
+        XCTAssertFalse(StudioQuery("Require Cloud Backup Before Deletion").matchesPrivacy)
+        XCTAssertFalse(StudioQuery("Restore Items or Test Recovery").matchesBackups)
         XCTAssertFalse(StudioQuery("Lock Screen").matchesCalculatorLock)
         XCTAssertFalse(StudioQuery("Privacy & Access").matchesAbout)
         XCTAssertFalse(StudioQuery("Create Backup").matchesCloudCopies)

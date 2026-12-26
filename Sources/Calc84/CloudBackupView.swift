@@ -288,7 +288,7 @@ struct CloudRestoreView: View {
                             recovery = ""
                         }.disabled(vault.busy || recovery.isEmpty)
                             .accessibilityIdentifier("cloud.reviewItems")
-                        Text("Review downloads the encrypted catalog. You'll see the download size before adding anything.")
+                        Text("Review downloads the encrypted catalog. You’ll see the download size unless you select a hidden item.")
                             .font(.footnote)
                     }
                     if testOnly { Text("Full recovery test").font(.headline) }

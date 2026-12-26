@@ -7,10 +7,14 @@ import CalcCore
 extension StudioQuery {
     var matchesBackups: Bool {
         matches("Backups Create Backup Import Backup Check a Backup Transfer to iPhone Space Details " +
-                "Connected Folder Backup Status Backup Reminders Backup Help export restore recovery AirDrop update updating")
+                "Back Up to Connected Folder Automatic Daily Backup Backup Status Backup Health " +
+                "Require Cloud Backup Before Deletion Private Backup Reminders Backup Help How to Import from Files " +
+                "Restore after reinstalling export recovery AirDrop update updating")
     }
     var matchesCloudCopies: Bool {
-        matches("How Cloud Copies Work backups MEGA Koofr sync Never Upload Back Up Now iCloud Drive & Files Allow cellular data")
+        matches("How Cloud Copies Work backups MEGA Koofr sync Never Upload Back Up Now iCloud Drive & Files " +
+                "Allow cellular data Upload mode Manual selection Automatic Choose Items to Restore " +
+                "Restore Items or Test Recovery Test Connection Allow Backups Recheck All Remote Files")
     }
     var matchesPrivacy: Bool {
         matches("Privacy & Access Change Calculator Code Forgot Your Calculator Code? Replace Recovery Key " +
@@ -23,6 +27,9 @@ extension StudioQuery {
     }
     var matchesCalculatorLock: Bool {
         matches("Lock & Return to Calculator")
+    }
+    var matchesStorageOptimizer: Bool {
+        matches("Library Storage Optimizer duplicates space Find Exact Copies")
     }
 }
 
@@ -41,7 +48,7 @@ struct VaultSettingsView: View {
         let cloud = query.matchesCloudCopies
         let privacy = query.matchesPrivacy
         let largest = query.matches("Library Largest Items size storage files photos videos")
-        let optimize = query.matches("Library Storage Optimizer duplicates space")
+        let optimize = query.matchesStorageOptimizer
         let about = query.matchesAbout
         return ThemedList {
             if look { Section { AppearanceSettingsCard() } }

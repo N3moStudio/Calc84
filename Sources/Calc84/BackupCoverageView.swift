@@ -2,6 +2,36 @@
 import SwiftUI
 import CalcCore
 
+struct BackupSelectionSummary {
+    enum Exclusion: String {
+        case neverUpload = "Never Upload"
+        case photoLock = "Photo Lock"
+
+        init?(_ item: VaultItem, policy: CloudBackupPolicy) {
+            // A provider exclusion still applies after the user removes Photo Lock.
+            if policy.blocked.contains(item.id) { self = .neverUpload }
+            else if item.isDeletionProtected { self = .photoLock }
+            else { return nil }
+        }
+    }
+
+    let eligible: Set<UUID>
+    private(set) var neverUpload = 0
+    private(set) var photoLockOnly = 0
+    private(set) var unselected = 0
+
+    init(items: [VaultItem], policy: CloudBackupPolicy) {
+        eligible = policy.itemIDs(in: items)
+        for item in items where item.visible && item.deletedAt == nil && !eligible.contains(item.id) {
+            switch Exclusion(item, policy: policy) {
+            case .neverUpload: neverUpload += 1
+            case .photoLock: photoLockOnly += 1
+            case nil: unselected += 1
+            }
+        }
+    }
+}
+
 struct BackupCoverageView: View {
     @EnvironmentObject private var vault: VaultModel
     @EnvironmentObject private var cloud: CloudBackupModel
@@ -14,15 +44,20 @@ struct BackupCoverageView: View {
     @AppStorage(RecoveryEvidenceStore.key) private var evidence = Data()
     @State private var libraryID: UUID?
     private var records: [RecoveryCheck] { (try? JSONDecoder().decode([RecoveryCheck].self, from: evidence)) ?? [] }
-    private var active: [VaultItem] { vault.items.filter { $0.visible && $0.deletedAt == nil } }
     var body: some View {
         let report = cloud.backupHealth(for: vault)
         BackupHealthSection(report: report)
         Section("Your backup copies") {
             VStack(alignment: .leading, spacing: 8) {
-                Label("Saved to Files", systemImage: "folder").font(.headline)
+                Label("Files backup", systemImage: "folder").font(.headline)
                 if lastExport > 0, savedLibrary == libraryID?.uuidString {
-                    Text(needsBackup ? "Library changes need a new backup" : "Current library saved; copied bytes verified")
+                    if needsBackup {
+                        Text("Library changes need a new backup")
+                    } else if report.currentFilesCopy && digest.utf8.count == 64 && digest.allSatisfy(\.isHexDigit) {
+                        Text("Current library saved. Copied bytes verified.")
+                    } else {
+                        Text("Couldn’t confirm the last save. Create a new backup.")
+                    }
                     Text(filename).font(.caption).textSelection(.enabled)
                     if !folder.isEmpty { Text("Folder: \(folder)").font(.caption).textSelection(.enabled) }
                     Text("Saved \(Date(timeIntervalSince1970: lastExport).formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(Calc84Palette.color(.muted))
@@ -30,7 +65,8 @@ struct BackupCoverageView: View {
                 } else {
                     Text("Create a backup of this library to start tracking it here.").foregroundStyle(Calc84Palette.color(.muted))
                 }
-                Text("Files contains all library items, including Recently Deleted. Check Files itself for iCloud upload completion.").font(.caption).foregroundStyle(Calc84Palette.color(.muted))
+                Text("Backups in Files include the whole library, even items in Recently Deleted. Check Files for cloud upload status.")
+                    .font(.caption).foregroundStyle(Calc84Palette.color(.muted))
             }.padding(.vertical, 6)
             ForEach(CloudProvider.backupProviders) { provider in
                 providerRow(provider, failures: report.failed[provider]?.count ?? 0)
@@ -42,11 +78,11 @@ struct BackupCoverageView: View {
     }
     private func providerRow(_ provider: CloudProvider, failures: Int) -> some View {
         let policy = vault.cloudPreferences[provider]
-        let eligible = policy.itemIDs(in: vault.items)
+        let summary = BackupSelectionSummary(items: vault.items, policy: policy)
+        let eligible = summary.eligible
         let receipt = cloud.receipt(for: provider)
         let sameLibrary = libraryID != nil && receipt?.vaultID == libraryID
         let pending = BackupCoverage.pending(eligible: eligible, saved: receipt?.itemIDs ?? [], changed: receipt?.needsBackup ?? true, sameLibrary: sameLibrary)
-        let blocked = active.filter { policy.blocked.contains($0.id) }.count
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Label(provider.title, systemImage: "icloud").font(.headline)
@@ -60,9 +96,10 @@ struct BackupCoverageView: View {
                 Text(cloud.phase).font(.footnote)
             } else if failures > 0 {
                 Label("Last backup failed for \(failures) selected items. Tap Back Up Now to retry.", systemImage: "exclamationmark.triangle")
-            } else if eligible.isEmpty { Text("No items chosen for this provider").foregroundStyle(Calc84Palette.color(.muted)) }
+            } else if eligible.isEmpty { Text("No eligible items for this provider").foregroundStyle(Calc84Palette.color(.muted)) }
             else { Text(pending == 0 ? "\(eligible.count) chosen items in a current backup" : "\(pending) chosen items need a current backup") }
-            Text("\(blocked) Never Upload · \(max(0, active.count - eligible.count - blocked)) not selected").font(.caption).foregroundStyle(Calc84Palette.color(.muted))
+            Text("\(summary.neverUpload) Never Upload · \(summary.photoLockOnly) Photo Lock only · \(summary.unselected) not selected")
+                .font(.caption).foregroundStyle(Calc84Palette.color(.muted))
             if sameLibrary, let receipt, let saved = receipt.saved {
                 Text("Last completed \(saved.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(Calc84Palette.color(.muted))
                 recovery(records.last(where: { $0.matchesCloud(provider: provider, receipt: receipt) }))
