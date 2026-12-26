@@ -232,7 +232,7 @@ private struct LibraryPane: View {
             // Concealment changes must reach inactive tabs before they reappear.
             if isActive { vault.textSearch.prune(items: items) }
             content.update(items: items, query: query)
-            selection.formIntersection(Set(content.visible.map(\.id)))
+            selection = content.visibleSelection(selection)
         }
         .task(id: query) {
             guard isActive else { return }
@@ -240,18 +240,20 @@ private struct LibraryPane: View {
             if !value.search.isEmpty { do { try await Task.sleep(nanoseconds: 150_000_000) } catch { return } }
             guard !Task.isCancelled else { return }
             content.update(items: vault.items, query: value)
+            selection = content.visibleSelection(selection)
         }
         .onReceive(vault.textSearch.$index) { index in
             photoIndexingEnabled = index.enabled
             guard isActive else { return }
             content.update(items: vault.items, query: query, recognizedText: index.enabled ? index.entries : [:])
+            selection = content.visibleSelection(selection)
         }
         .task(id: isActive) {
             guard isActive else { return }
             today = Calendar.current.startOfDay(for: Date())
             let index = vault.textSearch.index
             content.update(items: vault.items, query: query, recognizedText: index.enabled ? index.entries : [:])
-            selection.formIntersection(Set(content.visible.map(\.id)))
+            selection = content.visibleSelection(selection)
             await vault.refreshLibraryExtras()
         }
         .libraryDeletionAlert($deletion) { selection = []; selecting = false }
@@ -716,7 +718,7 @@ private struct LibraryPane: View {
     }
     private var albumEditor: some View {
         NavigationStack {
-            AlbumTagEditor(ids: selection) { albumSheet = false; selection = [] }
+            AlbumTagEditor(ids: content.visibleSelection(selection)) { albumSheet = false; selection = [] }
         }
     }
 }

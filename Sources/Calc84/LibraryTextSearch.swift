@@ -38,12 +38,21 @@ final class LibraryTextSearch: ObservableObject {
     private var task: Task<Void, Never>?
     private var request = UUID()
     private var loaded = false
+    private(set) var pausedByUser = false
+    private let pausedMessage = "Indexing paused for this session. Tap Index New Photos to resume."
     private static let enabledKey = "arithen.photoIndexing.enabled.v1"
     func lock() {
         task?.cancel(); request = UUID(); loaded = false; index = .init(); running = false; error = nil
+        pausedByUser = false
         status = "Text search is off. Names, albums, and tags still work."
     }
     func pause() { task?.cancel() }
+    func pauseForSession() {
+        guard running else { return }
+        pausedByUser = true
+        status = pausedMessage
+        pause()
+    }
     func prune(items: [VaultItem]) {
         var next = index; next.prune(items: items)
         if next != index { index = next }
@@ -62,7 +71,11 @@ final class LibraryTextSearch: ObservableObject {
             if !current.enabled { current.entries = [:] }
             index = current; loaded = true
             resumeWhenIdle(vault: vault)
-            status = current.enabled ? "\(result.entries.count) photos checked. New photos are indexed after import." : "Text search is off. Names, albums, and tags still work."
+            if current.enabled {
+                status = pausedByUser ? pausedMessage : "\(current.entries.count) photos checked. New photos are indexed after import."
+            } else {
+                status = "Text search is off. Names, albums, and tags still work."
+            }
         } catch {
             if request == ticket, vault.unlocked, vault.generation == generation {
                 self.error = "The search index couldn’t be read. Turn text search off to clear it, then enable it to rebuild. Your original photos are unchanged."
@@ -74,7 +87,7 @@ final class LibraryTextSearch: ObservableObject {
     }
     func scan(vault: VaultModel) { start(vault: vault, enabled: true) }
     func resumeWhenIdle(vault: VaultModel) {
-        guard loaded, index.enabled, !running, vault.unlocked, !vault.busy,
+        guard loaded, index.enabled, !pausedByUser, !running, vault.unlocked, !vault.busy,
               vault.photoImportReview == nil, vault.fileImportReview == nil,
               UIApplication.shared.applicationState == .active,
               !ProcessInfo.processInfo.isLowPowerModeEnabled,
@@ -84,12 +97,19 @@ final class LibraryTextSearch: ObservableObject {
     }
     private func start(vault: VaultModel, enabled: Bool) {
         guard vault.unlocked, !vault.busy else { return }
+        pausedByUser = false
         let previous = task; previous?.cancel()
         request = UUID(); let ticket = request, generation = vault.generation
         running = true; error = nil
         task = Task {
             await previous?.value
-            defer { if ticket == request { running = false; task = nil } }
+            defer {
+                if ticket == request {
+                    if pausedByUser { status = pausedMessage }
+                    running = false
+                    task = nil
+                }
+            }
             do {
                 try Task.checkCancellation()
                 guard ticket == request, vault.unlocked, generation == vault.generation else { return }
@@ -145,7 +165,7 @@ final class LibraryTextSearch: ObservableObject {
                 if photos.isEmpty { status = "All eligible photos have been checked." }
             } catch {
                 guard ticket == request, vault.unlocked, generation == vault.generation else { return }
-                if Task.isCancelled { status = "Paused. Completed batches are saved; tap Index New Photos to continue." }
+                if Task.isCancelled { status = "Paused. Completed batches are saved. Tap Index New Photos to continue." }
                 else { self.error = error.localizedDescription; status = "Text search needs attention." }
             }
         }
@@ -166,7 +186,7 @@ struct PrivateSearchSettings: View {
             Section {
                 if search.running {
                     ProgressView(search.status)
-                    Button("Pause Indexing") { search.pause() }
+                    Button("Pause Indexing") { search.pauseForSession() }
                 } else {
                     Text(search.status)
                     if search.index.enabled { Button("Index New Photos") { search.scan(vault: vault) }.disabled(vault.busy) }

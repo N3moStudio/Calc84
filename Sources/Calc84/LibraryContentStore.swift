@@ -30,6 +30,11 @@ final class LibraryContentStore: ObservableObject {
     private var indexedItems: [UUID: VaultItem] = [:]
     private var documents: [UUID: String] = [:]
 
+    func visibleSelection(_ selection: Set<UUID>) -> Set<UUID> {
+        guard !selection.isEmpty else { return [] }
+        return selection.intersection(visible.lazy.map(\.id))
+    }
+
     func update(items: [VaultItem], query: LibraryQuery, recognizedText: [UUID: String]? = nil) {
         let textChanged = recognizedText.map { $0 != self.recognizedText } ?? false
         let itemsChanged = self.items != items
@@ -46,6 +51,9 @@ final class LibraryContentStore: ObservableObject {
             if itemsChanged { indexedItems = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) }) }
             self.recognizedText = text
         }
+        // Indexing runs while people browse and drag-select. Cache recognized
+        // words for the next query without resetting an unfiltered grid.
+        if !itemsChanged, self.query == query, query.search.isEmpty { return }
         if itemsChanged {
             self.items = items
             albumItems = items.filter { $0.visible && $0.deletedAt == nil }

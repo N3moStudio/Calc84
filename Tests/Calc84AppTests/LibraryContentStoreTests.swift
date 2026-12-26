@@ -57,6 +57,57 @@ final class LibraryContentStoreTests: XCTestCase {
         }
     }
 
+    func testIdleIndexBatchesKeepGridStableAndChangedQueriesDropStaleSelections() throws {
+        let a = try item("one"), b = try item("two")
+        let items = [a, b]
+        let store = LibraryContentStore()
+        var query = LibraryQuery(filter: "All", search: "", dateSource: .captured, newestFirst: true)
+        store.update(items: items, query: query)
+        let initial = store.revision
+        store.update(items: items, query: query, recognizedText: [a.id: "garden"])
+        XCTAssertEqual(store.revision, initial)
+        query.search = "garden"
+        store.update(items: items, query: query)
+        XCTAssertNotEqual(store.revision, initial)
+        let chosen: Set<UUID> = [a.id, b.id]
+        XCTAssertEqual(store.visibleSelection(chosen), [a.id])
+        store.update(items: items, query: query, recognizedText: [:])
+        XCTAssertTrue(store.visibleSelection(chosen).isEmpty)
+        query.search = ""
+        query.filter = LibrarySmartAlbum.unprotected.route
+        query.unprotected = chosen
+        store.update(items: items, query: query)
+        XCTAssertEqual(store.visibleSelection(chosen), chosen)
+        query.unprotected = [b.id]
+        store.update(items: items, query: query)
+        XCTAssertEqual(store.visibleSelection(chosen), [b.id])
+    }
+
+    func testManualIndexingPauseSurvivesReopeningSettingsUntilExplicitResumeOrLock() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let engine = VaultEngine(root: root)
+        _ = try await engine.create(password: VaultCode.generateRecovery())
+        let vault = VaultModel(engine: engine)
+        vault.unlocked = true
+        let index = vault.textSearch
+        index.scan(vault: vault)
+        XCTAssertTrue(index.running)
+        index.pauseForSession()
+        for _ in 0..<100 where index.running { try await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertFalse(index.running)
+        await index.load(vault: vault)
+        index.resumeWhenIdle(vault: vault)
+        XCTAssertTrue(index.pausedByUser)
+        XCTAssertFalse(index.running)
+        index.scan(vault: vault)
+        XCTAssertFalse(index.pausedByUser)
+        index.pauseForSession()
+        XCTAssertTrue(index.pausedByUser)
+        vault.lock()
+        XCTAssertFalse(index.pausedByUser)
+    }
+
     func testNotInAnAlbumFiltersSearchAndExcludesDeletedAndInternalItems() async throws {
         let unfiled = try item("Trip photo")
         let explicitlyUnfiled = try item("Receipt", metadata: ["albums": [String]()])
