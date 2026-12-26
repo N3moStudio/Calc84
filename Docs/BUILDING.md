@@ -97,3 +97,11 @@ artifact locally, then run `python Scripts/seal_ipa.py --decrypt PATH_TO_EXTRACT
 in an empty destination directory using the script's absolute path. Verify the
 printed SHA-256 against the device build. Without a recipient the workflow
 discards the package. No certificate or signing password belongs in CI.
+
+## Private device testing with the embedded activity
+
+The separate development build uses Xcode's generic iOS destination and Release configuration. In a clean checkout, prepare the device slice with `python3 Scripts/prepare_mega.py` and generate the project with `python3 Scripts/prepare_simulator.py --device-project`. The Calc84 scheme in `.build/device/Calc84Device.xcodeproj` contains the app and CalculatorActivity. It uses the production icon catalog, the same resources and the standard data container. The development project has no test targets or fixture media. Keep simulator and device dependencies in different checkouts.
+
+Use the unsigned arm64 output only for private testing. Check the entire IPA with `python3 Scripts/check_brand.py --ipa PATH/Calc84.ipa` and `python3 Scripts/inspect_device.py PATH/Calc84.ipa`. The second check expects the iOS 26.2 SDK and iOS 17.0 deployment target. Verify the SHA-256 again after encrypted transfer. Keep private keys, raw device builds and logs out of GitHub. These checks do not grant release approval. The existing release validation and provisioning requirements still apply separately.
+
+Before installing, create a fresh backup in Files outside the app and use **Check a Backup** with that file. Keep the recovery key separately. Preserve the existing app, signing identity and container. The installer must support the nested extension and its own identifier. Verify Live Activities on the actual phone after signing. The public-display permission is independent of the access block.

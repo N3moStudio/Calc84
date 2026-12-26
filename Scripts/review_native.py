@@ -449,7 +449,7 @@ class Review:
                                                          'size-small', 'size-standard', 'size-large',
                                                          'size-largest', 'sand', 'alpine', 'petal'])
                 if method.endswith('/testStudioAccessibilityLayout'):
-                    self.record_extra('studio-phone', result, ['studio-accessibility'])
+                    self.record_extra('studio-default-phone', result, ['studio-accessibility'])
                 if method.endswith('/testSettingsAndRecoveryMenusReturnWithoutChangingTheLibrary'):
                     self.record_extra('settings', result, ['folder', 'reminders', 'help', 'copies',
                                                            'access', 'replace', 'about'])
@@ -634,6 +634,18 @@ def verify_screens(folder, result):
     return len(files)
 
 
+def merge_screens(result, data):
+    # All jobs upload into a single screens/ tree. A repeated directory could
+    # hide another runtime's evidence even if both files had identical hashes.
+    keys = ('captures', 'extraScreens', 'partialScreens')
+    seen = {group for key in keys for group in result.get(key, {})}
+    for key in keys:
+        for group, hashes in data.get(key, {}).items():
+            require(group not in seen, 'Duplicate screenshot group ' + group)
+            result.setdefault(key, {})[group] = hashes
+            seen.add(group)
+
+
 def collect(folder):
     result = dict(scope='current-only', sha=revision(), source=source_digest(), phases={}, captures={}, passed=[])
     split = os.getenv('CALC84_SPLIT_QA') == '1'
@@ -654,10 +666,7 @@ def collect(folder):
         else:
             result.setdefault('additionalPhases', {})[phase] = data['runs']
         result['passed'].extend(data['passed'])
-        result['captures'].update(data['captures'])
-        result.setdefault('extraScreens', {}).update(data.get('extraScreens', {}))
-        if data.get('partialScreens'):
-            result.setdefault('partialScreens', {}).update(data['partialScreens'])
+        merge_screens(result, data)
         for name in ('installed', 'loopback', 'highBitrate', 'devices', 'iconResult'):
             if data.get(name):
                 result[name] = data[name]

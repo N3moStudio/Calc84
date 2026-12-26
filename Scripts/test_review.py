@@ -185,6 +185,34 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_screens(root, result)
 
+    def test_studio_evidence_survives_both_phone_runtimes(self):
+        from contextlib import nullcontext
+        import os
+        from unittest.mock import Mock, patch
+        from review_native import Review, merge_screens
+        review = Review.__new__(Review)
+        review.device = 'disposable'
+        review.runtime = '26-5'
+        review.report = dict(devices={})
+        review.fresh = lambda *args: nullcontext()
+        review.xcode = Mock()
+        review.record_extra = Mock()
+        inventory = dict(runtimes=[dict(identifier=review.runtime)],
+                         devicetypes=[dict(identifier='phone', name='iPhone 17 Pro')])
+        with patch.dict(os.environ, CALC84_SPLIT_QA='1'), redirect_stdout(io.StringIO()), \
+                patch('review_native.simctl', return_value=json.dumps(inventory)):
+            review.devices()
+            self.assertEqual(review.independent_ui({UI + '/' + UI + '/testStudioAccessibilityLayout'}), [])
+        groups = [c.args[0] for c in review.record_extra.call_args_list if c.args[2] == ['studio-accessibility']]
+        self.assertEqual(groups, ['studio-phone', 'studio-default-phone'])
+        result = {}
+        for group in groups:
+            merge_screens(result, {'extraScreens': {group: {'review-studio-accessibility': '0' * 64}}})
+        self.assertEqual(set(result['extraScreens']), set(groups))
+        for key in ('captures', 'extraScreens', 'partialScreens'):
+            with self.assertRaisesRegex(ValueError, 'Duplicate screenshot group'):
+                merge_screens(result, {key: {'studio-phone': {'review-studio-accessibility': '0' * 64}}})
+
     def test_review_png_matches_actual_rotation_and_scale(self):
         import struct
         from review_native import check_capture
@@ -288,6 +316,35 @@ class ReviewTests(unittest.TestCase):
             check_devices(phone, current_only=False)
         with patch.dict(os.environ, CALC84_SPLIT_QA='0', GITHUB_REF='refs/heads/review/native-36'):
             self.assertEqual(set(device_choices()), {'compact', 'large', 'tablet'})
+
+    def test_device_project_contains_production_targets_only(self):
+        import runpy
+        import shutil
+        import sys
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / 'Scripts/prepare_simulator.py'
+            script.parent.mkdir()
+            shutil.copyfile(ROOT / 'Scripts' / script.name, script)
+            for name in ('Package.swift', 'Sources', 'AppIcon.png', 'Activity', 'Icons'):
+                (root / name).symlink_to(ROOT / name)
+            with patch.object(sys, 'argv', [str(script), '--device-project']), \
+                    patch('subprocess.run') as command, self.assertRaises(SystemExit) as stopped:
+                runpy.run_path(str(script))
+            self.assertEqual(stopped.exception.code, 0)
+            command.assert_called_once()
+            self.assertEqual(command.call_args.args[0][:2], ['xcodegen', 'generate'])
+            output = root / '.build/device'
+            spec = json.loads((output / 'project.json').read_text())
+            self.assertEqual(set(spec['targets']), {'Calc84', 'CalculatorActivity'})
+            self.assertIn({'target': 'CalculatorActivity', 'embed': True}, spec['targets']['Calc84']['dependencies'])
+            self.assertEqual(spec['settings']['base']['CODE_SIGNING_ALLOWED'], 'NO')
+            self.assertEqual(spec['settings']['base']['SDKROOT'], 'iphoneos')
+            self.assertEqual(spec['options']['defaultConfig'], 'Release')
+            self.assertNotIn('.testTarget(', (output / 'Engine/Package.swift').read_text())
+            self.assertTrue((output / 'AppAssets/Resources/Calc84Icon.png').is_file())
+            self.assertFalse((output / 'Picker').exists())
 
     def test_current_ios_review_scope(self):
         workflow = (ROOT / '.github/workflows/ipa.yml').read_text()
