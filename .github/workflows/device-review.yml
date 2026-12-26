@@ -26,7 +26,7 @@ jobs:
           test "$(uname -m)" = x86_64
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test -z "$(git status --porcelain)"
-          test "$(git ls-tree HEAD -- Activity Sources Tests Icons AppIcon.png Brand.json Package.swift Scripts/home_icons.py Scripts/prepare_mega.py Scripts/seal_ipa.py | shasum -a 256 | cut -d" " -f1)" = "a44ebc703286b82bbe5a022ec576b6de8633f5b4130b1042f0c02e7ceeb13990"
+          test "$(git ls-tree HEAD -- Activity Sources Tests Icons AppIcon.png Brand.json Package.swift Scripts/home_icons.py Scripts/prepare_mega.py Scripts/seal_ipa.py | shasum -a 256 | cut -d" " -f1)" = "3ad9c0f03c7f8e423507057615d2b9c87587b40c948f047c8a1bbc51245bb178"
           xcodebuild -version
           python3 Scripts/check_brand.py
           python3 Scripts/create_icon.py --check
@@ -37,10 +37,28 @@ jobs:
           .build/private/bin/python Scripts/seal_ipa.py --self-test
           python3 -c 'import sys; sys.path.insert(0, "Scripts"); from review_gates import source_digest; print(source_digest())' > .build/inputs.sha256
           cat .build/inputs.sha256
-      - name: Build only the production app and extension for arm64 without signing
+      - name: Compile the simulator app, extension and all tests without installing or signing
+        env:
+          CALC84_SIMULATOR_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-2
         run: |
           set -euo pipefail
           brew install xcodegen
+          git worktree add --detach "$RUNNER_TEMP/Calc84SimulatorCheck" "$GITHUB_SHA"
+          cd "$RUNNER_TEMP/Calc84SimulatorCheck"
+          python3 Scripts/prepare_mega.py --simulator --simulator-arch arm64
+          python3 - <<'PY'
+          import plistlib, zipfile
+          with zipfile.ZipFile('../tmp/mega-research/libmega.zip') as package:
+              info = plistlib.loads(package.read('libmega.xcframework/Info.plist'))
+          print('Pinned iOS Simulator SDK supports Intel:', any(
+              lib.get('SupportedPlatform') == 'ios' and lib.get('SupportedPlatformVariant') == 'simulator'
+              and 'x86_64' in lib['SupportedArchitectures'] for lib in info['AvailableLibraries']))
+          PY
+          python3 Scripts/prepare_simulator.py --build-only
+          python3 -u Scripts/review_native.py --compile-only
+      - name: Build only the production app and extension for arm64 without signing
+        run: |
+          set -euo pipefail
           python3 Scripts/prepare_mega.py
           python3 Scripts/prepare_simulator.py --device-project
           if ! xcodebuild -quiet -project .build/device/Calc84Device.xcodeproj -scheme Calc84 \
