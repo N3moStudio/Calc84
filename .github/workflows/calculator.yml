@@ -1,4 +1,4 @@
-name: Calc84 iPhone 17 Pro checks
+name: Calc84 iPhone 17 Pro Max checks
 on:
   push:
     branches: [codex/calc84-finish-41]
@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Prepare one disposable iPhone 17 Pro
+      - name: Prepare one disposable iPhone 17 Pro Max
         run: |
           test "$(uname -m)" = arm64
           xcodebuild -version
