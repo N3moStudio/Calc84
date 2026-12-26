@@ -4,6 +4,19 @@ import CalcCore
 
 @MainActor
 final class LibraryContentStoreTests: XCTestCase {
+    func testDuplicateLabelsProtectMatchingCopiesAndDistinguishPhotoLockFromExclusion() throws {
+        let copy = try item("seed.jpg", metadata: ["deletionProtected": true])
+        let hidden = try item("seed.mov", type: "com.apple.quicktime-movie", metadata: ["previewHidden": true])
+        XCTAssertEqual(CopyReviewLabel.title(copy, number: 1, covered: true), "Copy 1 · Matches a hidden photo")
+        XCTAssertEqual(CopyReviewLabel.title(hidden, number: 2, covered: true), "Copy 2 · Hidden video")
+        XCTAssertEqual(CopyReviewLabel.title(copy, number: 1, covered: false), "seed.jpg")
+        let automatic = CloudBackupPolicy(mode: .automatic)
+        XCTAssertEqual(CopyReviewLabel.policy(automatic, item: copy), "paused by Photo Lock")
+        XCTAssertEqual(CopyReviewLabel.policy(.init(blocked: [copy.id]), item: copy), "Never Upload")
+        XCTAssertEqual(CopyReviewLabel.policy(.init(), item: hidden), "not selected")
+        XCTAssertEqual(CopyReviewLabel.policy(automatic, item: hidden), "eligible")
+    }
+
     func testAlbumEditorHidesTagsAndMembershipsForMixedAndHiddenSelections() throws {
         typealias Summary = AlbumTagEditor.SelectionSummary
         let photo = try item("seed.jpg", metadata: ["album": "Garden", "tags": ["flower", "day"]])

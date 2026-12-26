@@ -7,11 +7,21 @@ public struct DuplicateReview: Sendable {
         public let id: UUID
         public let copies: [VaultItem]
         public let possibleSavings: Int64
+        // Showing even a visible duplicate here identifies a covered original.
+        // This only applies in Exact Copies, never to the stored record.
+        public let coversPreviews: Bool
+        public var overviewSavings: Int64? { coversPreviews ? nil : possibleSavings }
     }
 
     public let groups: [Match]
     public let possibleSavings: Int64
     private let sizes: [UUID: Int64]
+    private let coveredIDs: Set<UUID>
+    public var overviewSavings: Int64? { coveredIDs.isEmpty ? possibleSavings : nil }
+
+    public func overviewSavings(for selection: Set<UUID>) -> Int64? {
+        selection.isDisjoint(with: coveredIDs) ? savings(for: selection) : nil
+    }
 
     public init(groups: [DuplicateGroup], items: [VaultItem], report: LibraryStorageReport) throws {
         let active = try Self.activeItems(in: items)
@@ -35,9 +45,13 @@ public struct DuplicateReview: Sendable {
             }
             // Keep at least one copy. Preview lengths can differ even when
             // the underlying originals are identical.
-            matches.append(.init(id: group.id, copies: copies, possibleSavings: total - (copies.contains(where: \.isDeletionProtected) ? protectedBytes : smallest)))
+            let savings = total - (copies.contains(where: \.isDeletionProtected) ? protectedBytes : smallest)
+            matches.append(.init(id: group.id, copies: copies, possibleSavings: savings,
+                                 coversPreviews: copies.contains(where: \.isPreviewHidden)))
         }
-        self.groups = matches.sorted { $0.possibleSavings > $1.possibleSavings }
+        self.coveredIDs = Set(matches.filter(\.coversPreviews).flatMap { $0.copies.map(\.id) })
+        // Do not disclose even the relative size of a hidden group by ordering it.
+        self.groups = matches.sorted { ($0.overviewSavings ?? -1) > ($1.overviewSavings ?? -1) }
         self.possibleSavings = matches.reduce(0) { $0 + $1.possibleSavings }
         self.sizes = sizes
     }

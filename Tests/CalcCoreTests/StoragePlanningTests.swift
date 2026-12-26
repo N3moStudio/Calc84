@@ -7,6 +7,35 @@ final class StoragePlanningTests: XCTestCase {
         VaultItem(id: UUID(), name: "Sample", contentType: "public.data", byteCount: 20, added: added ?? now)
     }
 
+    func testCoveredDuplicateKeepsTheWholeGroupPrivateWithoutChangingCopyFlags() throws {
+        var a = sample()
+        a.previewHidden = true
+        var b = sample()
+        b.deletionProtected = true
+        let c = sample(), d = sample()
+        let items = [a, b, c, d]
+        let report = LibraryStorageReport(encryptedBytes: 500, searchBytes: 0,
+            resourceBytes: [a.id: 200, b.id: 200, c.id: 50, d.id: 50])
+        let review = try DuplicateReview(groups: [.init(ids: [a.id, b.id]), .init(ids: [c.id, d.id])],
+                                         items: items, report: report)
+        XCTAssertEqual(review.groups.map(\.coversPreviews), [false, true])
+        XCTAssertEqual(review.groups.map(\.overviewSavings), [50, nil])
+        XCTAssertNil(review.overviewSavings)
+        XCTAssertNil(review.overviewSavings(for: [a.id]))
+        XCTAssertNil(review.overviewSavings(for: [b.id]))
+        XCTAssertNil(review.overviewSavings(for: [b.id, c.id]))
+        XCTAssertEqual(review.overviewSavings(for: [c.id]), 50)
+        XCTAssertEqual(review.possibleSavings, 250)
+        XCTAssertEqual(review.groups.last?.copies, [a, b])
+        XCTAssertThrowsError(try review.itemsToMove([b.id], current: items))
+        XCTAssertEqual(try review.itemsToMove([a.id, c.id], current: items), [c, a])
+        a.previewHidden = nil
+        XCTAssertThrowsError(try review.itemsToMove([c.id, a.id], current: [a, b, c, d]))
+        let clear = try DuplicateReview(groups: [.init(ids: [a.id, b.id])], items: [a, b], report: report)
+        XCTAssertEqual(clear.overviewSavings, 200)
+        XCTAssertEqual(clear.overviewSavings(for: [a.id]), 200)
+    }
+
     func testDuplicateSavingsExcludeAllProtectedCopies() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

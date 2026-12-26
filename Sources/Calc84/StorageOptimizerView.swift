@@ -130,6 +130,20 @@ private struct ProviderForecast: View {
     }
 }
 
+enum CopyReviewLabel {
+    static func policy(_ policy: CloudBackupPolicy, item: VaultItem) -> String {
+        if policy.blocked.contains(item.id) { return "Never Upload" }
+        if item.isDeletionProtected { return "paused by Photo Lock" }
+        return policy.includes(item) ? "eligible" : "not selected"
+    }
+
+    static func title(_ item: VaultItem, number: Int, covered: Bool) -> String {
+        guard covered else { return item.overviewName }
+        let kind = item.isVideoPreview ? "video" : "photo"
+        return item.isPreviewHidden ? "Copy \(number) · Hidden \(kind)" : "Copy \(number) · Matches a hidden \(kind)"
+    }
+}
+
 private struct ExactCopiesView: View {
     @EnvironmentObject private var vault: VaultModel
     @State private var review: DuplicateReview?
@@ -144,8 +158,16 @@ private struct ExactCopiesView: View {
         ThemedList {
             if let review, !review.groups.isEmpty {
                 Section {
-                    LabeledContent("Possible savings", value: storageSize(review.possibleSavings))
-                    LabeledContent("Selected", value: storageSize(review.savings(for: selected)))
+                    if let bytes = review.overviewSavings {
+                        LabeledContent("Possible savings", value: storageSize(bytes))
+                    } else {
+                        Text("If one preview is hidden, all matching copies are covered here. Tap a cover to review a copy. Sizes stay hidden.")
+                    }
+                    if let bytes = review.overviewSavings(for: selected) {
+                        LabeledContent("Selected", value: storageSize(bytes))
+                    } else {
+                        LabeledContent("Selected", value: selected.count.formatted())
+                    }
                 } footer: {
                     Text("Original bytes match, including Live Photo motion. Dates, favorites, albums, tags and backup choices stay with each copy. Keep at least one per group. Only permanent deletion frees space.")
                 }
@@ -185,13 +207,21 @@ private struct ExactCopiesView: View {
         .photoSafetyAlert("Move \(selected.count) selected copies to Recently Deleted?",
                           isPresented: $confirming, presenting: selected, action: { _ in "Move" }, message: { ids in
             guard let review else { return "You can restore these items from Recently Deleted." }
-            return "You can recover about \(storageSize(review.savings(for: ids))) after permanently deleting these copies. The copies you keep retain their own backup settings. Older cloud backups stay unchanged."
+            let space = review.overviewSavings(for: ids).map {
+                "You can recover about \(storageSize($0)) after permanently deleting these copies."
+            } ?? "You can restore these copies from Recently Deleted."
+            return space + " The copies you keep retain their own backup settings. Older cloud backups stay unchanged."
         }) { ids in
             if ids == selected { move() }
         }
         .sheet(item: $preview) { item in
             if let group = review?.groups.first(where: { $0.copies.contains(item) }) {
-                LargestItemPreview(items: group.copies, initial: item.id)
+                if group.coversPreviews && group.copies.contains(where: { !$0.isPreviewHidden }) {
+                    // Swiping into a normally visible copy would bypass the group's cover.
+                    CoveredCopyPreview(item: item, generation: vault.generation)
+                } else {
+                    LargestItemPreview(items: group.copies, initial: item.id)
+                }
             }
         }
         .onChange(of: vault.items) { _, _ in
@@ -209,18 +239,22 @@ private struct ExactCopiesView: View {
     private func duplicateSection(_ group: DuplicateReview.Match, review: DuplicateReview) -> some View {
         let remaining = group.copies.filter { !selected.contains($0.id) }.count
         return Section {
-            ForEach(group.copies) { copy in
+            ForEach(Array(group.copies.enumerated()), id: \.element.id) { offset, copy in
                 let keeper = remaining == 1 && !selected.contains(copy.id)
+                let title = CopyReviewLabel.title(copy, number: offset + 1, covered: group.coversPreviews)
                 HStack(spacing: 12) {
                     Button { preview = copy } label: {
-                        LibraryThumbnail(item: copy, engine: vault.engine)
-                            .frame(width: 60, height: 60)
-                            .clipShape(RoundedRectangle(cornerRadius: 8))
-                    }.buttonStyle(.borderless).accessibilityLabel("Preview \(copy.overviewName)")
+                        Group {
+                            if group.coversPreviews { HiddenCover() }
+                            else { LibraryThumbnail(item: copy, engine: vault.engine) }
+                        }
+                        .frame(width: 60, height: 60)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }.buttonStyle(.borderless).accessibilityLabel("Preview \(title)")
                     Toggle(isOn: choice(copy.id)) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(copy.overviewName).fixedSize(horizontal: false, vertical: true)
-                            if !copy.isPreviewHidden {
+                            Text(title).fixedSize(horizontal: false, vertical: true)
+                            if !group.coversPreviews {
                                 Text(copy.added, format: .dateTime.year().month().day().hour().minute()).font(.caption)
                                 Text(storageSize(review.savings(for: [copy.id]))).font(.caption)
                                 if copy.favorite == true { Label("Favorite", systemImage: "heart.fill").font(.caption) }
@@ -236,15 +270,18 @@ private struct ExactCopiesView: View {
                 }
             }
         } header: {
-            Text("\(group.copies.count) copies · up to \(storageSize(group.possibleSavings))")
+            if let bytes = group.overviewSavings {
+                Text("\(group.copies.count) copies · up to \(storageSize(bytes))")
+            } else {
+                Text("\(group.copies.count) copies")
+            }
         }
     }
 
     private func backupSummary(_ item: VaultItem) -> String {
         CloudProvider.backupProviders.map { provider in
             let policy = vault.cloudPreferences[provider]
-            if item.isDeletionProtected || policy.blocked.contains(item.id) { return provider.title + " Never Upload" }
-            return provider.title + (policy.includes(item) ? " eligible" : " unselected")
+            return provider.title + " " + CopyReviewLabel.policy(policy, item: item)
         }.joined(separator: " · ")
     }
 
@@ -288,6 +325,35 @@ private struct ExactCopiesView: View {
                 clear()
                 notice = "The selection changed. Scan again before moving any copies."
             }
+        }
+    }
+}
+
+/// A visible item that matches a hidden copy also needs consent in this context.
+/// Actual hidden items still use MediaBrowser's own visit and playback guards.
+private struct CoveredCopyPreview: View {
+    let item: VaultItem
+    let generation: UUID
+    @EnvironmentObject private var vault: VaultModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var visit: RevealVisit?
+
+    private var current: Bool {
+        vault.unlocked && vault.generation == generation && vault.items.contains(item)
+    }
+
+    var body: some View {
+        let approval = RevealVisit(itemID: item.id, generation: generation)
+        if !current {
+            HiddenCover().ignoresSafeArea()
+        } else if item.isPreviewHidden || vault.revealForSession || visit == approval {
+            LargestItemPreview(items: [item], initial: item.id)
+        } else {
+            RevealPrompt(video: item.isVideoPreview, accept: { remember in
+                guard current, vault.permitsOverview(item.id, generation: generation) else { return }
+                if remember { vault.rememberReveal(generation: generation) }
+                visit = approval
+            }, cancel: { dismiss() })
         }
     }
 }
