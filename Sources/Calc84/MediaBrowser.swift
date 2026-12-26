@@ -61,7 +61,7 @@ struct MediaBrowser: View {
                             Label("Details", systemImage: "info.circle")
                                 .font(.subheadline.weight(.semibold))
                                 .padding(.horizontal, 16).padding(.vertical, 9)
-                                .modifier(Calc84Glass(tint: .clear, shape: Capsule(), interactive: false))
+                                .modifier(MediaControlGlass(shape: Capsule(), interactive: false))
                                 .opacity(Double(detailsPull))
                                 .offset(y: reduceMotion ? 0 : (1 - detailsPull) * 24)
                         }
@@ -167,14 +167,31 @@ struct MediaBrowser: View {
     }
 }
 
-private struct MediaOverlayButtonStyle: ButtonStyle {
+/// The viewer is black even in fixed light themes. Adaptive glass alone can
+/// make dark ink disappear. Keep the theme's surface between glass and ink.
+private struct MediaControlGlass<S: InsettableShape>: ViewModifier {
+    let shape: S
+    var interactive = true
     @Environment(\.calc84Theme) private var theme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let opacity = reduceTransparency || contrast == .increased ? 1 : Calc84Theme.mediaControlSurfaceOpacity
+        content
+            .foregroundStyle(Calc84Palette.color(.text, theme: theme))
+            .background(Calc84Palette.color(.surface, theme: theme).opacity(opacity), in: shape.inset(by: 1))
+            .modifier(Calc84Glass(tint: .clear, shape: shape, interactive: interactive))
+    }
+}
+
+private struct MediaOverlayButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.system(size: 19, weight: .semibold, design: .rounded))
-            .foregroundStyle(Calc84Palette.color(.text, theme: theme)).frame(width: 44, height: 44)
-            .modifier(Calc84Glass(tint: .clear, shape: Circle()))
-            .opacity(configuration.isPressed ? 0.72 : 1)
+            .frame(width: 44, height: 44)
+            .modifier(MediaControlGlass(shape: Circle()))
+            .opacity(configuration.isPressed ? 0.95 : 1)
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.94 : 1)
     }
 }

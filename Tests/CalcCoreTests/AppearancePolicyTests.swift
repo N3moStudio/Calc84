@@ -2,6 +2,31 @@ import XCTest
 @testable import CalcCore
 
 final class AppearancePolicyTests: XCTestCase {
+    func testViewerControlContrastOverBlackAndWhiteMedia() {
+        func luminance(_ rgb: Int, opacity: Double = 1, over background: Double = 0) -> Double {
+            func channel(_ shift: Int) -> Double {
+                let value = Double((rgb >> shift) & 255) / 255 * opacity + (1 - opacity) * background
+                return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+        }
+        func ratio(_ a: Double, _ b: Double) -> Double { (max(a, b) + 0.05) / (min(a, b) + 0.05) }
+        // The previous Bloom glyph over untinted dark viewer glass.
+        XCTAssertLessThan(ratio(luminance(0x352131), luminance(0x1F161B)), 1.2)
+        for theme in Calc84Theme.allCases {
+            for systemDark in [false, true] {
+                let dark = theme.isDark(systemDark: systemDark)
+                let ink = luminance(theme.hex(.text, dark: dark))
+                for backdrop in [0.0, 1.0] {
+                    for opacity in [Calc84Theme.mediaControlSurfaceOpacity, 1.0] {
+                        let surface = luminance(theme.hex(.surface, dark: dark), opacity: opacity, over: backdrop)
+                        XCTAssertGreaterThanOrEqual(ratio(ink, surface), 4.5, theme.rawValue)
+                    }
+                }
+            }
+        }
+    }
+
     func testPowerPrivacyAndAccessibilityAllGatePlayback() {
         for active in [false, true] { for visible in [false, true] {
             for motion in [false, true] { for power in [false, true] { for heat in [false, true] {

@@ -5,6 +5,9 @@ public enum Calc84Theme: String, CaseIterable, Identifiable, Sendable {
     case glacier, afterhours, porcelain, ion, ember, bloom, blueprint
     case sand, alpine, petal
     public static let defaultStyle = Calc84Theme.bloom
+    /// Keep themed ink readable even where the underlying media is the
+    /// opposite brightness to the chosen theme. Accessibility uses solid fill.
+    public static let mediaControlSurfaceOpacity = 0.88
     /// Retired themes map to the current default so old backups and saved choices still load.
     public static let retiredStyles: [String: Calc84Theme] = ["abyss": .bloom, "titanium": .bloom]
     public var id: String { rawValue }

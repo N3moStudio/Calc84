@@ -37,6 +37,8 @@ Use the existing theme storage and semantic colors. The reference JSON includes 
 
 ## Prove the interaction
 
+On a photo or movie, keep the 44 pt Close, Lock and Snap Options symbols and the Details gesture hint readable over black letterboxing and bright frames. Pair the active theme’s text with its own surface just inside the native glass edge. Use a solid fill for Reduce Transparency or increased contrast. Check a fixed light theme and both adaptive appearances with actual media.
+
 Check a small iPhone, a regular iPhone and an iPad where supported. Compare Ultra compact, Standard, Largest and the largest accessibility type. Test VoiceOver reading order and slider announcements, Reduce Motion, accent contrast, keyboard dismissal, search with no results, reachable controls and selection after relaunch. Record actual screenshots separately from concept previews.
 
 ## Calc84 implementation · review build 38
