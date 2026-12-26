@@ -22,7 +22,8 @@ public enum LibraryOrganization {
         matches(document: searchDocument(item, recognizedText: recognizedText), terms: searchTerms(query))
     }
     public static func searchDocument(_ item: VaultItem, recognizedText: String = "") -> String {
-        ([item.name] + item.albumNames + (item.tags ?? []) + [recognizedText]).joined(separator: "\n")
+        guard !item.isPreviewHidden else { return "" }
+        return ([item.name] + item.albumNames + (item.tags ?? []) + [recognizedText]).joined(separator: "\n")
             .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
     }
     public static func searchTerms(_ query: String) -> [String] {
@@ -58,7 +59,7 @@ public struct PrivateSearchIndex: Codable, Equatable, Sendable {
         return result
     }
     public mutating func prune(items: [VaultItem]) {
-        let active = Set(items.filter { $0.visible && $0.deletedAt == nil }.map(\.id))
+        let active = Set(items.filter { $0.visible && !$0.isPreviewHidden && $0.deletedAt == nil }.map(\.id))
         entries = entries.filter { active.contains($0.key) }
     }
     public func validate() throws {

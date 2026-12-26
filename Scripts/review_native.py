@@ -62,6 +62,7 @@ def export_screens(folder, target, approved=SCREEN_NAMES):
 # The active install is the only upgrade source in the current simulator workflow.
 JOURNEY_UPDATES = {'30': SOURCE_30}
 # Historical comparisons remain available only through an explicit local --phase upgrade.
+SOURCE_40 = '07aaf8551af6c9144d4c19e477b613c485b96e4b'
 DIRECT = {
     '32': '4ec5ca71ae8951b5d1460ae0e9154684359ae468',
     '33': 'f6ebe18c66dbb01567a29a008c85433ac5652c33',
@@ -74,7 +75,7 @@ DIRECT = {
 
 def baseline_project(build=None):
     """Prepare the unmodified app from the pinned public revision with candidate tests only."""
-    ref = (DIRECT | JOURNEY_UPDATES)[build] if build else BASE
+    ref = (DIRECT | JOURNEY_UPDATES | {'40': SOURCE_40})[build] if build else BASE
     old = ROOT / ('.build/before' + (build or ''))
     old.mkdir()
     def git(*args):
@@ -87,7 +88,8 @@ def baseline_project(build=None):
     product = json.loads((old / 'Brand.json').read_text())['productName']
     seed = 'UpgradeContinuityTests.swift'
     test = (ROOT / 'Tests' / APP / seed).read_text()
-    if build in ('37', '38', '39'):
+    if build in ('37', '38', '39', '40'):
+        require(test.count(', backupCodeEnabled: true') == 1, 'Review fixture enrollment adaptation')
         # The shared-code enrollment parameter was removed in 37. Only change the fixture.
         test = test.replace(', backupCodeEnabled: true', '')
     if build == '30':
@@ -196,7 +198,7 @@ class Review:
                    'CODE_SIGN_IDENTITY=-', 'CODE_SIGNING_ALLOWED=YES']
         if self.product != 'Calc84' or name.startswith('build-before-'):
             flags = '$(inherited) DEBUG CALC84_BASELINE'
-            if name == 'build-before-39':
+            if name in ('build-before-39', 'build-before-40'):
                 flags += ' CALC84_LOCK_SEED'
             command.append('SWIFT_ACTIVE_COMPILATION_CONDITIONS=' + flags)
         if not building:
@@ -247,6 +249,15 @@ class Review:
             app = self.product_path(self.product)
             require(plistlib.loads((app / 'Info.plist').read_bytes())['CFBundleIdentifier'] == BUNDLE,
                     'Simulator app identifier mismatch')
+            if not name.startswith('build-before-') and self.product == 'Calc84':
+                extension = app / 'PlugIns/CalculatorActivity.appex'
+                widget = plistlib.loads((extension / 'Info.plist').read_bytes())
+                require(widget['CFBundleIdentifier'] == BUNDLE + '.activity' and
+                        widget['NSExtension']['NSExtensionPointIdentifier'] == 'com.apple.widgetkit-extension'
+                        and (extension / widget['CFBundleExecutable']).is_file(), 'Missing activity extension')
+                for mark in (ROOT / 'Activity/Marks').glob('*.png'):
+                    require((extension / mark.name).is_file(), 'Missing activity artwork')
+                self.report['activityExtension'] = True
             subprocess.run(['codesign', '--verify', app], check=True)
             return
         summary = json.loads(subprocess.check_output(
@@ -348,7 +359,7 @@ class Review:
         if build in JOURNEY_UPDATES:
             self.report.setdefault('journeyUpdates', {})[build] = JOURNEY_UPDATES[build]
         else:
-            self.report.setdefault('directUpdates', {})[build] = DIRECT[build]
+            self.report.setdefault('directUpdates', {})[build] = SOURCE_40 if build == '40' else DIRECT[build]
         print('Verified photo, movie, document, deleted item, personal code and archives from', build, flush=True)
         shutil.rmtree(old[1] / 'DerivedData')
 
@@ -362,8 +373,8 @@ class Review:
         self.report.setdefault('extraScreens', {})[name] = hashes
         print('Recorded', name, len(hashes), 'synthetic PNGs', flush=True)
 
-    def capture(self, variant):
-        for mode in ('light', 'dark'):
+    def capture(self, variant, modes=('light', 'dark')):
+        for mode in modes:
             name = variant + '-' + mode
             # Reboot after changing the system appearance. A rotation timeout gets
             # one fresh simulator with a separate result bundle and all assertions.
@@ -439,6 +450,15 @@ class Review:
         self.product, self.path = baseline
         self.capture('before')
 
+    def details(self):
+        self.capture('A', ('dark', 'light'))
+
+    def upgrade30(self):
+        self.direct_update('30')
+
+    def upgrade40(self):
+        self.direct_update('40')
+
     def designs(self):
         self.capture('A')
         subprocess.run([sys.executable, 'Scripts/prepare_simulator.py', '--variant', 'B', '--build-only'],
@@ -447,9 +467,44 @@ class Review:
         self.xcode('build-B')
         self.capture('B')
 
+    def palettes(self):
+        for mode in ('light', 'dark'):
+            with self.fresh():
+                simctl('ui', self.device, 'appearance', mode)
+                result = self.xcode('palette-' + mode, {UI + '/' + UI + '/testCompactPalettesAndSizing'})
+                self.record_extra('palette-' + mode, result, [
+                    'palette-' + name for name in
+                    'bloom glacier alpine afterhours ion ember porcelain blueprint sand petal'.split()])
+
     def denial(self):
         simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
         self.xcode('denial', {UI + '/' + UI + '/testOriginalDeletionDenial'})
+
+    def focused(self):
+        tests = {case for case in expected(APP) if '/MemoryGridTests/' in case or
+                 case.endswith('/testInactiveSceneImmediatelyRevokesAccessWithoutBackgrounding')}
+        tests.update(UI + '/' + UI + '/' + case for case in (
+            'testCalculatorBasicAndScientificKeySizes', 'testCalculatorAcceptsOffCenterAndRapidKeypadTaps',
+            'testCalculatorShortTapEvaluatesWhileHoldPreservesAnOrdinaryExpression',
+            'testCalculatorRepeatedEqualsChainsFromTheResultAndDigitsStartFresh'))
+        failures = []
+        try:
+            self.xcode('focused', tests)
+        except SystemExit:
+            failures.append('focused')
+        simctl('shutdown', self.device)
+        for name in ('testOriginalDeletionDenial', 'testHiddenPreviewConsentEndsAtLock',
+                     'testDoubleEqualsBlocksAcrossLaunchAndNeverAuthenticates',
+                     'testSettingsAndRecoveryMenusReturnWithoutChangingTheLibrary', 'testSetupKeyboardAndValidation'):
+            with self.fresh():
+                simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
+                try:
+                    result = self.xcode(name, {UI + '/' + UI + '/' + name})
+                    if name == 'testHiddenPreviewConsentEndsAtLock':
+                        self.record_extra('hidden', result, ['concealed', 'consent'])
+                except SystemExit:
+                    failures.append(name)
+        require(not failures, 'Failed UI checks ' + ', '.join(failures))
 
     def journey(self):
         simctl('launch', self.device, 'com.apple.DocumentsApp')
@@ -458,12 +513,16 @@ class Review:
         result = self.xcode('journey', {JOURNEY})
         self.record_extra('safeguards', result, ['delete', 'protected', 'permanent', 'lock'])
         simctl('shutdown', self.device)
+        if os.getenv('CALC84_SPLIT_QA') == '1':
+            return  # This workflow validates both independent update reports during collection.
         for build in JOURNEY_UPDATES:
             with self.fresh():
                 self.direct_update(build)
 
     def setup(self):
         remaining = expected(UI) - {REVIEW, JOURNEY, PHOTO, MOTION}
+        if os.getenv('CALC84_SPLIT_QA') == '1':
+            remaining.remove(UI + '/' + UI + '/testCompactPalettesAndSizing')
         # Calculator methods launch a new locked process per test. They don't set up a
         # library. Reserve a separate device for each destructive or setup journey.
         keypad = {method for method in remaining if method.rsplit('/', 1)[1].startswith('testCalculator')}
@@ -494,6 +553,11 @@ class Review:
                     simctl('launch', self.device, 'com.apple.DocumentsApp')
                     time.sleep(5)
                 result = self.xcode(method.rsplit('/', 1)[1], {method})
+                if method.endswith('/testHiddenPreviewConsentEndsAtLock'):
+                    self.record_extra('hidden', result, ['concealed', 'consent'])
+                if method.endswith('/testCompactPalettesAndSizing'):
+                    self.record_extra('palette', result, ['palette-' + name for name in
+                        'bloom glacier alpine afterhours ion ember porcelain blueprint sand petal'.split()])
                 if method.endswith('/testStudioIconSelectionAndRelaunch'):
                     self.record_extra('icons', result, ['icons'])
                 if method.endswith('/testStudioSizeThemesAndRelaunch'):
@@ -563,7 +627,7 @@ class Review:
         try:
             boot(self.device)
             self.xcode('build')
-            if self.phase in ('devices', 'designs', 'upgrade', 'setup'):
+            if self.phase in ('devices', 'designs', 'details', 'palettes', 'upgrade', 'setup'):
                 simctl('shutdown', self.device)
             getattr(self, self.phase)()
             require(self.report['source'] == source_digest(), 'Source changed during native QA')
@@ -574,15 +638,38 @@ class Review:
             (OUT / (self.phase + '.json')).write_text(json.dumps(self.report, indent=2) + '\n')
 
 
+def validate_candidate_phase(data, phase):
+    runtime = '26-5' if phase == 'devices' else '26-2'
+    require(data['runtime'] == 'com.apple.CoreSimulator.SimRuntime.iOS-' + runtime and
+            data.get('activityExtension') is True and data['runs'], 'Wrong runtime, missing widget or empty phase')
+    if phase in ('upgrade30', 'upgrade40'):
+        build = phase[-2:]
+        name, commit = ('directUpdates', SOURCE_40) if build == '40' else ('journeyUpdates', SOURCE_30)
+        require(data.get(name) == {build: commit} and data['runs'] == {'seed-' + build: 1, 'read-' + build: 1}
+                and data['passed'] == [SEED], 'Missing independent upgrade assertions')
+        require(data['installed'] == dict(name='Calc84', build=json.loads((ROOT / 'Brand.json').read_text())['build']),
+                'Incorrect installed update')
+    if phase == 'palettes':
+        for mode in ('light', 'dark'):
+            require(len(data['extraScreens']['palette-' + mode]) == 10, 'Incomplete palette evidence')
+
+
 def collect(folder):
     result = dict(sha=revision(), source=source_digest(), phases={}, captures={}, passed=[])
-    for phase in PHASES:
+    split = os.getenv('CALC84_SPLIT_QA') == '1'
+    phases = (*PHASES, 'palettes', 'upgrade30', 'upgrade40') if split else PHASES
+    for phase in phases:
         paths = list(folder.rglob(phase + '.json'))
         require(len(paths) == 1, 'Missing or duplicate phase ' + phase)
         data = json.loads(paths[0].read_text())
         require(data.get('complete') is True and data['phase'] == phase and data['sha'] == result['sha']
                 and data['source'] == result['source'], 'Stale or failed ' + phase)
-        result['phases'][phase] = data['runs']
+        if split:
+            validate_candidate_phase(data, phase)
+        if phase in PHASES:
+            result['phases'][phase] = data['runs']
+        else:
+            result.setdefault('additionalPhases', {})[phase] = data['runs']
         result['passed'].extend(data['passed'])
         result['captures'].update(data['captures'])
         result.setdefault('extraScreens', {}).update(data.get('extraScreens', {}))
@@ -602,7 +689,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'upgrade', 'denial'))
+    choice.add_argument('--phase', choices=(*PHASES, 'upgrade', 'denial', 'focused', 'palettes', 'details', 'upgrade30', 'upgrade40'))
     choice.add_argument('--collect', type=Path)
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)

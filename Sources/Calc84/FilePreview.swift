@@ -37,6 +37,7 @@ struct ExportMediaView: View {
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.dismiss) private var dismiss
     @State private var activeMode: Mode?
+    @State private var pendingExposure: Mode?
     @State private var stopping = false
     @State private var savedPhotos = 0
     @State private var prepared = 0
@@ -122,10 +123,22 @@ struct ExportMediaView: View {
                     Button("Close", role: .cancel) { error = nil }
                 } message: { Text(error ?? "") }
         }.interactiveDismissDisabled(activeMode != nil)
-            .onDisappear { operation?.cancel() }
+            .onChange(of: vault.generation) { _, _ in pendingExposure = nil; operation?.cancel(); dismiss() }
+            .onDisappear { pendingExposure = nil; operation?.cancel() }
+            .photoSafetyAlert("Export Hidden Media?", isPresented: Binding(
+                get: { pendingExposure != nil }, set: { if !$0 { pendingExposure = nil } }),
+                presenting: pendingExposure, action: { _ in "Export" },
+                message: { _ in "Hidden photos or videos will be visible outside Calc84. The copies may include dates and location." }
+            ) { mode in prepareExport(mode: mode) }
     }
     private func start(mode: Mode) {
-        guard activeMode == nil, !items.isEmpty else { return }
+        guard vault.unlocked, !vault.busy else { return }
+        if items.contains(where: \.isPreviewHidden) { pendingExposure = mode }
+        else { prepareExport(mode: mode) }
+    }
+    private func prepareExport(mode: Mode) {
+        guard activeMode == nil, !items.isEmpty, vault.unlocked, !vault.busy,
+              items.allSatisfy({ vault.items.contains($0) }) else { return }
         activeMode = mode; prepared = 0; result = ""; let ticket = vault.generation
         operation = Task {
             var directory: URL?

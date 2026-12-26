@@ -61,6 +61,48 @@ final class MemoryGridTests: XCTestCase {
         XCTAssertNil(placeholder.image)
     }
 
+    func testHiddenPreviewRejectsCachedPixelsTransitionAndStaleResults() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let engine = VaultEngine(root: root)
+        _ = try await engine.create(password: VaultCode.generateRecovery())
+        let pixels = UIGraphicsImageRenderer(size: CGSize(width: 30, height: 30)).image { ctx in
+            UIColor.red.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 30, height: 30))
+        }
+        let items = try await engine.add(data: XCTUnwrap(pixels.pngData()), name: "fixture.png", contentType: "public.png")
+        let item = try XCTUnwrap(items.first)
+        let vault = VaultModel(engine: engine)
+        vault.items = items; vault.unlocked = true
+        let cell = MemoryCell(frame: CGRect(x: 0, y: 0, width: 100, height: 160))
+        let cache = NSCache<NSUUID, UIImage>()
+        cell.configure(item, engine: engine, cache: cache, vault: vault)
+        vault.items = try await engine.setPreviewHidden(ids: [item.id], enabled: true)
+        let hidden = try XCTUnwrap(vault.items.first)
+        cache.setObject(pixels, forKey: item.id as NSUUID)
+        cell.configure(hidden, engine: engine, cache: cache, vault: vault)
+        cell.prepareTransition(pixels)
+        XCTAssertNil(cache.object(forKey: item.id as NSUUID))
+        XCTAssertTrue(cell.transitionView is HiddenCoverView)
+        XCTAssertEqual(cell.accessibilityLabel, "Hidden photo")
+        let store = MediaPreviewStore()
+        store.focus(0, items: [hidden], vault: vault)
+        XCTAssertNil(store.activeID)
+        XCTAssertNil(store.asset(for: hidden).operation)
+        store.focus(0, items: [hidden], vault: vault, approved: hidden.id)
+        let asset = store.asset(for: hidden)
+        await asset.operation?.value
+        XCTAssertNotNil(asset.image)
+        XCTAssertNil(store.image(for: hidden.id))
+        store.clear()
+        XCTAssertNil(asset.image)
+        XCTAssertNil(asset.url)
+        XCTAssertFalse(asset.revealed)
+        vault.lock()
+        cell.clear()
+        XCTAssertNil(cell.accessibilityLabel)
+    }
+
     private func sections(_ items: [VaultItem], newestFirst: Bool = true) -> [LibrarySection] {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 0)!

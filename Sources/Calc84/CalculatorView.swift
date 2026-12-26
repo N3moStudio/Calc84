@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import WidgetKit
 import UIKit
 import UniformTypeIdentifiers
 import CalcCore
@@ -75,6 +76,10 @@ struct CalculatorView: View {
     @State private var historyHeight: PresentationDetent = .medium
     @State private var showingSettings = false
     @State private var history: [CalculationRecord] = []
+    @AppStorage(EmergencyAccess.enabledKey) private var doubleEquals = false
+    @State private var pair = EqualsPair()
+    @State private var pendingRecord: CalculationRecord?
+    @State private var commitTask: Task<Void, Never>?
     private var ink: Color { Calc84Palette.color(.text, theme: theme) }
     private var canvas: Color { Calc84Palette.color(.canvas, theme: theme) }
     private var functionFill: Color { Calc84Palette.color(.surface, theme: theme) }
@@ -104,6 +109,12 @@ struct CalculatorView: View {
                 .tint(ink)
                 .background { canvas.ignoresSafeArea() }
         }
+            .background {
+                if !access && !showingSettings && !showingHistory {
+                    Button("Equals") { press("=") }.keyboardShortcut("=", modifiers: [])
+                        .frame(width: 0, height: 0).clipped().opacity(0).accessibilityHidden(true)
+                }
+            }
             .sheet(isPresented: $showingSettings) {
                 NavigationStack {
                     ThemedForm {
@@ -137,15 +148,23 @@ struct CalculatorView: View {
             .alert("Couldn’t Complete", isPresented: Binding(get: { !access && vault.message != nil }, set: { if !$0 { vault.message = nil } })) {
                 Button("Close", role: .cancel) { vault.message = nil }
             } message: { Text(vault.message ?? "") }
+            .onAppear { CalculatorActivity.shared.reconcile() }
+            .onContinueUserActivity(NSUserActivityTypeLiveActivity) { _ in
+                vault.privacyInterruption.send(true)
+                vault.lock()
+            }
             .onReceive(vault.privacyInterruption) { background in
-                guard background || access || unlockInFlight || vault.unlocked else { return }
+                finishPair(discard: true)
+                // Public appearance settings can own a system icon prompt.
+                // All input, history and private presentations still retire.
+                let inPublicSettings = showingSettings && !access && !background
                 var hide = Transaction(animation: nil)
                 hide.disablesAnimations = true
                 withTransaction(hide) {
                     presentedGeneration = nil
                     access = false
                     showingHistory = false
-                    showingSettings = false
+                    if !inPublicSettings { showingSettings = false }
                     expression = ""; result = "0"; didEvaluate = false; directCodeEntry = true
                     calculationError = nil; history = []; entrySelection = nil
                     memory = nil; second = false
@@ -160,14 +179,15 @@ struct CalculatorView: View {
         Calc84GlassGroup {
             HStack(spacing: 8) {
                 toolbarButton("History", symbol: "list.bullet") {
+                    finishPair()
                     historyHeight = textSize.isAccessibilitySize ? .large : .medium
                     showingHistory = true
                 }
                 Spacer(minLength: 2)
-                toolbarButton("Settings", symbol: "gearshape") { showingSettings = true }
+                toolbarButton("Settings", symbol: "gearshape") { finishPair(); showingSettings = true }
                 Menu {
-                    Button(scientific ? "Basic Calculator" : "Scientific Calculator") { scientific.toggle() }
-                    Button(degrees ? "Use Radians" : "Use Degrees") { degrees.toggle() }
+                    Button(scientific ? "Basic Calculator" : "Scientific Calculator") { finishPair(); scientific.toggle() }
+                    Button(degrees ? "Use Radians" : "Use Degrees") { finishPair(); degrees.toggle() }
                 } label: {
                     VStack(spacing: 1.5) {
                         RoundedRectangle(cornerRadius: 0.8).frame(width: 10, height: 4)
@@ -213,14 +233,17 @@ struct CalculatorView: View {
     }
 
     private func uprightCalculator(_ size: CGSize) -> some View {
-        let width = min(430, max(min(size.width - 16, 304), size.width * 0.875))
+        let toolbarWidth = min(430, max(min(size.width - 16, 304), size.width * 0.875))
         let compact = size.height < 700
-        let spacing: CGFloat = scientific && compact ? 5 : 8
+        let basic = BasicKeypadLayout(available: size)
+        let width = scientific ? toolbarWidth : basic.width
+        let spacing: CGFloat = scientific ? (compact ? 5 : 8) : basic.gap
         let side = (width - 3 * spacing) / 4
         let height = scientific ? max(44, min(54, floor(width * 0.132), floor((size.height - 215) / 10))) : side
-        let bottom = min(40, max(8, (size.height - 620) * 0.28))
+        let bottom = scientific ? min(40, max(8, (size.height - 620) * 0.28))
+                                : min(70, max(8, (size.height - 600) * 0.4))
         let panel = VStack(spacing: 0) {
-            calculatorToolbar.padding(.top, compact ? 2 : 6)
+            calculatorToolbar.frame(width: toolbarWidth).padding(.top, compact ? 2 : 6)
             Spacer(minLength: compact ? 2 : 8)
             calculatorDisplay(width: width, compact: compact, landscape: false)
                 .padding(.bottom, compact ? 5 : 10)
@@ -228,7 +251,7 @@ struct CalculatorView: View {
                 scientificKeys(width: width, height: height, spacing: spacing).padding(.bottom, spacing)
             }
             numberPad(width: width, height: height, spacing: spacing).padding(.bottom, bottom)
-        }.frame(width: width)
+        }.frame(width: toolbarWidth)
             .frame(minHeight: size.height, alignment: .bottom).frame(maxWidth: .infinity)
         return ViewThatFits(in: .vertical) {
             panel.fixedSize(horizontal: false, vertical: true)
@@ -297,7 +320,7 @@ struct CalculatorView: View {
             }
             .navigationTitle("History").navigationBarTitleDisplayMode(.inline)
             .alert("Clear History?", isPresented: $confirmingClear) {
-                Button("Clear History", role: .destructive) { history.removeAll(); copyNotice = nil }
+                Button("Clear History", role: .destructive) { finishPair(discard: true); history.removeAll(); copyNotice = nil; CalculatorActivity.shared.clear() }
                 Button("Cancel", role: .cancel) {}
             } message: { Text("Your current calculation will stay on the display.") }
             .safeAreaInset(edge: .bottom) {
@@ -407,10 +430,10 @@ struct CalculatorView: View {
 
     private func calculatorDisplay(width: CGFloat, compact: Bool, landscape: Bool) -> some View {
         let previous = (didEvaluate || calculationError != nil) && expression != displayValue ? expression : ""
-        let typeSize: CGFloat = scientific ? (compact ? 42 : 48) : 64
+        let typeSize: CGFloat = scientific ? (compact ? 42 : 48) : 50
         let readout = landscape ? (compact ? CGFloat(34) : 48) : textSize.isAccessibilitySize ? scaledDisplaySize : typeSize
         let small = landscape ? CGFloat(27) : min(readout, max(34, scaledDisplaySize * 34 / 52))
-        let subSize: CGFloat = landscape ? 16 : scientific ? (compact ? 18 : 22) : 27
+        let subSize: CGFloat = landscape ? 16 : scientific ? (compact ? 18 : 22) : 21
         return VStack(alignment: .trailing, spacing: landscape || compact ? 2 : 5) {
             if !previous.isEmpty && !(landscape && compact) {
                 ScrollView(.horizontal) {
@@ -503,12 +526,12 @@ struct CalculatorView: View {
     }
     @ViewBuilder private func key(_ value: String, side: CGFloat, height: CGFloat) -> some View {
         if value == "=" {
-            if #available(iOS 26.0, *) {
+            if #available(iOS 26.0, *), !doubleEquals, !EmergencyAccess.blocked {
                 modernEquals(side: side, height: height)
             } else {
                 // SwiftUI on iOS 17 can consume the tap when a high-priority hold fails.
                 // Keep the same appearance and give the native button both actions.
-                CalculatorEqualsButton(evaluate: { press("=") }, hold: unlockLibrary)
+                CalculatorEqualsButton(evaluate: { press("=") }, hold: unlockLibrary, emergency: emergencyAction, highlight: UIColor(operatorInk))
                     .frame(width: side, height: height)
                     .background(operatorFill, in: Capsule())
                     .overlay {
@@ -536,7 +559,7 @@ struct CalculatorView: View {
     private func keyLabel(_ value: String, side: CGFloat, height: CGFloat) -> some View {
         let symbol = ["÷": "divide", "×": "multiply", "−": "minus", "+": "plus", "=": "equal",
                       "⌫": "delete.left", "+/−": "plus.forwardslash.minus", "%": "percent"][value]
-        let size = min(40, height * 0.43, side * 0.44)
+        let size = scientific ? min(40, height * 0.43, side * 0.44) : min(25, height * 0.43)
         return Group {
             if let symbol {
                 Image(systemName: symbol)
@@ -562,10 +585,34 @@ struct CalculatorView: View {
             .accessibilityValue(value == "⌫" && selection.length > 0 ? "\(selection.length) characters selected" : "")
     }
 
+    private func finishPair(discard: Bool = false) {
+        pair.cancel()
+        commitTask?.cancel()
+        commitTask = nil
+        if !discard, let pendingRecord { commit(pendingRecord) }
+        pendingRecord = nil
+    }
+
+    private func commit(_ record: CalculationRecord) {
+        history.insert(record, at: 0)
+        history = Array(history.prefix(30))
+        CalculatorActivity.shared.completed(record)
+    }
+
+    private func emergencyAction() {
+        guard EmergencyAccess.enabled, scenePhase == .active, !access else { return }
+        finishPair(discard: true)
+        vault.toggleEmergencyBlock()
+    }
+
     private func unlockLibrary() {
+        finishPair()
         guard directCodeEntry, !didEvaluate, expression.isEmpty || VaultCode.valid(expression),
               scenePhase == .active, !access, !unlockInFlight, !vault.busy else { return }
         let code = expression
+        // A hold consumes numeric credentials, even on failure or a blocked attempt.
+        expression = ""; entrySelection = nil; result = "0"
+        guard !EmergencyAccess.blocked else { return }
         let ticket = vault.generation
         unlockInFlight = true
         Task {
@@ -573,7 +620,7 @@ struct CalculatorView: View {
             guard ticket == vault.generation, scenePhase == .active else { return }
             if await vault.enter(code: code) {
                 guard ticket == vault.generation else { return }
-                guard expression == code, directCodeEntry, !didEvaluate, scenePhase == .active else {
+                guard expression.isEmpty, directCodeEntry, !didEvaluate, !EmergencyAccess.blocked, scenePhase == .active else {
                     vault.lock(forBackground: scenePhase != .active); return
                 }
                 expression = ""; result = "0"; didEvaluate = false; directCodeEntry = true; calculationError = nil
@@ -638,6 +685,16 @@ struct CalculatorView: View {
     }
 
     private func press(_ value: String) {
+        guard scenePhase == .active, !access else { return }
+        if value == "=", EmergencyAccess.enabled {
+            if pair.tap(at: ProcessInfo.processInfo.systemUptime) {
+                emergencyAction()
+                return
+            }
+            // The previous tap has aged out, even if its task has not yet resumed.
+            commitTask?.cancel()
+            if let pendingRecord { commit(pendingRecord); self.pendingRecord = nil }
+        } else { finishPair() }
         if value == "2nd" { second.toggle(); return }
         if value == "DEG" || value == "RAD" { degrees.toggle(); return }
         calculationError = nil
@@ -684,10 +741,17 @@ struct CalculatorView: View {
                 let complete = Calculator.closingGroups(expression)
                 result = Calculator.display(try Calculator.evaluate(complete, degrees: degrees))
                 expression = complete
-                if !VaultCode.isDirectEntry(expression, evaluated: false) {
+                if CompletedMath.isOperation(expression) {
                     let record = CalculationRecord(expression: expression, result: result, degrees: degrees, scientific: scientific)
-                    history.insert(record, at: 0)
-                    history = Array(history.prefix(30))
+                    if EmergencyAccess.enabled {
+                        // Display ordinary math immediately. Only commit after excluding a gesture.
+                        pendingRecord = record
+                        commitTask = Task { @MainActor in
+                            try? await Task.sleep(for: .seconds(EqualsPair.interval))
+                            guard !Task.isCancelled, pendingRecord?.id == record.id else { return }
+                            finishPair()
+                        }
+                    } else { commit(record) }
                 }
                 didEvaluate = true; entrySelection = nil
             }
@@ -740,12 +804,16 @@ private struct CalculatorToolbarSurface: ViewModifier {
 private struct CalculatorEqualsButton: UIViewRepresentable {
     let evaluate: () -> Void
     let hold: () -> Void
+    let emergency: () -> Void
+    let highlight: UIColor
 
     final class Key: UIButton {
         var evaluate: (() -> Void)?
         var hold: (() -> Void)?
+        var emergency: (() -> Void)?
+        var highlight = UIColor.label
         override var isHighlighted: Bool {
-            didSet { backgroundColor = isHighlighted ? UIColor.black.withAlphaComponent(0.16) : .clear }
+            didSet { backgroundColor = isHighlighted ? highlight.withAlphaComponent(0.16) : .clear }
         }
         override func layoutSubviews() {
             super.layoutSubviews()
@@ -771,6 +839,14 @@ private struct CalculatorEqualsButton: UIViewRepresentable {
                 return true
             }
         ]
+        if EmergencyAccess.enabled {
+            key.accessibilityCustomActions?.append(
+                UIAccessibilityCustomAction(name: "Double Equals") { [weak key] _ in
+                    guard let key else { return false }
+                    key.emergency?()
+                    return true
+                })
+        }
         key.addTarget(key, action: #selector(Key.calculate), for: .touchUpInside)
         let recognizer = UILongPressGestureRecognizer(target: key, action: #selector(Key.longPress(_:)))
         recognizer.minimumPressDuration = 0.5
@@ -783,6 +859,8 @@ private struct CalculatorEqualsButton: UIViewRepresentable {
     func updateUIView(_ key: Key, context: Context) {
         key.evaluate = evaluate
         key.hold = hold
+        key.emergency = emergency
+        key.highlight = highlight
     }
 }
 

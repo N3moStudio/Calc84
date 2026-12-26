@@ -135,14 +135,15 @@ private struct LargestItemRow: View {
                     .frame(width: 64, height: 64)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
             }
-            .buttonStyle(.borderless).accessibilityLabel("Preview \(item.name)")
+            .buttonStyle(.borderless).accessibilityLabel("Preview \(item.overviewName)")
             Toggle(isOn: $selected) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(item.name).fixedSize(horizontal: false, vertical: true)
+                    Text(item.overviewName).fixedSize(horizontal: false, vertical: true)
                     if item.isDeletionProtected { Label("Protected", systemImage: "shield.fill").font(.caption) }
-                    Text(size ?? "Measuring size…")
+                    if !item.isPreviewHidden { Text(size ?? "Measuring size…")
                         .font(.caption).foregroundStyle(Calc84Palette.color(.muted))
-                    if !item.albumNames.isEmpty {
+                    }
+                    if !item.isPreviewHidden && !item.albumNames.isEmpty {
                         Text(item.albumNames.joined(separator: ", "))
                             .font(.caption).foregroundStyle(Calc84Palette.color(.muted))
                     }

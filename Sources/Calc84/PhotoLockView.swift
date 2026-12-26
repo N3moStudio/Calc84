@@ -28,8 +28,31 @@ struct PhotoLockToggle: View {
     }
 }
 
+private let hideSummary = "Overviews stay covered. Opening a hidden photo or video asks first. Backups and Photo Lock are unchanged."
+private let showSummary = "Previews will be visible in the library and albums again."
+
+struct HidePreviewToggle: View {
+    let item: VaultItem
+    @EnvironmentObject private var vault: VaultModel
+    @State private var confirming = false
+    var body: some View {
+        Toggle(isOn: Binding(get: { item.isPreviewHidden }, set: { enabled in
+            if enabled { Task { await vault.setPreviewHidden([item.id], enabled: true) } }
+            else { confirming = true }
+        })) { Label("Hide Preview", systemImage: "eye.slash") }
+            .disabled(vault.busy)
+            .accessibilityIdentifier("media.hidePreview")
+            .accessibilityHint(hideSummary)
+            .photoSafetyAlert("Show Preview?", isPresented: $confirming, presenting: item.id,
+                              action: { _ in "Show" }, message: { _ in showSummary }) { id in
+                Task { await vault.setPreviewHidden([id], enabled: false) }
+            }
+    }
+}
+
 /// Reuse native grid selection. Changes apply to one group in one vault transaction.
 struct PhotoLockView: View {
+    var hiding = false
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.calc84Theme) private var theme
     @Environment(\.dynamicTypeSize) private var textSize
@@ -38,25 +61,28 @@ struct PhotoLockView: View {
     @State private var confirming = false
 
     private var choices: [VaultItem] {
-        vault.items.filter { $0.visible && $0.deletedAt == nil && $0.isDeletionProtected == locked }
+        vault.items.filter {
+            $0.visible && $0.deletedAt == nil &&
+            (hiding ? $0.supportsConcealment && $0.isPreviewHidden == locked : $0.isDeletionProtected == locked)
+        }
     }
 
     var body: some View {
         let items = choices
         VStack(spacing: 12) {
             Picker("Show items", selection: $locked) {
-                Text("Unlocked").tag(false)
-                Text("Locked").tag(true)
+                Text(hiding ? "Visible" : "Unlocked").tag(false)
+                Text(hiding ? "Hidden" : "Locked").tag(true)
             }
             .pickerStyle(.segmented)
             .disabled(vault.busy)
             .padding(.horizontal)
             .onChange(of: locked) { _, _ in selection.removeAll() }
 
-            Text(lockSummary).font(.footnote).foregroundStyle(Calc84Palette.color(.muted))
+            Text(hiding ? hideSummary : lockSummary).font(.footnote).foregroundStyle(Calc84Palette.color(.muted))
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
             if items.isEmpty {
-                ContentUnavailableView(locked ? "No Locked Items" : "No Unlocked Items",
+                ContentUnavailableView(hiding ? (locked ? "No Hidden Items" : "No Visible Items") : (locked ? "No Locked Items" : "No Unlocked Items"),
                                        systemImage: locked ? "lock" : "lock.open")
             } else {
                 MemoryGrid(sections: LibraryPresentation.sections(items, source: .captured, newestFirst: true, component: .month),
@@ -66,26 +92,26 @@ struct PhotoLockView: View {
                     open: { item in
                         guard !vault.busy else { return }
                         if !selection.insert(item.id).inserted { selection.remove(item.id) }
-                    }, action: { _, _ in }, theme: theme)
+                    }, action: { _, _ in }, viewerVault: vault, theme: theme)
                 HStack {
                     Text("\(selection.count) selected").font(.subheadline)
                     Spacer()
-                    Button(locked ? "Unlock" : "Lock", systemImage: locked ? "lock.open" : "lock.fill") {
+                    Button(hiding ? (locked ? "Show" : "Hide") : (locked ? "Unlock" : "Lock"), systemImage: hiding ? "eye.slash" : (locked ? "lock.open" : "lock.fill")) {
                         if locked { confirming = true } else { apply(enabled: true) }
                     }
                     .buttonStyle(.borderedProminent)
                     .foregroundStyle(Calc84Palette.color(.onAccent, theme: theme))
                     .controlSize(.large)
                     .disabled(selection.isEmpty || vault.busy)
-                    .accessibilityIdentifier("photoLock.apply")
+                    .accessibilityIdentifier(hiding ? "preview.apply" : "photoLock.apply")
                 }.padding(.horizontal).padding(.bottom, 6)
             }
         }
         .background(Calc84Palette.color(.canvas, theme: theme).ignoresSafeArea())
-        .navigationTitle("Photo Lock").navigationBarTitleDisplayMode(.inline)
-        .photoSafetyAlert(selection.count == 1 ? "Unlock This Item?" : "Unlock Selected Items?",
+        .navigationTitle(hiding ? "Hide Preview" : "Photo Lock").navigationBarTitleDisplayMode(.inline)
+        .photoSafetyAlert(hiding ? "Show Selected Previews?" : (selection.count == 1 ? "Unlock This Item?" : "Unlock Selected Items?"),
                           isPresented: $confirming, presenting: selection,
-                          action: { _ in "Unlock" }, message: { _ in unlockSummary }) { ids in
+                          action: { _ in hiding ? "Show" : "Unlock" }, message: { _ in hiding ? showSummary : unlockSummary }) { ids in
             guard selection == ids else { return }
             apply(enabled: false)
         }
@@ -96,7 +122,9 @@ struct PhotoLockView: View {
         let ids = selection
         guard locked != enabled, !ids.isEmpty, ids.isSubset(of: Set(choices.map(\.id))) else { return }
         Task {
-            if await vault.setDeletionProtection(ids, enabled: enabled) { selection.subtract(ids) }
+            let saved = hiding ? await vault.setPreviewHidden(ids, enabled: enabled)
+                               : await vault.setDeletionProtection(ids, enabled: enabled)
+            if saved { selection.subtract(ids) }
         }
     }
 }

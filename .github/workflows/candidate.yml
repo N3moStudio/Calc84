@@ -14,15 +14,15 @@ env:
   HOMEBREW_NO_AUTO_UPDATE: '1'
 jobs:
   simulator:
-    if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && github.event.head_commit.message == 'QA denial probe'
+    if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && github.event.head_commit.message == 'QA targeted simulator regressions'
     name: iOS · ${{ matrix.phase }}
     strategy:
       fail-fast: false
-      max-parallel: 1
+      max-parallel: 2
       matrix:
-        phase: [denial]
+        phase: [focused, details]
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 100
     env:
       DEVELOPER_DIR: ${{ matrix.phase == 'devices' && '/Applications/Xcode_26.5.app/Contents/Developer' || '/Applications/Xcode_26.2.app/Contents/Developer' }}
       CALC84_SIMULATOR_RUNTIME: ${{ matrix.phase == 'devices' && 'com.apple.CoreSimulator.SimRuntime.iOS-26-5' || 'com.apple.CoreSimulator.SimRuntime.iOS-26-2' }}
@@ -40,3 +40,15 @@ jobs:
           python3 Scripts/prepare_simulator.py
       - name: Test native app on disposable simulators
         run: python3 -u Scripts/review_native.py --phase "$CALC84_PHASE"
+      - name: Record only structured QA counts and approved review captures
+        if: ${{ !cancelled() && hashFiles('.build/review/*.json') != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Candidate-${{ github.run_id }}-${{ github.sha }}-${{ matrix.phase }}
+          path: |
+            .build/review/${{ matrix.phase }}.json
+            .build/review/screens/*/review-*.png
+          if-no-files-found: error
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 2

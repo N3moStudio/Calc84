@@ -13,33 +13,43 @@ final class MediaPreviewStore: ObservableObject {
     private var assets: [UUID: MediaPreviewAsset] = [:]
     private var prefetch: Task<Void, Never>?
 
-    func image(for id: UUID) -> UIImage? { assets[id]?.thumbnailImage ?? assets[id]?.image }
+    var isRevealing: Bool { activeID.flatMap { assets[$0] }?.revealed == true }
+
+    func image(for id: UUID) -> UIImage? {
+        guard let asset = assets[id], !asset.item.isPreviewHidden else { return nil }
+        return asset.thumbnailImage ?? asset.image
+    }
 
     func asset(for item: VaultItem) -> MediaPreviewAsset {
         if let existing = assets[item.id] { return existing }
         let value = MediaPreviewAsset(item: item); assets[item.id] = value; return value
     }
-    func focus(_ position: Int, items: [VaultItem], vault: VaultModel) {
-        guard items.indices.contains(position), vault.unlocked else { clear(); return }
+    func focus(_ position: Int, items: [VaultItem], vault: VaultModel, approved: UUID? = nil) {
+        guard items.indices.contains(position), vault.unlocked,
+              let selected = vault.items.first(where: { $0.id == items[position].id }),
+              !selected.isPreviewHidden || approved == selected.id else { clear(); return }
         prefetch?.cancel(); zoomedID = nil; activeID = items[position].id
+        let generation = vault.generation
         let indices = [position, position + 1, position - 1].filter { items.indices.contains($0) }
         let keep = Set(indices.map { items[$0].id })
         for id in Array(assets.keys) {
             if !keep.contains(id) { assets.removeValue(forKey: id)?.dispose() }
             else if id != activeID {
-                if let asset = assets[id], asset.item.byteCount > 32 * 1024 * 1024 { asset.dispose() }
+                if let asset = assets[id], asset.item.isPreviewHidden || asset.item.byteCount > 32 * 1024 * 1024 { asset.dispose() }
                 else { assets[id]?.cancelLoading() }
             }
         }
-        let current = asset(for: items[position])
-        current.load(vault: vault, full: true)
+        let current = asset(for: selected)
+        current.load(vault: vault, full: true, revealed: selected.isPreviewHidden)
         // Immediate lightweight placeholders; do not decrypt large neighboring videos.
-        for index in indices.dropFirst() { asset(for: items[index]).load(vault: vault, full: false) }
+        for index in indices.dropFirst() where vault.permitsOverview(items[index].id, generation: vault.generation) {
+            asset(for: items[index]).load(vault: vault, full: false)
+        }
         prefetch = Task { [weak self] in
             await current.operation?.value
             do { try await Task.sleep(for: .milliseconds(150)); try Task.checkCancellation() }
             catch { return }
-            guard let self, self.activeID == items[position].id, vault.unlocked else { return }
+            guard let self, self.activeID == items[position].id, vault.unlocked, generation == vault.generation else { return }
             for index in indices.dropFirst() {
                 guard LibraryEfficiency.allowsOptionalWork(active: UIApplication.shared.applicationState == .active,
                     lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
@@ -48,9 +58,9 @@ final class MediaPreviewStore: ObservableObject {
                 let item = items[index]
                 // Bound speculative disk work and decoded memory. Live Photo motion and
                 // large/video originals are prepared only when they become current.
-                guard item.byteCount <= 16 * 1024 * 1024, item.companionID == nil,
+                guard !item.isPreviewHidden, item.byteCount <= 16 * 1024 * 1024, item.companionID == nil,
                       UTType(item.contentType)?.conforms(to: .image) == true else { continue }
-                guard !Task.isCancelled, self.activeID == items[position].id else { return }
+                guard !Task.isCancelled, generation == vault.generation, self.activeID == items[position].id else { return }
                 let asset = self.asset(for: item); asset.load(vault: vault, full: true)
                 await asset.operation?.value
             }
@@ -69,6 +79,7 @@ final class MediaPreviewStore: ObservableObject {
 @MainActor
 final class MediaPreviewAsset: ObservableObject {
     let item: VaultItem
+    @Published private(set) var revealed = false
     @Published private(set) var image: UIImage?
     private(set) var thumbnailImage: UIImage?
     @Published private(set) var livePhoto: PHLivePhoto?
@@ -85,11 +96,14 @@ final class MediaPreviewAsset: ObservableObject {
         operationID = UUID(); operation?.cancel(); operation = nil; loadingFull = false
     }
     func dispose() {
-        cancelLoading(); image = nil; thumbnailImage = nil; livePhoto = nil; error = nil; motionError = nil
+        cancelLoading(); revealed = false; image = nil; thumbnailImage = nil; livePhoto = nil; error = nil; motionError = nil
         if let url { try? FileManager.default.removeItem(at: url) }; url = nil
         if let companion { try? FileManager.default.removeItem(at: companion) }; companion = nil
     }
-    func load(vault: VaultModel, full: Bool) {
+    func load(vault: VaultModel, full: Bool, revealed: Bool = false) {
+        guard vault.unlocked, !item.isPreviewHidden || revealed,
+              vault.items.contains(where: { $0.id == item.id && $0.isPreviewHidden == item.isPreviewHidden }) else { return }
+        self.revealed = revealed
         let needsMotion = item.companionID != nil && livePhoto == nil && motionError == nil
         guard full ? (url == nil || needsMotion) : image == nil else { return }
         if operation != nil && (loadingFull || !full) { return }
@@ -102,6 +116,7 @@ final class MediaPreviewAsset: ObservableObject {
             var retained = false
             defer { if !retained, let created { try? FileManager.default.removeItem(at: created) } }
             do {
+                try valid(vault, generation, request)
                 if image == nil, let id = item.thumbnailID {
                     if let data = try? await vault.engine.contents(id: id) {
                         try valid(vault, generation, request)
@@ -156,7 +171,9 @@ final class MediaPreviewAsset: ObservableObject {
     }
     private func valid(_ vault: VaultModel, _ generation: UUID, _ request: UUID) throws {
         try Task.checkCancellation()
-        guard vault.unlocked, generation == vault.generation, operationID == request else { throw CancellationError() }
+        guard vault.unlocked, generation == vault.generation, operationID == request,
+              !item.isPreviewHidden || revealed,
+              vault.items.contains(where: { $0.id == item.id && $0.isPreviewHidden == item.isPreviewHidden }) else { throw CancellationError() }
     }
 }
 #endif

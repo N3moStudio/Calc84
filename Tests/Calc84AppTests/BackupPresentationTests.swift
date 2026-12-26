@@ -261,11 +261,15 @@ final class BackupPresentationTests: XCTestCase {
         for event in [UIScene.willDeactivateNotification, UIApplication.willResignActiveNotification,
                       UIScene.didEnterBackgroundNotification, UIApplication.didEnterBackgroundNotification] {
             let generation = vault.generation
+            vault.rememberReveal(generation: generation)
+            XCTAssertTrue(vault.revealForSession)
             center.post(name: event, object: nil)
             XCTAssertFalse(vault.unlocked)
             XCTAssertTrue(vault.items.isEmpty)
             XCTAssertNotEqual(generation, vault.generation)
             let locked = vault.generation
+            vault.rememberReveal(generation: generation)
+            XCTAssertFalse(vault.revealForSession)
             center.post(name: UIApplication.willResignActiveNotification, object: nil)
             XCTAssertEqual(locked, vault.generation)
             let premature = await vault.enter(code: "876543")

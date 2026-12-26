@@ -233,3 +233,11 @@ No setting/action moved or removed. Existing cloud connections and recovery copi
 - Backup Activity is scoped to the current backup operation. It reports checked items, archive payload bytes, digest bytes and destination readback, with Cancel Backup while work is active.
 - The model owns backup preparation. Help, Status and Done leave it running; a prepared archive is offered by the visible Backups page on return. Lock cancels the worker and keeps the operation gate held until cleanup ends.
 - Files cancellation never records backup success. A saved provider copy is marked verified only after readback; interrupted readback directs the person to Check a Backup.
+
+## Candidate following build 41
+
+| Location | Owner and behavior |
+| --- | --- |
+| Details → Hide Preview | Optional encrypted item flag. Confirm before making a preview visible. Independent of Photo Lock. |
+| Privacy & Access → Hide Preview | Use the same month grid as Photo Lock for batch changes. Hidden media always has a synthetic cover outside the viewer. |
+| Setup and Privacy & Access → Double Equals | Local opt-in. An independent preference controls public display of completed math. Neither permission grants library access. |

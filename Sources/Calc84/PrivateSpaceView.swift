@@ -152,6 +152,7 @@ private struct AccessView: View {
                 }
                 if vault.busy && !vault.status.isEmpty { Text(vault.status).font(.footnote).foregroundStyle(Calc84Palette.color(.muted)) }
             }
+            if creating { EmergencyAccessSection() }
             if !creating {
                 Section {
                     Button("Use My Calculator Code") { vault.lock(); clearSecrets(); close() }

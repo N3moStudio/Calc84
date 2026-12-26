@@ -128,7 +128,7 @@ final class WallpaperPlayback: ObservableObject {
     }
     func loadPrivate(_ item: VaultItem, vault: VaultModel, edit: WallpaperEdit, prepareMotion: Bool) async {
         clear(); let ticket = request; let generation = vault.generation
-        guard vault.unlocked, item.byteCount <= WallpaperPolicy.maximumSourceBytes else { return }
+        guard vault.unlocked, !item.isPreviewHidden, item.byteCount <= WallpaperPolicy.maximumSourceBytes else { return }
         var original: URL?
         var prepared: URL?
         var retained = false
@@ -142,18 +142,18 @@ final class WallpaperPlayback: ObservableObject {
             try StoragePreflight.require(bytes: Int64(item.byteCount) + 80 * 1024 * 1024)
             try await vault.engine.materialize(id: item.id, to: file)
             try Task.checkCancellation()
-            guard vault.unlocked, vault.generation == generation, request == ticket else { return }
+            guard vault.permitsOverview(item.id, generation: generation), request == ticket else { return }
             if !prepareMotion {
                 let image = try await WallpaperVideo.poster(file, seconds: edit.start + edit.still)
                 try Task.checkCancellation()
-                guard vault.unlocked, vault.generation == generation, request == ticket else { return }
+                guard vault.permitsOverview(item.id, generation: generation), request == ticket else { return }
                 poster = image
                 return
             }
             let movie = try await WallpaperVideo.prepare(file, edit: edit); prepared = movie
             let image = try await WallpaperVideo.poster(movie, seconds: edit.still)
             try Task.checkCancellation()
-            guard vault.unlocked, vault.generation == generation, request == ticket else { return }
+            guard vault.permitsOverview(item.id, generation: generation), request == ticket else { return }
             temporary = movie; retained = true; install(movie, image: image)
         } catch { /* Library lock, cancellation or removed media restores the static background. */ }
     }
@@ -229,7 +229,7 @@ struct Calc84Wallpaper: View {
     private var edit: WallpaperEdit { (try? JSONDecoder().decode(WallpaperEdit.self, from: editData)) ?? .init() }
     private var privateItem: VaultItem? {
         guard area == .library, vault.unlocked, let id = WallpaperPolicy.videoID(video) else { return nil }
-        return vault.items.first { $0.id == id && $0.visible && $0.deletedAt == nil && UTType($0.contentType)?.conforms(to: .movie) == true }
+        return vault.items.first { $0.id == id && $0.visible && !$0.isPreviewHidden && $0.deletedAt == nil && UTType($0.contentType)?.conforms(to: .movie) == true }
     }
     private var active: Bool { scene == .active && visible && (area == .calculator || vault.unlocked) }
     private var motionAllowed: Bool {

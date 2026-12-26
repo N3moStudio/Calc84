@@ -137,7 +137,7 @@ struct LibraryWallpaperPicker: View {
     @AppStorage("libraryBackgroundEdit.v1") private var editData = Data()
     @State private var editor: WallpaperEditorRequest?
     private var videos: [VaultItem] {
-        vault.items.filter { $0.visible && $0.deletedAt == nil && UTType($0.contentType)?.conforms(to: .movie) == true }
+        vault.items.filter { $0.visible && !$0.isPreviewHidden && $0.deletedAt == nil && UTType($0.contentType)?.conforms(to: .movie) == true }
     }
     var body: some View {
         ThemedList {

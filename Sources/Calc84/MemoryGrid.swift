@@ -73,7 +73,9 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     deinit { NotificationCenter.default.removeObserver(self) }
     override func viewDidLoad() {
         super.viewDidLoad()
-        NotificationCenter.default.addObserver(self, selector: #selector(coverPrivateContent), name: UIApplication.willResignActiveNotification, object: nil)
+        for name in [UIScene.willDeactivateNotification, UIApplication.willResignActiveNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(coverPrivateContent), name: name, object: nil)
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(resumeVisibleContent), name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(releaseCache), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
         view.backgroundColor = .clear
@@ -173,7 +175,12 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         guard isViewLoaded else { return }
         let bottom: CGFloat = model.grouping == "Snaps" ? 0 : model.style == .clearGlass && !model.selecting ? 88 : 8
         if grid.contentInset.bottom != bottom { grid.contentInset.bottom = bottom }
-        if newContent { configureDragSelection() }
+        if newContent {
+            for section in model.sections {
+                for item in section.items where item.isPreviewHidden { images.removeObject(forKey: item.id as NSUUID) }
+            }
+            configureDragSelection()
+        }
         else { dragSelection?.update(selection: model.selection, enabled: model.selecting && !model.busy) }
         if newContent || newLayout || reset {
             let change = {
@@ -272,7 +279,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt path: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "photo", for: path) as! MemoryCell
         if let item = item(at: path) {
-            cell.configure(item, engine: model.engine, cache: images)
+            cell.configure(item, engine: model.engine, cache: images, vault: model.viewerVault)
             cell.configureTypography(typeSize)
             cell.contentView.layer.cornerRadius = model.style == .nightroom ? 12 : model.style == .timeline ? 12 : 0
             cell.accessibilityCustomActions = model.beginSelection == nil ? nil : [UIAccessibilityCustomAction(name: "Select Snap", actionHandler: { [weak self] _ in
@@ -516,9 +523,11 @@ final class MemoryCell: UICollectionViewCell {
     private var task: Task<Void, Never>?
     private var hasThumbnail = false
     private(set) var itemID: UUID?
-    var transitionView: UIView { photo }
+    private let cover = HiddenCoverView(frame: .zero)
+    private var revision = UUID()
+    var transitionView: UIView { cover.isHidden ? photo : cover }
     func prepareTransition(_ image: UIImage?) {
-        if !hasThumbnail, let image { photo.image = image; placeholder.isHidden = true }
+        if cover.isHidden, !hasThumbnail, let image { photo.image = image; placeholder.isHidden = true }
     }
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -546,12 +555,13 @@ final class MemoryCell: UICollectionViewCell {
             view.layer.shadowRadius = 2; view.layer.shadowOffset = .zero
             view.isUserInteractionEnabled = false
         }
-        [photo, placeholder, duration, favorite, check, waiting, transfer, shield, uploadLock].forEach { contentView.addSubview($0) }
+        cover.isHidden = true
+        [photo, placeholder, duration, favorite, cover, check, waiting, transfer, shield, uploadLock].forEach { contentView.addSubview($0) }
         isAccessibilityElement = true; accessibilityTraits = [.button]
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func layoutSubviews() {
-        super.layoutSubviews(); photo.frame = contentView.bounds
+        super.layoutSubviews(); photo.frame = contentView.bounds; cover.frame = contentView.bounds
         let symbolSize = min(32, min(bounds.width, bounds.height) * 0.4)
         placeholder.frame = CGRect(x: (bounds.width - symbolSize) / 2, y: (bounds.height - symbolSize) / 2,
                                    width: symbolSize, height: symbolSize)
@@ -572,8 +582,20 @@ final class MemoryCell: UICollectionViewCell {
         let font = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: UITraitCollection(preferredContentSizeCategory: size.nativeCategory))
         duration.font = UIFont(descriptor: font.fontDescriptor.withDesign(.rounded) ?? font.fontDescriptor, size: max(11, font.pointSize))
     }
-    func configure(_ item: VaultItem, engine: VaultEngine, cache: NSCache<NSUUID, UIImage>) {
+    func configure(_ item: VaultItem, engine: VaultEngine, cache: NSCache<NSUUID, UIImage>, vault: VaultModel? = nil) {
         clear(); itemID = item.id
+        let token = revision
+        let session = vault?.generation
+        let allowed: () -> Bool = { [weak vault] in
+            guard let session else { return true }
+            return vault?.permitsOverview(item.id, generation: session) == true
+        }
+        guard !item.isPreviewHidden, allowed() else {
+            cache.removeObject(forKey: item.id as NSUUID)
+            cover.isHidden = false
+            accessibilityLabel = item.isVideoPreview ? "Hidden video" : "Hidden photo"
+            return
+        }
         favorite.isHidden = item.favorite != true
         shield.isHidden = !item.isDeletionProtected
         if let seconds = item.duration, seconds.isFinite, seconds >= 0, seconds < Double(Int.max) {
@@ -599,7 +621,7 @@ final class MemoryCell: UICollectionViewCell {
         previewStatus = "Loading preview"; updateAccessibility()
         task = Task { [weak self] in
             guard let data = try? await engine.contents(id: item.thumbnailID ?? item.id), !Task.isCancelled else {
-                if !Task.isCancelled, self?.itemID == item.id { self?.showPreviewUnavailable() }
+                if !Task.isCancelled, self?.revision == token, allowed(), self?.itemID == item.id { self?.showPreviewUnavailable() }
                 return
             }
             let worker = Task.detached(priority: .utility) { () -> UIImage? in
@@ -610,7 +632,7 @@ final class MemoryCell: UICollectionViewCell {
                 return UIImage(cgImage: bitmap)
             }
             let image = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
-            guard !Task.isCancelled, let self, self.itemID == item.id else { return }
+            guard !Task.isCancelled, let self, self.revision == token, allowed(), self.itemID == item.id else { return }
             guard let image else { self.showPreviewUnavailable(); return }
             cache.setObject(image, forKey: item.id as NSUUID, cost: (image.cgImage?.bytesPerRow ?? 0) * (image.cgImage?.height ?? 0))
             self.photo.image = image; self.hasThumbnail = true; self.placeholder.isHidden = true
@@ -622,6 +644,11 @@ final class MemoryCell: UICollectionViewCell {
         previewStatus = "Preview unavailable"; updateAccessibility()
     }
     func showBackup(_ status: BackupIndicators.State, excluded explicit: [CloudProvider] = []) {
+        guard cover.isHidden else {
+            uploadLock.isHidden = true; waiting.isHidden = true; transfer.stopAnimating()
+            backupStatus = nil; updateAccessibility()
+            return
+        }
         let excluded = shield.isHidden ? explicit : CloudProvider.backupProviders
         let state: BackupIndicators.State = shield.isHidden ? status : .none
         uploadLock.isHidden = excluded.isEmpty
@@ -645,6 +672,7 @@ final class MemoryCell: UICollectionViewCell {
         accessibilityHint = selecting ? (selected ? "Double-tap to deselect." : "Double-tap to select.") : "Double-tap to open."
     }
     func clear() {
+        revision = UUID(); cover.isHidden = true
         previewStatus = nil; shield.isHidden = true
         showBackup(.none)
         task?.cancel(); task = nil; photo.image = nil; itemID = nil; hasThumbnail = false

@@ -96,6 +96,20 @@ spec = {'name': 'Calc84Simulator', 'options': {'deploymentTarget': {'iOS': '17.0
                                      'GENERATE_INFOPLIST_FILE': 'YES', 'TEST_TARGET_NAME': 'Calc84'}}}},
         'schemes': {'Calc84': {'build': {'targets': {'Calc84': 'all', 'FilesSampleExporter': ['test'], 'Calc84UITests': ['test'], 'Calc84AppTests': ['test']}},
                     'test': {'targets': ['Calc84AppTests', 'Calc84UITests'], 'gatherCoverageData': False}}}}
+# Embed a native WidgetKit extension, sharing only the ActivityKit public schema.
+widget_info = dict(CFBundleIdentifier='$(PRODUCT_BUNDLE_IDENTIFIER)', CFBundleExecutable='$(EXECUTABLE_NAME)',
+                   CFBundleDisplayName='Calc84', CFBundleName='$(PRODUCT_NAME)', CFBundlePackageType='XPC!',
+                   CFBundleInfoDictionaryVersion='6.0', CFBundleVersion=info['CFBundleVersion'],
+                   CFBundleShortVersionString=info['CFBundleShortVersionString'],
+                   NSExtension={'NSExtensionPointIdentifier': 'com.apple.widgetkit-extension'})
+(output / 'ActivityInfo.plist').write_bytes(plistlib.dumps(widget_info))
+spec['targets']['CalculatorActivity'] = {
+    'type': 'app-extension', 'platform': 'iOS',
+    'sources': [str(root / 'Activity'), str(root / 'Sources/Calc84/ActivityTypes.swift')],
+    'settings': {'base': {'PRODUCT_BUNDLE_IDENTIFIER': 'studio.n3mo.calc84.activity',
+                          'INFOPLIST_FILE': str(output / 'ActivityInfo.plist'),
+                          'APPLICATION_EXTENSION_API_ONLY': 'YES', 'SKIP_INSTALL': 'YES'}}}
+spec['targets']['Calc84']['dependencies'].append({'target': 'CalculatorActivity', 'embed': True})
 # Build the same icon sets that the device package compiles with actool.
 target = spec['targets']['Calc84']
 target['sources'].append({'path': str(catalog(output)), 'buildPhase': 'resources'})

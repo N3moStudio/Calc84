@@ -28,6 +28,7 @@ struct PhotoImportReview: Identifiable {
     let retainedReasons: [PhotoOriginalRetentionReason]
     let importError: String?
     var backupProof: PhotoBackupProof? = nil
+    var acknowledgementOnly = false
     var originalCount: Int { Set(originals.map { $0.source.identifier }).count }
     var keptCount: Int { imported - originals.count }
     var repeatedOriginalCount: Int { originals.count - originalCount }
@@ -47,8 +48,14 @@ struct PhotoImportReviewView: View {
 
     var body: some View {
         VStack(spacing: 20) {
-            Text("\(review.imported.formatted()) \(review.imported == 1 ? "Snap Imported" : "Snaps Imported")")
-                .font(.title2.bold()).multilineTextAlignment(.center)
+            if review.acknowledgementOnly {
+                Text("Originals Kept").font(.title2.bold())
+                Text("Photos didn’t complete the deletion. Your imported copies are still in this library.")
+                    .multilineTextAlignment(.center)
+            } else {
+                Text("\(review.imported.formatted()) \(review.imported == 1 ? "Snap Imported" : "Snaps Imported")")
+                    .font(.title2.bold()).multilineTextAlignment(.center)
+            }
             if review.imported < review.requested {
                 let missing = review.requested - review.imported
                 Text("\(missing) \(missing == 1 ? "item wasn't" : "items weren't") imported. Originals stay in Photos.")
@@ -86,7 +93,7 @@ struct PhotoImportReviewView: View {
             }
             if deleting { ProgressView(vault.status) }
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }
-            Button(review.originalCount > 0 ? "Keep Originals" : "Done", action: close)
+            Button(review.acknowledgementOnly || review.originalCount > 0 ? "Keep Originals" : "Done", action: close)
                 .buttonStyle(ImportButtonStyle()).disabled(vault.busy)
             if review.originalCount > 0 && (!requireBackup || vault.checkedDestination(for: review) != nil) {
                 Button(role: .destructive) {

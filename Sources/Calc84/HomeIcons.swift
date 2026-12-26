@@ -96,6 +96,7 @@ final class HomeIconSelection: ObservableObject {
     func chooseArtwork(_ icon: HomeIcon) {
         icon.remember(in: .standard)
         refresh()
+        CalculatorActivity.shared.reconcile()
     }
 
     private enum IconError: Error { case notApplied }

@@ -28,6 +28,30 @@ final class BackupReview37Tests: XCTestCase {
                    details: .init(captured: Date(timeIntervalSince1970: Double(number) * 86400)))
     }
 
+    func testPreviewHidingIsAtomicIndependentAndBackwardCompatible() throws {
+        let db = try library("privacy")
+        let a = try add(1, to: db), b = try add(2, to: db)
+        let legacy = try JSONEncoder().encode(a)
+        XCTAssertFalse(String(decoding: legacy, as: UTF8.self).contains("previewHidden"))
+        XCTAssertFalse(try JSONDecoder().decode(VaultItem.self, from: legacy).isPreviewHidden)
+        try db.setDeletionProtection(ids: [a.id], enabled: true)
+        try db.update(id: b.id, favorite: true)
+        try db.setCloudPolicy(.init(mode: .automatic, blocked: [a.id]), provider: .mega)
+        let before = db.items, policy = try db.cloudPreferences()
+        XCTAssertThrowsError(try db.setPreviewHidden(ids: [a.id, UUID()], enabled: true))
+        XCTAssertEqual(db.items, before)
+        let credential = try db.credential()
+        try db.setPreviewHidden(ids: [a.id, b.id], enabled: true)
+        db.lock()
+        XCTAssertThrowsError(try db.setPreviewHidden(ids: [b.id], enabled: false))
+        try db.unlock(credential: credential)
+        XCTAssertTrue(db.items.allSatisfy(\.isPreviewHidden))
+        XCTAssertEqual(try db.cloudPreferences(), policy)
+        XCTAssertFalse(LibraryOrganization.matches(db.items[0], query: "private", recognizedText: "private"))
+        try db.setPreviewHidden(ids: [a.id, b.id], enabled: false)
+        XCTAssertEqual(db.items, before)
+    }
+
     func testDeletionProtectionRejectsMixedMoveAndPurgeUntilExplicitlyRemoved() throws {
         let db = try library("guard")
         let safe = try add(1, to: db), other = try add(2, to: db)
@@ -98,6 +122,7 @@ final class BackupReview37Tests: XCTestCase {
         let thumbnail = try add(4, to: db)
         try db.associate(primary: photo.id, companion: companion.id, thumbnail: thumbnail.id)
         try db.setDeletionProtection(ids: [photo.id], enabled: true)
+        try db.setPreviewHidden(ids: [photo.id], enabled: true)
         for id in [photo.id, companion.id, thumbnail.id] {
             XCTAssertThrowsError(try db.update(id: id, deleted: true))
             XCTAssertThrowsError(try db.remove(id: id))
@@ -111,6 +136,10 @@ final class BackupReview37Tests: XCTestCase {
         _ = try target.applyReview(plan, selected: plan.suggested, skipDuplicates: true)
         let imported = try XCTUnwrap(target.items.first(where: \.visible))
         XCTAssertTrue(imported.isDeletionProtected)
+        XCTAssertTrue(imported.isPreviewHidden)
+        XCTAssertEqual(try target.contents(of: imported.id), try db.contents(of: photo.id))
+        XCTAssertEqual(try target.contents(of: XCTUnwrap(imported.companionID)), try db.contents(of: companion.id))
+        XCTAssertEqual(try target.contents(of: XCTUnwrap(imported.thumbnailID)), try db.contents(of: thumbnail.id))
         XCTAssertThrowsError(try target.remove(id: imported.id))
         XCTAssertEqual(target.items.count, 3)
     }
@@ -207,6 +236,7 @@ final class BackupReview37Tests: XCTestCase {
         let first = try add(4, to: a), other = try add(4, to: b)
         try a.update(id: first.id, album: "Sea")
         try b.update(id: other.id, album: "Sky")
+        try b.setPreviewHidden(ids: [other.id], enabled: true)
         try b.setCloudPolicy(.init(blocked: [other.id]), provider: .mega)
         for skip in [true, false] {
             let db = try library(String(skip))
@@ -214,6 +244,7 @@ final class BackupReview37Tests: XCTestCase {
             let result = try db.applyReview(plan, selected: plan.suggested, skipDuplicates: skip)
             XCTAssertEqual(result.added, 1)
             let merged = try XCTUnwrap(db.items.first)
+            XCTAssertTrue(merged.isPreviewHidden)
             XCTAssertEqual(Set(merged.albumNames), skip ? ["Sea", "Sky"] : ["Sea"])
             XCTAssertEqual(try db.cloudPreferences().mega.blocked, [merged.id])
             XCTAssertTrue(try db.cloudPreferences().mega.selected.isEmpty)

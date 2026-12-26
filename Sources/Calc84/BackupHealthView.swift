@@ -97,7 +97,7 @@ private struct BackupHealthItems: View {
     var body: some View {
         let report = cloud.backupHealth(for: vault)
         let ids = group.ids(report)
-        let items = vault.items.filter { ids.contains($0.id) && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search)) }
+        let items = vault.items.filter { ids.contains($0.id) && (search.isEmpty || $0.overviewName.localizedCaseInsensitiveContains(search)) }
         ThemedList {
             if group != .protected {
                 Section {
@@ -116,11 +116,12 @@ private struct BackupHealthItems: View {
                 if items.isEmpty { Text(search.isEmpty ? "No items remaining" : "No matching items") }
                 ForEach(items) { item in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(item.name)
+                        Text(item.overviewName)
                         Text(reason(item.id, report: report)).font(.footnote)
                             .foregroundStyle(Calc84Palette.color(.muted))
-                        Text(item.chronologicalDate, format: .dateTime.month().day().year().hour().minute())
+                        if !item.isPreviewHidden { Text(item.chronologicalDate, format: .dateTime.month().day().year().hour().minute())
                             .font(.caption).foregroundStyle(Calc84Palette.color(.muted))
+                        }
                     }
                 }
             } header: { Text("\(items.count) items") }

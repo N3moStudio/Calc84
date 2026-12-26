@@ -65,11 +65,14 @@ final class BackupReviewLayoutTests: XCTestCase {
         XCTAssertEqual(batch.selected.count, 14)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
+        let vault = VaultModel(engine: engine)
+        vault.items = plan.matches.flatMap(\.copies).filter(\.local).map(\.item)
+        vault.unlocked = true
         let content = NavigationStack {
             BackupReviewGrid(batch: batch, plan: plan, engine: engine, add: {}, apply: {}, cancel: {})
                 .navigationTitle("Review Import").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") {} } }
-        }.modifier(AppearanceRoot())
+        }.environmentObject(vault).modifier(AppearanceRoot())
         let host = UIHostingController(rootView: content)
         window.rootViewController = host
         window.isHidden = false

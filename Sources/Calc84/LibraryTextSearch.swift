@@ -55,6 +55,7 @@ final class LibraryTextSearch: ObservableObject {
             let result = try await vault.engine.searchIndex()
             guard request == ticket, vault.unlocked, vault.generation == generation else { return }
             var current = result
+            current.prune(items: vault.items)
             // Old archives never contain this rebuildable index. A saved opt-out
             // is separate from index deletion, so it survives relaunches.
             current.enabled = UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true
@@ -78,7 +79,7 @@ final class LibraryTextSearch: ObservableObject {
               UIApplication.shared.applicationState == .active,
               !ProcessInfo.processInfo.isLowPowerModeEnabled,
               ProcessInfo.processInfo.thermalState != .serious, ProcessInfo.processInfo.thermalState != .critical,
-              vault.items.contains(where: { $0.visible && $0.deletedAt == nil && UTType($0.contentType)?.conforms(to: .image) == true && index.entries[$0.id] == nil }) else { return }
+              vault.items.contains(where: { $0.visible && !$0.isPreviewHidden && $0.deletedAt == nil && UTType($0.contentType)?.conforms(to: .image) == true && index.entries[$0.id] == nil }) else { return }
         start(vault: vault, enabled: true)
     }
     private func start(vault: VaultModel, enabled: Bool) {
@@ -99,7 +100,7 @@ final class LibraryTextSearch: ObservableObject {
                 index = next; loaded = true
                 UserDefaults.standard.set(enabled, forKey: Self.enabledKey)
                 guard enabled else { status = "Text search is off. Its saved index has been removed."; return }
-                let photos = vault.items.filter { $0.visible && $0.deletedAt == nil && UTType($0.contentType)?.conforms(to: .image) == true && next.entries[$0.id] == nil }
+                let photos = vault.items.filter { $0.visible && !$0.isPreviewHidden && $0.deletedAt == nil && UTType($0.contentType)?.conforms(to: .image) == true && next.entries[$0.id] == nil }
                 var failed = 0, pending = 0
                 for (position, item) in photos.enumerated() {
                     try Task.checkCancellation()

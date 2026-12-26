@@ -18,6 +18,7 @@ struct MediaBrowser: View {
     let close: () -> Void
     let didShow: (UUID) -> Void
     @State private var navigation: MediaPagingState
+    @State private var visit: UUID?
     @State private var sheet: MediaSheet?
     @State private var deletion: LibraryDeletion?
     @State private var detailsPull: CGFloat = 0
@@ -41,8 +42,13 @@ struct MediaBrowser: View {
     var body: some View {
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
-            if let current {
-                MediaPager(items: items, navigation: $navigation, previews: previews, reduceMotion: reduceMotion,
+            if let current, vault.unlocked {
+                if current.isPreviewHidden && visit != current.id {
+                    RevealPrompt(video: current.isVideoPreview, accept: approval(for: current, ticket: vault.generation),
+                                 cancel: dismissViewer)
+                        .id(current.id)
+                } else {
+                MediaPager(items: liveItems, navigation: $navigation, previews: previews, reduceMotion: reduceMotion,
                            detailsPull: $detailsPull,
                            showDetails: { sheet = .details(current) })
                     .ignoresSafeArea()
@@ -62,7 +68,7 @@ struct MediaBrowser: View {
                     .padding(.bottom, 12).allowsHitTesting(false).accessibilityHidden(true)
                 }
                 Calc84GlassGroup { HStack {
-                    Button(action: close) { viewerIcon("chevron.down") }
+                    Button(action: dismissViewer) { viewerIcon("chevron.down") }
                         .accessibilityLabel("Close")
                         .accessibilityIdentifier("media.viewer.close")
                     Spacer()
@@ -83,11 +89,24 @@ struct MediaBrowser: View {
                     } label: { viewerIcon("ellipsis", rotation: .degrees(90)) }
                         .accessibilityLabel("Snap Options")
                 }.buttonStyle(MediaOverlayButtonStyle()) }.padding(.horizontal, 14).padding(.top, 6)
+                }
             }
         }
         .libraryDeletionAlert($deletion, completed: close)
         .onAppear { focus(position) }
-        .onChange(of: position) { _, index in focus(index) }
+        .onChange(of: position) { _, index in
+            visit = nil
+            focus(index)
+        }
+        .onChange(of: vault.items) { old, updated in
+            guard let id = current?.id,
+                  old.first(where: { $0.id == id })?.isPreviewHidden !=
+                  updated.first(where: { $0.id == id })?.isPreviewHidden else { return }
+            sheet = nil
+            previews.clear()
+            dismissViewer()
+        }
+        .onChange(of: vault.generation) { _, _ in visit = nil; sheet = nil; previews.clear() }
         .onChange(of: vault.unlocked) { _, unlocked in if !unlocked { sheet = nil; previews.clear() } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in previews.trimToCurrent() }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in
@@ -108,12 +127,41 @@ struct MediaBrowser: View {
             .frame(width: 44, height: 44).contentShape(Rectangle())
     }
 
+    private var liveItems: [VaultItem] {
+        // An array passed to the pager is a snapshot. Never preload an item
+        // removed or concealed since the viewer was presented.
+        let values = Dictionary(uniqueKeysWithValues: vault.items.map { ($0.id, $0) })
+        return items.map { values[$0.id] ?? $0 }
+    }
+
+    private func dismissViewer() {
+        visit = nil
+        close()
+    }
+
+    private func approval(for item: VaultItem, ticket: UUID) -> (Bool) -> Void {
+        { remember in
+            guard vault.unlocked, vault.generation == ticket, current?.id == item.id,
+                  current?.isPreviewHidden == true else { return }
+            if remember { vault.rememberReveal(generation: ticket) }
+            visit = item.id
+            focus(position)
+        }
+    }
+
     private func focus(_ index: Int) {
         guard vault.unlocked, items.indices.contains(index) else { return }
         didShow(items[index].id)
         // Reappearing after a sheet/cancelled presentation isn't a page change.
         // Preserve the current image's zoom and prepared resources.
-        if previews.activeID != items[index].id { previews.focus(index, items: items, vault: vault) }
+        guard let current, current.id == items[index].id else { previews.clear(); return }
+        if current.isPreviewHidden {
+            guard visit == current.id || vault.revealForSession else { previews.clear(); return }
+            visit = current.id
+        }
+        if previews.activeID != current.id {
+            previews.focus(index, items: liveItems, vault: vault, approved: visit)
+        }
     }
 }
 
@@ -275,7 +323,9 @@ private struct MediaPage: View {
     var body: some View {
         ZStack {
             Color.black
-            if let error = asset.error { ContentUnavailableView("Couldn’t Open", systemImage: "exclamationmark.triangle", description: Text(error)) }
+            if item.isPreviewHidden && (!asset.revealed || previews.activeID != item.id) {
+                HiddenCover().accessibilityHidden(true)
+            } else if let error = asset.error { ContentUnavailableView("Couldn’t Open", systemImage: "exclamationmark.triangle", description: Text(error)) }
             else if let player { VideoPlayer(player: player) }
             else if let url = asset.url, pdf { PDFPreview(url: url) }
             else if let photo = asset.livePhoto { LivePhotoPreview(photo: photo) }
@@ -298,9 +348,10 @@ private struct MediaPage: View {
         .foregroundStyle(.white)
         .onAppear { updatePlayer() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
-            // Control Center/app switching can cover content before backgrounding.
-            // Preserve position, but require an explicit play action on return.
-            player?.pause()
+            stopPlayer()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { _ in
+            stopPlayer()
         }
         .onChange(of: previews.activeID) { _, _ in updatePlayer() }
         .onChange(of: asset.url) { _, _ in updatePlayer() }
@@ -387,6 +438,7 @@ private struct MediaDetailsView: View {
                 Section {
                     if item.deletedAt == nil || item.isDeletionProtected {
                         PhotoLockToggle(item: item)
+                        if item.supportsConcealment { HidePreviewToggle(item: item) }
                     }
                     NavigationLink("Backup Status") { CloudItemStatusView(item: item).environmentObject(vault.cloud) }
                 }

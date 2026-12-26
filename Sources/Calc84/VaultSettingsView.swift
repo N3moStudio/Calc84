@@ -15,7 +15,7 @@ struct VaultSettingsView: View {
         let look = query.matches("Appearance theme text spacing interface size ultra extra compact small standard large largest font color app icon \(icons) \(themes)")
         let backups = query.matches("Backups import export restore folder reminder recovery transfer AirDrop check status")
         let cloud = query.matches("Cloud Copies backups MEGA Koofr sync")
-        let privacy = query.matches("Privacy & Access change calculator code replace recovery key photo indexing photo lock protected deletion never upload security")
+        let privacy = query.matches("Privacy & Access change calculator code replace recovery key photo indexing photo lock protected deletion never upload security hide preview emergency double equals")
         let largest = query.matches("Library Largest Items size storage files photos videos")
         let optimize = query.matches("Library Storage Optimizer duplicates space")
         let about = query.matches("Help About version")
@@ -82,8 +82,11 @@ struct PrivacyAccessView: View {
                 NavigationLink { RecoveryKeyHelpView() } label: { SettingsRow("Forgot Your Calculator Code?", symbol: "key") }
                 NavigationLink { PhotoLockView() } label: { SettingsRow("Photo Lock", symbol: "lock.fill") }
                     .accessibilityIdentifier("privacy.photoLock")
+                NavigationLink { PhotoLockView(hiding: true) } label: { SettingsRow("Hide Preview", symbol: "eye.slash") }
+                    .accessibilityIdentifier("privacy.hidePreview")
                 NavigationLink { PrivateSearchSettings(search: vault.textSearch) } label: { SettingsRow("Photo Indexing", symbol: "text.viewfinder") }
             }
+            EmergencyAccessSection()
             Section("Private storage") {
                 Text("Keep an external backup before deleting this app.")
                 Text("Exported files are unencrypted and may include location.")

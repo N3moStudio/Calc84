@@ -369,7 +369,9 @@ final class Calc84UITests: XCTestCase {
         let done = app.buttons["setup.dismissKeyboard"]
         XCTAssertTrue(done.waitForExistence(timeout: 5))
         XCTAssertTrue(done.isHittable)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5), "Focus did not clear")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
     }
 
@@ -534,11 +536,71 @@ final class Calc84UITests: XCTestCase {
         let imported = app.staticTexts["1 Snap Imported"]
         let fullAccess = springboard.buttons["Allow Full Access"]
         let deadline = Date().addingTimeInterval(120)
+        var granted = false
+        let equals = app.buttons["Equals"]
         while !imported.exists && Date() < deadline {
-            if fullAccess.exists && fullAccess.isHittable { fullAccess.tap() }
+            if fullAccess.exists && fullAccess.isHittable {
+                fullAccess.tap()
+                granted = true
+            }
             if imported.waitForExistence(timeout: 2) { break }
+            if granted && equals.exists && equals.isHittable {
+                // Initial permission can deactivate the app before reading any media.
+                // Authenticate, then make a new explicit selection.
+                granted = false
+                enter("963852"); holdEquals()
+                XCTAssertTrue(app.buttons["Add to Library"].waitForExistence(timeout: 10))
+                tap("Add to Library"); tap("Photos & Videos")
+                try selectSeededPhoto()
+            }
         }
         XCTAssertTrue(imported.exists, "Photo import must commit: \(app.debugDescription)\nSystem: \(springboard.debugDescription)")
+    }
+
+    func testHiddenPreviewConsentEndsAtLock() throws {
+        openDisposableLibrary()
+        try importSeededPhoto()
+        tap("Keep Originals")
+        let photo = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Photo, '")).firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 10))
+        photo.tap()
+        tap("Snap Options"); tap("Details")
+        let hide = app.switches["media.hidePreview"].firstMatch
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.86))
+        for _ in 0..<5 where !hide.exists || !hide.isHittable || hide.frame.maxY > app.frame.maxY - 36 {
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -185)),
+                        withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        XCTAssertTrue(hide.isHittable)
+        (hide.switches.firstMatch.exists ? hide.switches.firstMatch : hide).tap()
+        let covered = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Hidden photo'")).firstMatch
+        XCTAssertTrue(covered.waitForExistence(timeout: 10))
+        XCTAssertTrue(covered.isHittable)
+        capture("review-concealed")
+        let question = app.staticTexts["View hidden photo?"]
+        let checkbox = app.buttons["Don’t ask again for this session"]
+        func ask() {
+            covered.tap()
+            XCTAssertTrue(question.waitForExistence(timeout: 8))
+            XCTAssertEqual(checkbox.value as? String, "Unchecked")
+            XCTAssertFalse(app.buttons["Snap Options"].exists && app.buttons["Snap Options"].isHittable)
+        }
+        ask(); capture("review-consent")
+        checkbox.tap(); tap("No")
+        XCTAssertTrue(question.waitForNonExistence(timeout: 8))
+        ask(); tap("Yes")
+        tap("Close")
+        ask(); checkbox.tap(); tap("Yes")
+        tap("Close")
+        XCTAssertTrue(covered.isHittable)
+        covered.tap()
+        XCTAssertTrue(app.buttons["Snap Options"].waitForExistence(timeout: 8))
+        XCTAssertFalse(question.exists)
+        tap("Lock & Return to Calculator")
+        XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 10))
+        enter("963852"); holdEquals()
+        XCTAssertTrue(covered.waitForExistence(timeout: 15))
+        ask(); tap("No")
     }
 
     func testOriginalDeletionDenial() throws {
@@ -565,15 +627,17 @@ final class Calc84UITests: XCTestCase {
         let keep = app.buttons["Keep Originals"]
         let equals = app.buttons["Equals"]
         let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            keep.isHittable || equals.isHittable
+            (keep.exists && keep.isHittable) || (equals.exists && equals.isHittable)
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 10), .completed)
-        if equals.isHittable {
+        if equals.exists && equals.isHittable {
             print("QA_RETURN_LOCKED")
             XCTAssertFalse(keep.exists)
             let display = app.descendants(matching: .any).matching(identifier: "Calculator display").firstMatch
             XCTAssertEqual(display.value as? String, "0")
             enter("963852"); holdEquals()
+            XCTAssertTrue(app.staticTexts["Originals Kept"].waitForExistence(timeout: 10))
+            XCTAssertFalse(app.buttons["import.deleteOriginals"].exists)
         } else {
             print("QA_RETURN_REVIEW")
         }

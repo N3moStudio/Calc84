@@ -45,7 +45,20 @@ final class VaultModel: ObservableObject {
     // when a nested sheet is covering the SwiftUI calculator.
     let privacyInterruption = PassthroughSubject<Bool, Never>()
     private var interrupted = false
-    private var photoPermissionTicket: UUID?
+    private(set) var revealForSession = false
+
+    func rememberReveal(generation ticket: UUID) {
+        guard unlocked, generation == ticket, !interrupted else { return }
+        revealForSession = true
+    }
+
+    func permitsOverview(_ id: UUID, generation ticket: UUID) -> Bool {
+        unlocked && generation == ticket && !interrupted &&
+            items.contains { $0.id == id && $0.visible && !$0.isPreviewHidden }
+    }
+    // Memory only. Never retain PhotoKit identifiers, selections or a deletion
+    // capability across a lock. Consume only after authenticating this library.
+    private var interruptedDeletion: UUID?
     private var failedPhotos: [PhotosPickerItem] = []
     private var failedFiles: [URL] = []
     @Published var photoImportReview: PhotoImportReview?
@@ -88,6 +101,7 @@ final class VaultModel: ObservableObject {
         self.deviceAccess = deviceAccess
         self.backupRuntime = backupRuntime
         for name in [UIScene.willDeactivateNotification, UIApplication.willResignActiveNotification,
+                     UIApplication.protectedDataWillBecomeUnavailableNotification,
                      UIScene.didEnterBackgroundNotification, UIApplication.didEnterBackgroundNotification] {
             privacyNotifications.publisher(for: name).sink { [weak self] notice in
                 self?.protectSession(background: notice.name == UIScene.didEnterBackgroundNotification ||
@@ -123,9 +137,6 @@ final class VaultModel: ObservableObject {
         Task { exists = await self.engine.exists() }
     }
     func protectSession(background: Bool) {
-        // The first PhotoKit authorization dialog can interrupt the app itself.
-        // This exception covers only that request and never a trip to background.
-        guard background || photoPermissionTicket == nil else { return }
         let firstInterruption = !interrupted
         interrupted = true
         if firstInterruption || background { privacyInterruption.send(background) }
@@ -138,15 +149,22 @@ final class VaultModel: ObservableObject {
     func requestPhotoAccessIfNeeded(_ level: PHAccessLevel) async {
         guard unlocked, !Task.isCancelled,
               PHPhotoLibrary.authorizationStatus(for: level) == .notDetermined else { return }
-        let request = UUID()
-        photoPermissionTicket = request
-        defer { if photoPermissionTicket == request { photoPermissionTicket = nil } }
         _ = await PHPhotoLibrary.requestAuthorization(for: level)
+    }
+
+    func toggleEmergencyBlock() {
+        guard EmergencyAccess.enabled, !interrupted else { return }
+        let blocking = !EmergencyAccess.blocked
+        UserDefaults.standard.set(blocking, forKey: EmergencyAccess.blockedKey)
+        // Both edges invalidate pending unlocks, reveals and presentations.
+        privacyInterruption.send(true)
+        lock()
+        CalculatorActivity.shared.reconcile(start: blocking)
     }
 
     /// True means show the library or first-run setup. Wrong codes leave a normal calculator.
     func enter(code: String) async -> Bool {
-        guard !interrupted else { return false }
+        guard !EmergencyAccess.blocked, !interrupted else { return false }
         guard !busy else { message = "Finishing the previous operation. Try again in a moment."; return false }
         var authenticatedLibrary: UUID?
         let operationToken = beginOperation()
@@ -170,13 +188,22 @@ final class VaultModel: ObservableObject {
             let libraryIdentifier = try await engine.identifier()
             guard ticket == generation else { await engine.lock(); return false }
             authenticatedLibrary = libraryIdentifier
-            cloudPreferences = preferences; items = result; cloud.setLibrary(libraryIdentifier); unlocked = true; scheduleAutomaticBackup(); return true
+            cloudPreferences = preferences; items = result; cloud.setLibrary(libraryIdentifier)
+            if interruptedDeletion == libraryIdentifier {
+                photoImportReview = .init(imported: 0, requested: 0, originals: [], retainedReasons: [],
+                                          importError: nil, acknowledgementOnly: true)
+            }
+            interruptedDeletion = nil
+            unlocked = true
+            scheduleAutomaticBackup()
+            return true
         } catch {
             if ticket == generation { message = error.localizedDescription }
             return false
         }
     }
     func open(password: String, code: String, creating: Bool, backups: [QueuedSetupBackup] = []) {
+        guard !EmergencyAccess.blocked, !interrupted else { return }
         guard !busy, VaultCode.valid(code) else { message = VaultError.invalidCode.localizedDescription; return }
         let operationToken = beginOperation(); let ticket = generation
         setupTask = Task {
@@ -280,7 +307,8 @@ final class VaultModel: ObservableObject {
         } catch { if ticket == generation { message = error.localizedDescription }; return false }
     }
     func lock(forBackground: Bool = false) {
-        photoPermissionTicket = nil
+        if !forBackground { interruptedDeletion = nil }
+        revealForSession = false
         let continuing = forBackground && manualRun?.runtime.canContinue == true && manualRun?.cancelled == false
         if !continuing {
             manualRun?.cancel()
@@ -307,7 +335,7 @@ final class VaultModel: ObservableObject {
         lockTask = Task { await engine.lock(); exists = await engine.exists() }
     }
     func eraseLockedLibrary(confirmation: String) async -> Bool {
-        guard confirmation == "ERASE", exists, !unlocked, !busy, !cloud.running else { return false }
+        guard !EmergencyAccess.blocked, !interrupted, confirmation == "ERASE", exists, !unlocked, !busy, !cloud.running else { return false }
         lock()
         let operationToken = beginOperation()
         defer { endOperation(operationToken) }
@@ -536,6 +564,10 @@ final class VaultModel: ObservableObject {
             var knownIDs = Set(items.map(\.id))
             var lastPublication = -Double.infinity
             await requestPhotoAccessIfNeeded(.readWrite)
+            guard ticket == generation, unlocked, !Task.isCancelled else {
+                endOperation(operationToken); importing = false; importCount = ""; importTask = nil
+                return
+            }
             let assets = MediaBridge.selectedAssets(selections.compactMap(\.itemIdentifier))
             for (position, selection) in selections.enumerated() {
                 guard ticket == generation, !Task.isCancelled else { failures += selections.dropFirst(position); break }
@@ -609,7 +641,18 @@ final class VaultModel: ObservableObject {
             let assets = try MediaBridge.originalsForDeletion(current.originals.map(\.source))
             guard ticket == generation, unlocked else { return nil }
             status = "Confirm deletion in Photos."
-            try await PHPhotoLibrary.shared().performChanges { @Sendable in PHAssetChangeRequest.deleteAssets(assets as NSArray) }
+            let libraryID = try await engine.identifier()
+            guard ticket == generation, unlocked, photoImportReview?.id == current.id else { return nil }
+            do {
+                try await PHPhotoLibrary.shared().performChanges { @Sendable in
+                    PHAssetChangeRequest.deleteAssets(assets as NSArray)
+                }
+            } catch {
+                if ticket != generation, !EmergencyAccess.blocked {
+                    interruptedDeletion = libraryID
+                }
+                throw error
+            }
             guard ticket == generation else { return nil }
             photoImportReview = nil
             status = "Imported originals deleted from Photos. Check Photos → Recently Deleted; your vault copies remain."
@@ -641,6 +684,22 @@ final class VaultModel: ObservableObject {
             if ticket == generation { scheduleAutomaticBackup() }
         }
     }
+    @discardableResult
+    func setPreviewHidden(_ ids: Set<UUID>, enabled: Bool) async -> Bool {
+        guard unlocked, !busy, !ids.isEmpty else { return false }
+        let token = beginOperation(), ticket = generation
+        defer { endOperation(token) }
+        do {
+            let result = try await engine.setPreviewHidden(ids: ids, enabled: enabled)
+            guard unlocked, generation == ticket else { return false }
+            items = result
+            textSearch.prune(items: result)
+            changed()
+            scheduleAutomaticBackup()
+            return true
+        } catch { if generation == ticket { message = error.localizedDescription }; return false }
+    }
+
     @discardableResult
     func setDeletionProtection(_ ids: Set<UUID>, enabled: Bool) async -> Bool {
         guard unlocked, !busy, !ids.isEmpty else { return false }
@@ -715,6 +774,7 @@ final class VaultModel: ObservableObject {
         }
     }
     func finishCloudRestore(_ archive: URL, recovery: String, newRecovery: String, code: String) async throws {
+        guard !EmergencyAccess.blocked, !interrupted else { throw VaultError.locked }
         guard !exists, VaultCode.valid(code) else { throw VaultError.exists }
         let ticket = generation
         let result = try await engine.initializeFromBackups([.init(url: archive, recovery: recovery)], recovery: newRecovery)

@@ -40,6 +40,9 @@ public struct VaultItem: Codable, Identifiable, Equatable, Sendable {
     public var favorite: Bool? = nil
     // Absence preserves the original encoding for unprotected and older items.
     public internal(set) var deletionProtected: Bool? = nil
+    // Optional for manifests written before preview concealment.
+    public internal(set) var previewHidden: Bool? = nil
+    public var isPreviewHidden: Bool { previewHidden == true }
     public var isDeletionProtected: Bool { deletionProtected == true }
     public var album: String? = nil
     // Optional additions keep pre-0.10 archives readable. `album` mirrors the first membership.

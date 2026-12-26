@@ -342,7 +342,7 @@ struct CloudItemStatusView: View {
     var body: some View {
         ThemedList {
             Section {
-                Text(item.name).font(.headline)
+                Text(item.overviewName).font(.headline)
                 if item.isDeletionProtected {
                     Text("Photo Lock blocks uploads to both services. Your saved choices apply again when you unlock this item.")
                         .font(.footnote)

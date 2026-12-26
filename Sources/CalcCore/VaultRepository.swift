@@ -277,6 +277,16 @@ public final class VaultRepository {
         try persist(next, key: key, header: header)
         manifest = next
     }
+    public func setPreviewHidden(ids: Set<UUID>, enabled: Bool) throws {
+        guard let key, let header, var next = manifest else { throw VaultError.locked }
+        let indices = next.items.indices.filter { ids.contains(next.items[$0].id) && next.items[$0].visible }
+        guard !ids.isEmpty, indices.count == ids.count else { throw VaultError.missing }
+        for i in indices { next.items[i].previewHidden = enabled ? true : nil }
+        try Task.checkCancellation()
+        try persist(next, key: key, header: header)
+        manifest = next
+    }
+
     public func setDeletionProtection(ids: Set<UUID>, enabled: Bool) throws {
         guard let key, let header, var next = manifest else { throw VaultError.locked }
         let indices = next.items.indices.filter { ids.contains(next.items[$0].id) && next.items[$0].visible }
@@ -941,9 +951,11 @@ public final class VaultRepository {
         var known: [String: UUID] = [:]
         var scanned = Set<String>()
         var added = 0, skipped = 0
+        var concealed = Set<String>()
         var protectedCopies = [String: Set<CloudProvider>]()
         if let review {
             for match in review.matches {
+                if match.copies.contains(where: { $0.item.isPreviewHidden }) { concealed.insert(match.id) }
                 for copy in match.copies where !copy.blocked.isEmpty {
                     protectedCopies[match.id, default: []].formUnion(copy.blocked)
                 }
@@ -989,6 +1001,7 @@ public final class VaultRepository {
                         if next.items[index].captured == nil { next.items[index].captured = item.captured }
                         if next.items[index].isScreenshot == nil { next.items[index].isScreenshot = item.isScreenshot }
                         if item.isDeletionProtected { next.items[index].deletionProtected = true }
+                        if item.isPreviewHidden || concealed.contains(signature) { next.items[index].previewHidden = true }
                         if let sourceID = item.companionID,
                            let date = resources.first(where: { $0.id == sourceID })?.captured,
                            let localID = next.items[index].companionID,
@@ -1016,6 +1029,7 @@ public final class VaultRepository {
                     copy.captured = resource.captured; copy.duration = resource.duration
                     copy.isScreenshot = resource.isScreenshot
                     copy.deletionProtected = resource.deletionProtected
+                    copy.previewHidden = resource.id == item.id && concealed.contains(signature) ? true : resource.previewHidden
                     copy.latitude = resource.latitude; copy.longitude = resource.longitude
                     copy.favorite = resource.favorite; copy.album = resource.album; copy.storageVersion = 2
                     copy.albums = resource.albums; copy.tags = resource.tags

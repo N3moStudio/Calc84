@@ -5,6 +5,34 @@ extension Calc84UITests {
         app.descendants(matching: .any).matching(identifier: "Calculator display").firstMatch
     }
 
+    func testDoubleEqualsBlocksAcrossLaunchAndNeverAuthenticates() {
+        openDisposableLibrary()
+        tap("Settings"); tap("Privacy & Access")
+        let option = app.switches["privacy.doubleEquals"].firstMatch
+        reveal(option)
+        XCTAssertEqual(option.value as? String, "0")
+        (option.switches.firstMatch.exists ? option.switches.firstMatch : option).tap()
+        XCTAssertEqual(option.value as? String, "1")
+        XCTAssertEqual(app.switches["privacy.publicMath"].firstMatch.value as? String, "0")
+        back(); tap("Done"); tap("Lock & Return to Calculator")
+        enter("128"); tap("Add"); tap("3"); tap("6")
+        app.buttons["Equals"].doubleTap()
+        XCTAssertEqual(calculatorReadout.value as? String, "0")
+        app.terminate(); app.launch()
+        XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 10))
+        for _ in 0..<5 { enter("963852"); holdEquals() }
+        XCTAssertFalse(app.buttons["Add to Library"].exists)
+        enter(""); holdEquals()
+        XCTAssertFalse(app.navigationBars["Recovery"].exists)
+        enter("2"); tap("Add"); tap("3"); tap("Equals")
+        XCTAssertEqual(calculatorReadout.value as? String, "5")
+        tap("Clear all")
+        app.buttons["Equals"].doubleTap()
+        XCTAssertFalse(app.buttons["Add to Library"].exists)
+        enter("963852"); holdEquals()
+        XCTAssertTrue(app.buttons["Add to Library"].waitForExistence(timeout: 15))
+    }
+
     func testCalculatorRepeatedEqualsChainsFromTheResultAndDigitsStartFresh() {
         app.launch()
         enter("2"); tap("Add"); tap("3"); tap("Equals")

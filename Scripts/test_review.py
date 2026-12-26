@@ -125,6 +125,20 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 build(root, report, root/'wrong')
 
+    def test_candidate_requires_each_upgrade_install_and_read(self):
+        from review_native import validate_candidate_phase, SOURCE_40
+        from review_gates import SEED
+        for build, field, commit in [('30', 'journeyUpdates', SOURCE_30), ('40', 'directUpdates', SOURCE_40)]:
+            data = dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-2', activityExtension=True,
+                        installed=dict(name='Calc84', build=json.loads((ROOT / 'Brand.json').read_text())['build']),
+                        passed=[SEED], runs={'seed-' + build: 1, 'read-' + build: 1})
+            data[field] = {build: commit}
+            validate_candidate_phase(data, 'upgrade' + build)
+            for key, value in [('passed', []), ('runs', {'seed-' + build: 1}), (field, {}), ('installed', {}),
+                               ('activityExtension', False), ('runtime', 'other')]:
+                with self.assertRaises(ValueError):
+                    validate_candidate_phase(dict(data, **{key: value}), 'upgrade' + build)
+
     def test_current_ios_review_scope(self):
         workflow = (ROOT / '.github/workflows/ipa.yml').read_text()
         self.assertNotIn('matrix.runtime', workflow)

@@ -123,7 +123,7 @@ struct WallpaperEditor: View {
             let file: URL
             if area == .library {
                 guard vault.unlocked, let id = request.libraryID,
-                      let item = vault.items.first(where: { $0.id == id && $0.visible && $0.deletedAt == nil }),
+                      let item = vault.items.first(where: { $0.id == id && $0.visible && !$0.isPreviewHidden && $0.deletedAt == nil }),
                       item.byteCount <= WallpaperPolicy.maximumSourceBytes else { throw WallpaperError.invalid }
                 try StoragePreflight.require(bytes: Int64(item.byteCount) + 80 * 1024 * 1024)
                 file = try TemporaryFiles.fresh(extension: "mov"); temporary = file
@@ -187,7 +187,7 @@ struct WallpaperEditor: View {
                     selectedID = id
                 } else {
                     guard vault.unlocked, vault.generation == generation, let id = request.libraryID,
-                          vault.items.contains(where: { $0.id == id && $0.deletedAt == nil }) else { throw VaultError.locked }
+                          vault.items.contains(where: { $0.id == id && !$0.isPreviewHidden && $0.deletedAt == nil }) else { throw VaultError.locked }
                     loopURL = try await WallpaperVideo.prepare(source, edit: chosen)
                     guard vault.unlocked, vault.generation == generation else { throw VaultError.locked }
                     selectedID = id.uuidString

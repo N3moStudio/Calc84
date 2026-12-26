@@ -42,7 +42,7 @@ final class MediaViewerController: UIHostingController<AnyView>, UIAdaptivePrese
                 options.interactiveDismissShouldBegin = { [weak self] context in
                     guard let self, !self.finished, context.willBegin,
                           self.presentedViewController == nil,
-                          self.previews.zoomedID == nil else { return false }
+                          !self.previews.isRevealing, self.previews.zoomedID == nil else { return false }
                     // Horizontal intent belongs to the pager; upward intent belongs
                     // to media/Details. Leave eligible downward interaction to UIKit.
                     let velocity = context.velocity
@@ -73,8 +73,10 @@ final class MediaViewerController: UIHostingController<AnyView>, UIAdaptivePrese
         log.notice("Close activated. Dismissing: \(self.isBeingDismissed), attached: \(self.presentingViewController != nil), presenting child: \(self.presentedViewController != nil)")
         #endif
         guard !isBeingDismissed, let presenter = presentingViewController else { return }
+        let privateVisit = previews.isRevealing
+        if privateVisit { previews.clear(); viewIfLoaded?.isHidden = true }
         // Target the viewer itself even when its Details sheet is finishing a dismissal.
-        presenter.dismiss(animated: !UIAccessibility.isReduceMotionEnabled) { [weak self] in self?.finish() }
+        presenter.dismiss(animated: !privateVisit && !UIAccessibility.isReduceMotionEnabled) { [weak self] in self?.finish() }
     }
     func closeForPrivacy() {
         viewIfLoaded?.isHidden = true

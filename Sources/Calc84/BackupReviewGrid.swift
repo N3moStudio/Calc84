@@ -308,11 +308,11 @@ struct BackupReviewGrid: View {
                         Image(systemName: "doc.fill").font(.title2).frame(width: side, height: height)
                             .background(Calc84Palette.color(.surface, theme: theme))
                     }
-                    if movie {
+                    if movie && !copy.item.isPreviewHidden {
                         Text(duration(copy.item.duration)).font(.caption.bold()).foregroundStyle(.white)
                             .shadow(radius: 2).padding(6).frame(width: side, height: height, alignment: .bottomLeading)
                     }
-                    if group.copies.count == 1 && copy.item.favorite == true {
+                    if !copy.item.isPreviewHidden && group.copies.count == 1 && copy.item.favorite == true {
                         Image(systemName: "heart.fill").font(.subheadline).foregroundStyle(.white)
                             .shadow(radius: 2).padding(7).frame(width: side, height: height, alignment: .topLeading)
                     }
@@ -323,13 +323,13 @@ struct BackupReviewGrid: View {
                         .overlay { Circle().strokeBorder(.white, lineWidth: 1) }.shadow(radius: 1).padding(9)
                 }.clipped().contentShape(Rectangle())
             }.buttonStyle(.plain).disabled(locked)
-                .accessibilityLabel("\(copy.item.name), \(source)")
+                .accessibilityLabel("\(copy.item.overviewName), \(source)")
                 .accessibilityValue(copy.local ? "Kept" : selected ? "Selected" : "Not selected")
-            if group.copies.count > 1 {
+            if batch.files.count > 1 || group.copies.count > 1 {
                 Text(source).fontWeight(selected ? .bold : .medium).foregroundStyle(copy.local ? accent : ink)
                     .frame(minHeight: 26).multilineTextAlignment(.center)
             }
-            if !media { Text(copy.item.name).lineLimit(3).truncationMode(.middle).padding(.vertical, 4) }
+            if !media { Text(copy.item.overviewName).lineLimit(3).truncationMode(.middle).padding(.vertical, 4) }
         }.font(.caption).frame(width: side)
     }
 

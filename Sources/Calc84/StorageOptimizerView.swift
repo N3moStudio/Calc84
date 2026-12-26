@@ -216,15 +216,17 @@ private struct ExactCopiesView: View {
                         LibraryThumbnail(item: copy, engine: vault.engine)
                             .frame(width: 60, height: 60)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
-                    }.buttonStyle(.borderless).accessibilityLabel("Preview \(copy.name)")
+                    }.buttonStyle(.borderless).accessibilityLabel("Preview \(copy.overviewName)")
                     Toggle(isOn: choice(copy.id)) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(copy.name).fixedSize(horizontal: false, vertical: true)
+                            Text(copy.overviewName).fixedSize(horizontal: false, vertical: true)
+                            if !copy.isPreviewHidden {
                             Text(copy.added, format: .dateTime.year().month().day().hour().minute()).font(.caption)
                             Text(storageSize(review.savings(for: [copy.id]))).font(.caption)
                             if copy.favorite == true { Label("Favorite", systemImage: "heart.fill").font(.caption) }
                             if !copy.albumNames.isEmpty { Text(copy.albumNames.joined(separator: ", ")).font(.caption) }
                             if let tags = copy.tags, !tags.isEmpty { Text(tags.joined(separator: ", ")).font(.caption) }
+                            }
                             Text(backupSummary(copy)).font(.caption)
                             if copy.isDeletionProtected { Label("Protected", systemImage: "shield.fill").font(.caption) }
                             else if keeper { Text("Keep one copy").font(.caption.bold()) }

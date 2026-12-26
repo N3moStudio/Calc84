@@ -76,11 +76,11 @@ struct AlbumCustomizationView: View {
                     Button { cover = item.id } label: {
                         HStack {
                             LibraryThumbnail(item: item, engine: vault.engine).frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 8))
-                            Text(item.name).foregroundStyle(Calc84Palette.color(.text)).lineLimit(2)
+                            Text(item.overviewName).foregroundStyle(Calc84Palette.color(.text)).lineLimit(2)
                             Spacer()
                             if cover == item.id { Image(systemName: "checkmark") }
                         }
-                    }.accessibilityLabel("Use \(item.name) as album cover")
+                    }.accessibilityLabel("Use \(item.overviewName) as album cover")
                 }
             } header: { Text("Album cover") } footer: { Text("Only items in this album can be its cover. A deleted cover falls back to the collage.") }
         }.navigationTitle(name).navigationBarTitleDisplayMode(.inline)

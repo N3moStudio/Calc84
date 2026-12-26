@@ -204,8 +204,8 @@ private struct LibraryPane: View {
         }
         .onChange(of: navigation.albumPath) { _, _ in if showingAlbums { selection = []; selecting = false } }
         .onReceive(vault.$items) { items in
-            guard isActive else { return }
-            vault.textSearch.prune(items: items)
+            // Concealment changes must reach inactive tabs before they reappear.
+            if isActive { vault.textSearch.prune(items: items) }
             content.update(items: items, query: query)
             selection.formIntersection(Set(content.visible.map(\.id)))
         }

@@ -64,7 +64,7 @@ struct CloudSelectionView: View {
                     selection: selection, selecting: true, busy: vault.busy, setSelection: { selection = $0 },
                     identity: provider.rawValue + String(blocking), open: { item in
                         if !selection.insert(item.id).inserted { selection.remove(item.id) }
-                    }, action: { _, _ in }, theme: theme)
+                    }, action: { _, _ in }, viewerVault: vault, theme: theme)
             }
             Text("Tap or drag across items. Changes take effect when you tap Save.").font(.footnote).foregroundStyle(Calc84Palette.color(.muted)).padding(.horizontal)
         }

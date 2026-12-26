@@ -41,6 +41,16 @@ extension Calc84UITests {
         XCTAssertTrue(one.waitForExistence(timeout: 12))
         let basic = one.frame
         XCTAssertEqual(basic.width, basic.height, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(basic.width, 43.9)
+        if abs(app.frame.width - 402) <= 1 {
+            XCTAssertEqual(basic.width, 64, accuracy: 1)
+            XCTAssertEqual(basic.minX, 49, accuracy: 1)
+            XCTAssertEqual(two.frame.minX - basic.maxX, 16, accuracy: 1)
+            XCTAssertEqual(basic.minY - app.buttons["4"].frame.maxY, 16, accuracy: 1)
+            let equals = app.buttons["Equals"].frame
+            XCTAssertEqual(equals.maxX - basic.minX, 304, accuracy: 1)
+            XCTAssertEqual(equals.maxY - delete.frame.minY, 384, accuracy: 1)
+        }
         XCTAssertGreaterThan(two.frame.minX - basic.maxX, 4)
         XCTAssertGreaterThan(clear.frame.minX - delete.frame.maxX, 4)
         XCTAssertEqual(delete.frame.width, basic.width, accuracy: 1)
@@ -62,7 +72,6 @@ extension Calc84UITests {
         XCTAssertEqual(degrees.frame.minY - left.frame.minY, 4 * (left.frame.height + gap), accuracy: 5)
         XCTAssertEqual(left.frame.height, one.frame.height, accuracy: 1)
         XCTAssertGreaterThanOrEqual(one.frame.height, 43.9)
-        XCTAssertGreaterThanOrEqual(basic.width, min(76, app.frame.width * 0.19))
         XCTAssertLessThanOrEqual(one.frame.height, 55)
         XCTAssertEqual(degrees.frame.maxX, app.buttons["Equals"].frame.maxX, accuracy: 1)
         XCTAssertLessThan(one.frame.height, basic.height)
