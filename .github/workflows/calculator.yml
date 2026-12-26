@@ -13,13 +13,13 @@ jobs:
     if: >-
       github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' &&
       github.ref == 'refs/heads/codex/calc84-finish-41' &&
-      contains(fromJSON('["QA calculator rotation and History","QA viewer and consent","QA activity marks","QA backup and privacy","QA library journeys"]'), github.event.head_commit.message)
+      contains(fromJSON('["QA library and privacy","QA calculator rotation and History","QA viewer and consent","QA activity marks","QA backup and privacy","QA library journeys"]'), github.event.head_commit.message)
     strategy:
       fail-fast: false
       matrix:
-        phase: ${{ fromJSON(github.event.head_commit.message == 'QA library journeys' && '["journey"]' || github.event.head_commit.message == 'QA backup and privacy' && '["privacy"]' || github.event.head_commit.message == 'QA activity marks' && '["activity"]' || github.event.head_commit.message == 'QA viewer and consent' && '["viewer"]' || '["rotation"]') }}
+        phase: ${{ fromJSON(github.event.head_commit.message == 'QA library and privacy' && '["walkthrough","privacy"]' || github.event.head_commit.message == 'QA library journeys' && '["journey"]' || github.event.head_commit.message == 'QA backup and privacy' && '["privacy"]' || github.event.head_commit.message == 'QA activity marks' && '["activity"]' || github.event.head_commit.message == 'QA viewer and consent' && '["viewer"]' || '["rotation"]') }}
     name: iPhone 17 Pro Max · ${{ matrix.phase }}
-    runs-on: ${{ matrix.phase == 'journey' && 'macos-26' || 'macos-15' }}
+    runs-on: ${{ contains(fromJSON('["journey","privacy"]'), matrix.phase) && 'macos-26' || 'macos-15' }}
     timeout-minutes: 110
     env:
       CHECKS: ${{ matrix.phase }}
@@ -53,6 +53,9 @@ jobs:
       - name: Verify photo filtering, Details, disclosure and interruption handling
         if: env.CHECKS == 'journey'
         run: python3 -u Scripts/review_native.py --phase journey
+      - name: Check repeated imports, album selection, search, Settings and calculator return
+        if: env.CHECKS == 'walkthrough'
+        run: python3 -u Scripts/review_native.py --phase walkthrough
       - name: Save only the focused summary and approved synthetic captures
         if: ${{ !cancelled() && hashFiles('.build/review/*.json') != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
