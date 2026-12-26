@@ -48,18 +48,24 @@ jobs:
           PY
   simulator:
     if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && github.event.head_commit.message == 'QA current app only'
-    name: iPhone 17 Pro Max · ${{ matrix.phase }}
+    name: iPhone 17 Pro Max · ${{ matrix.phase }} ${{ matrix.second }}
     strategy:
       fail-fast: false
-      max-parallel: 6
       matrix:
-        phase: [journey, designs, setup, media, appearance, devices, walkthrough]
-    runs-on: ${{ contains(fromJSON('["devices","journey","designs"]'), matrix.phase) && 'macos-26' || 'macos-15' }}
-    timeout-minutes: 110
+        include:
+          - {phase: appearance, second: designs, host: macos-26}
+          - {phase: journey, second: walkthrough, host: macos-26}
+          - {phase: media, second: setup, host: macos-15}
+          - {phase: devices, second: '', host: macos-26}
+    runs-on: ${{ matrix.host }}
+    # Each phase keeps its own time budget. Paired phases reuse the
+    # generated project and SDK, never an installed app or a simulator.
+    timeout-minutes: ${{ matrix.second != '' && 200 || 110 }}
     env:
       DEVELOPER_DIR: ${{ matrix.phase == 'devices' && '/Applications/Xcode_26.5.app/Contents/Developer' || '/Applications/Xcode_26.2.app/Contents/Developer' }}
       CALC84_SIMULATOR_RUNTIME: ${{ matrix.phase == 'devices' && 'com.apple.CoreSimulator.SimRuntime.iOS-26-5' || 'com.apple.CoreSimulator.SimRuntime.iOS-26-2' }}
       CALC84_PHASE: ${{ matrix.phase }}
+      SECOND_PHASE: ${{ matrix.second }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -73,7 +79,8 @@ jobs:
           if [[ "$CALC84_PHASE" == media ]]; then bash Scripts/review_media.sh prepare; fi
           python3 Scripts/prepare_mega.py --simulator
           python3 Scripts/prepare_simulator.py
-      - name: Test native app on disposable simulators
+      - name: Run ${{ matrix.phase }} on disposable simulators
+        timeout-minutes: 95
         run: python3 -u Scripts/review_native.py --phase "$CALC84_PHASE"
       - name: Record only structured QA counts and approved review captures
         if: ${{ !cancelled() && hashFiles('.build/review/*.json') != '' }}
@@ -82,6 +89,26 @@ jobs:
           name: Candidate-${{ github.run_id }}-${{ github.sha }}-${{ matrix.phase }}
           path: |
             .build/review/${{ matrix.phase }}.json
+            .build/review/screens/*/review-*.png
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 2
+
+      - name: Run ${{ matrix.second }} on fresh simulators
+        if: ${{ !cancelled() && matrix.second != '' && hashFiles('.build/simulator/device-id.txt') != '' }}
+        timeout-minutes: 95
+        run: |
+          set -euo pipefail
+          if [[ -d .build/review ]]; then mv .build/review .build/first-review; fi
+          python3 Scripts/prepare_simulator.py --device-only
+          python3 -u Scripts/review_native.py --phase "$SECOND_PHASE"
+      - name: Save the second phase separately, including partial evidence on failure
+        if: ${{ !cancelled() && matrix.second != '' && hashFiles(format('.build/review/{0}.json', matrix.second)) != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Candidate-${{ github.run_id }}-${{ github.sha }}-${{ matrix.second }}
+          path: |
+            .build/review/${{ matrix.second }}.json
             .build/review/screens/*/review-*.png
           if-no-files-found: error
           include-hidden-files: true
