@@ -90,9 +90,11 @@ PALETTE = ['palette-' + name for name in
 
 # Split independent long journeys across jobs. Every test must still be discovered.
 PALETTE_TEST = UI + '/' + UI + '/testCompactPalettesAndSizing'
+BACKUP_ROUTE = 'testBackupQueueAndNestedImportsReturnToLibrary'
+BACKUP_ROUTE_SCREENS = ['overlap-review', 'overlap-complete', 'overlap-library']
 PRIVACY = {UI + '/' + UI + '/' + name for name in (
     'testDoubleEqualsBlocksAcrossLaunchAndNeverAuthenticates',
-    'testOriginalDeletionDenial', 'testHiddenPreviewConsentEndsAtLock')}
+    'testOriginalDeletionDenial', 'testHiddenPreviewConsentEndsAtLock', BACKUP_ROUTE)}
 
 
 def edit_cases():
@@ -395,6 +397,10 @@ class Review:
             approved = {'review-emergency'}
         elif name == 'testHiddenPreviewConsentEndsAtLock':
             approved = {'review-' + state for state in HIDDEN_SCREENS}
+        elif name == 'testManualBackupAcrossBackground':
+            approved = {'review-resume-backup'}
+        elif name == BACKUP_ROUTE:
+            approved = {'review-' + state for state in BACKUP_ROUTE_SCREENS}
         elif name == 'journey':
             approved = {'review-delete', 'review-protected', 'review-permanent', 'review-lock'} | {'review-' + s for s in FILTER_SCREENS}
         elif re.fullmatch(r'palette-(light|dark)', name):
@@ -532,12 +538,19 @@ class Review:
                 short = method.rsplit('/', 1)[1]
                 if short not in WALKS or short == 'testMediaWalkthrough':
                     simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
+                if short == BACKUP_ROUTE:
+                    simctl('launch', self.device, 'com.apple.DocumentsApp')
+                    simctl('install', self.device, self.product_path('FilesSampleExporter'))
                 if method.endswith('/testManualBackupAcrossBackground'):
                     # Initialize the local Files provider before testing its export picker,
                     # matching the setup of the full import/export journey.
                     simctl('launch', self.device, 'com.apple.DocumentsApp')
                     time.sleep(5)
                 result = self.xcode(method.rsplit('/', 1)[1], {method})
+                if short == 'testManualBackupAcrossBackground':
+                    self.record_extra('backup-resume', result, ['resume-backup'])
+                if short == BACKUP_ROUTE:
+                    self.record_extra('backup-route', result, BACKUP_ROUTE_SCREENS)
                 if short in WALKS:
                     group, states = WALKS[short]
                     self.record_extra(group, result, states)
@@ -688,6 +701,25 @@ class Review:
                 failed.append(name)
         self.navigation()
         require(not failed, 'Failed focused UI checks ' + ', '.join(failed))
+        verify_screens(OUT / 'screens', self.report)
+
+    def backups(self):
+        methods = {APP + '/BackupPresentationTests/' + name for name in (
+            'testInvalidReplacementCannotImportPreviousSelection',
+            'testDisconnectFolderRetiresOnlyConnectionActivityAndPreservesRecoveryEvidence',
+            'testPreparedBackupCancellationDrainsAndRejectsTheOldSaveCallbackAfterRetry',
+            'testReadyArchiveSurvivesBackgroundAndRequiresFreshAuthentication',
+            'testFailedProviderReadbackPreservesCopyAndDoesNotRecordSuccess')}
+        ui = {UI + '/' + UI + '/' + name for name in (BACKUP_ROUTE, 'testManualBackupAcrossBackground')}
+        require(methods <= expected(APP) and ui <= expected(UI), 'Missing backup checks')
+        failed = []
+        try:
+            self.xcode('backup-state', methods)
+        except GROUP_ERRORS:
+            failed.append('backup-state')
+        simctl('shutdown', self.device)
+        failed.extend(self.independent_ui(ui))
+        require(not failed, 'Failed backup checks ' + ', '.join(failed))
         verify_screens(OUT / 'screens', self.report)
 
     def readout(self):
@@ -896,7 +928,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()

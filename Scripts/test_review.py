@@ -211,6 +211,20 @@ class ReviewTests(unittest.TestCase):
         self.assertTrue(any('testCalculatorEquals' in m for m in ui))
         self.assertTrue(any('testStudioAccessibilityLayout' in m for m in ui))
 
+    def test_resume_and_overlap_are_discovered_and_run_separately(self):
+        from unittest.mock import Mock, patch
+        from review_native import BACKUP_ROUTE, BACKUP_ROUTE_SCREENS, Review
+        stub = Mock()
+        stub.independent_ui.return_value = []
+        with patch('review_native.simctl'), patch('review_native.verify_screens') as verify:
+            Review.backups(stub)
+            verify.assert_called_once()
+        self.assertEqual(len(stub.xcode.call_args.args[1]), 5)
+        self.assertEqual(stub.independent_ui.call_args.args[0], {
+            UI + '/' + UI + '/' + method for method in (BACKUP_ROUTE, 'testManualBackupAcrossBackground')})
+        self.assertEqual(BACKUP_ROUTE_SCREENS, ['overlap-review', 'overlap-complete', 'overlap-library'])
+        self.assertTrue({SEED, PROBE, HEAVY}.isdisjoint(stub.xcode.call_args.args[1]))
+
     def test_review_grid_includes_its_last_scroll_position(self):
         from review_native import BACKUP_SCREENS
         self.assertEqual(BACKUP_SCREENS, ['bloom-default', 'bloom-manual', 'bloom-end'])

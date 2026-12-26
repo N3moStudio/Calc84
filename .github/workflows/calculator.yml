@@ -13,12 +13,13 @@ jobs:
     if: >-
       github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' &&
       github.ref == 'refs/heads/codex/calc84-finish-41' &&
-      contains(fromJSON('["QA accessible calculator readout","QA setup and accessibility","QA iOS 26.5 edits","QA library and privacy","QA calculator rotation and History","QA viewer and consent","QA activity marks","QA backup and privacy","QA library journeys"]'), github.event.head_commit.message)
+      contains(fromJSON('["QA backup routes","QA accessible calculator readout","QA setup and accessibility","QA iOS 26.5 edits","QA library and privacy","QA calculator rotation and History","QA viewer and consent","QA activity marks","QA backup and privacy","QA library journeys"]'), github.event.head_commit.message)
     strategy:
       fail-fast: false
       matrix:
         phase: >-
           ${{ fromJSON('{
+            "QA backup routes": ["backups"],
             "QA accessible calculator readout": ["readout"],
             "QA setup and accessibility": ["setup"],
             "QA iOS 26.5 edits": ["devices"],
@@ -30,7 +31,7 @@ jobs:
             "QA calculator rotation and History": ["rotation"]
           }')[github.event.head_commit.message] }}
     name: iPhone 17 Pro Max · ${{ matrix.phase }}
-    runs-on: ${{ contains(fromJSON('["journey","privacy","devices","setup"]'), matrix.phase) && 'macos-26' || 'macos-15' }}
+    runs-on: ${{ contains(fromJSON('["journey","privacy","devices","setup","backups"]'), matrix.phase) && 'macos-26' || 'macos-15' }}
     timeout-minutes: 110
     env:
       CHECKS: ${{ matrix.phase }}
@@ -49,6 +50,9 @@ jobs:
           brew install xcodegen
           python3 Scripts/prepare_mega.py --simulator
           python3 Scripts/prepare_simulator.py
+      - name: Check pending backup, independent keys, overlapping imports and return to Library
+        if: env.CHECKS == 'backups'
+        run: python3 -u Scripts/review_native.py --phase backups
       - name: Verify calculator accessibility, backup thumbnails and Settings search
         if: env.CHECKS == 'readout'
         run: python3 -u Scripts/review_native.py --phase readout
