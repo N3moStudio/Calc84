@@ -11,7 +11,7 @@ concurrency:
 jobs:
   focused:
     if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && (github.event.head_commit.message == 'QA calculator rotation and History' || github.event.head_commit.message == 'QA viewer and consent' || github.event.head_commit.message == 'QA activity marks')
-    name: ${{ github.event.head_commit.message == 'QA activity marks' && 'Activity marks and consent' || github.event.head_commit.message == 'QA viewer and consent' && 'Viewer, consent and accessibility' || 'Rotation and History' }}
+    name: ${{ github.event.head_commit.message == 'QA activity marks' && 'Activity marks, consent and backup review' || github.event.head_commit.message == 'QA viewer and consent' && 'Viewer, consent and accessibility' || 'Rotation and History' }}
     runs-on: macos-15
     timeout-minutes: 55
     env:
@@ -36,7 +36,7 @@ jobs:
       - name: Check viewer contrast, hidden consent, copy and accessibility
         if: env.CHECKS == 'viewer'
         run: python3 -u Scripts/review_native.py --phase viewer
-      - name: Verify rendered activity artwork, private state and adjacent consent views
+      - name: Verify rendered activity artwork, private state, backup and consent views
         if: env.CHECKS == 'activity'
         run: python3 -u Scripts/review_native.py --phase activity
       - name: Save only the focused summary and approved synthetic captures

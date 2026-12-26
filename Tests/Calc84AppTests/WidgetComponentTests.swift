@@ -29,7 +29,9 @@ final class WidgetComponentTests: XCTestCase {
         let plugins = try XCTUnwrap(Bundle.main.builtInPlugInsURL)
         let widget = try XCTUnwrap(Bundle(url: plugins.appendingPathComponent("CalculatorActivity.appex")))
         let short = State.Calculation(equation: "128 + 36", answer: "164")
-        let long = State.Calculation(equation: "1 ÷ 3", answer: "0.333333333333")
+        // Eligible completed math whose answer will not fit the compact slot.
+        let long = try XCTUnwrap(CalculatorActivity.approved(
+            .init(expression: "1÷32", result: "0.03125", degrees: true, scientific: false), sharing: true))
         let states: [(String, State.Calculation?)] = [("empty", nil), ("answer", short), ("long", long)]
         let names = ["division", "folded", "keys", "equals", "bars", "split", "classic"]
         XCTAssertEqual(names.count, HomeIcon.allCases.count)

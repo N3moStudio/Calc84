@@ -245,10 +245,10 @@ struct BackupReviewGrid: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Skip exact duplicates").font(.headline)
                     if !batch.skip {
-                        Text("Tap each copy you want to keep.").font(.footnote).foregroundStyle(muted)
+                        Text("Tap each copy you want to keep.").font(.footnote).foregroundStyle(ink)
                     } else if existing + repeats > 0 {
                         Text("\(repeats) duplicates · \(existing) already on device")
-                            .font(.footnote).foregroundStyle(muted)
+                            .font(.footnote).foregroundStyle(ink)
                     }
                 }.fixedSize(horizontal: false, vertical: true)
             }.tint(accent).frame(minHeight: 44).padding(.horizontal, 8)

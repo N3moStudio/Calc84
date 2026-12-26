@@ -580,10 +580,11 @@ class Review:
 
     def activity(self):
         tests = {m for m in expected(APP) if any('/' + suite + '/' in m for suite in
-                 ('ActivityPrivacyTests', 'WidgetComponentTests', 'ConsentLayoutTests'))}
-        require(len(tests) == 4, 'Missing activity or consent coverage')
+                 ('ActivityPrivacyTests', 'WidgetComponentTests', 'ConsentLayoutTests', 'BackupReviewLayoutTests'))}
+        require(len(tests) == 5, 'Missing activity, backup or consent coverage')
         result = self.xcode('components', tests)
         self.record_extra('components', result, COMPONENTS)
+        self.record_extra('bloom', result, ['bloom-default', 'bloom-manual'])
         validate_components(self.report)
         verify_screens(OUT / 'screens', self.report)
 
