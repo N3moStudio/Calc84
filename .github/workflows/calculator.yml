@@ -59,7 +59,7 @@ jobs:
       - name: Verify the native size slider, theme persistence and accessibility layout
         if: env.CHECKS == 'sizing'
         run: python3 -u Scripts/review_native.py --phase sizing
-      - name: Check mode changes, tap and hold behavior, calculator screens and backup reminders
+      - name: Check mode changes, keypad reactivation, calculator screens and backup reminders
         if: env.CHECKS == 'controls'
         run: python3 -u Scripts/review_native.py --phase controls
       - name: Check Library shortcuts, backup reminders, themed covers and first launch
