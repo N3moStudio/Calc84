@@ -156,6 +156,16 @@ private struct LibraryPane: View {
         }
         return query
     }
+    // A successful import can be several pushes deep in a sheet. Dismiss
+    // its owner, then select Library without unwinding the user's album path.
+    private func viewLibraryAfterImport(_ sheet: Binding<Bool>) -> () -> Void {
+        {
+            guard sheet.wrappedValue, isActive, vault.unlocked, vault.generation == session else { return }
+            sheet.wrappedValue = false
+            navigation.select(.library)
+        }
+    }
+
     private var selectedItems: [VaultItem] { visible.filter { selection.contains($0.id) } }
     var body: some View {
         NavigationStack(path: showingAlbums ? $navigation.albumPath : .constant([])) {
@@ -184,7 +194,11 @@ private struct LibraryPane: View {
             if selecting { actionBar.modifier(AdaptiveLibraryBar()) }
         }
         .background(Calc84Palette.color(.canvas, theme: theme).ignoresSafeArea())
-        .sheet(isPresented: $settings) { NavigationStack { VaultSettingsView().environmentObject(vault) } }
+        .sheet(isPresented: $settings) {
+            NavigationStack {
+                VaultSettingsView(onViewLibrary: viewLibraryAfterImport($settings)).environmentObject(vault)
+            }
+        }
         .sheet(isPresented: $choosingMonth) {
             LibraryMonthPicker(sections: sections, source: LibraryDateSource(rawValue: dateSource) ?? .captured) {
                 monthJump = $0
@@ -196,19 +210,26 @@ private struct LibraryPane: View {
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingPhotoIndexing = false } } }
             }
         }
-        .sheet(isPresented: $backupCenter) { NavigationStack { BackupSettingsView()
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { backupCenter = false } } }
-        } }
+        .sheet(isPresented: $backupCenter) {
+            NavigationStack {
+                BackupSettingsView(onViewLibrary: viewLibraryAfterImport($backupCenter))
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { backupCenter = false } } }
+            }
+        }
         .sheet(isPresented: $adding, onDismiss: routeAdd) { addSheet }
         .onChange(of: adding) { _, presented in
             if presented { awaitingPhotos = false }
         }
-        .sheet(isPresented: $addingBackup) { NavigationStack { BackupImportView() } }
+        .sheet(isPresented: $addingBackup) {
+            NavigationStack { BackupImportView(onViewLibrary: viewLibraryAfterImport($addingBackup)) }
+        }
         .sheet(item: $exportSelection) { selection in
             ExportMediaView(items: selection.items).environmentObject(vault)
         }
         .sheet(isPresented: $albumSheet) { albumEditor }
-        .sheet(isPresented: $files) { NavigationStack { SharedFilesImportView() } }
+        .sheet(isPresented: $files) {
+            NavigationStack { SharedFilesImportView(onViewLibrary: viewLibraryAfterImport($files)) }
+        }
         .sheet(item: fileReview) {
             FileImportReviewView(review: $0).environmentObject(vault)
         }
@@ -283,7 +304,9 @@ private struct LibraryPane: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 15).padding(.vertical, 6)
             }
             if vault.busy {
-                if vault.importing || cloud.running {
+                if let request = vault.pendingBackup, vault.unlocked, request.generation == session {
+                    resumeBackup(requestID: request.id)
+                } else if vault.importing || cloud.running {
                     VStack(spacing: 0) {
                         HStack(spacing: 8) {
                             Text(vault.importing ? "Importing" : (cloud.activeProvider?.title ?? "Cloud"))
@@ -467,6 +490,33 @@ private struct LibraryPane: View {
         Text(selecting ? "\(selection.count.formatted()) \(selection.count == 1 ? "Snap Selected" : "Snaps Selected")" : showingAlbums ? "Albums" : searching ? "Search" : "Library")
             .font(Calc84Layout.headerFont).monospacedDigit()
             .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+    }
+    private func resumeBackup(requestID: UUID) -> some View {
+        Button {
+            // The existing Backups screen owns the picker and its cancellation.
+            guard isActive, vault.unlocked, session == vault.generation,
+                  vault.pendingBackup?.id == requestID else { return }
+            backupCenter = true
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Resume Backup").font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Calc84Palette.color(.text, theme: theme))
+                    Text("Save the encrypted copy to Files or cancel.")
+                        .font(.caption).foregroundStyle(Calc84Palette.color(.muted, theme: theme))
+                }.multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold))
+                    .foregroundStyle(Calc84Palette.color(.muted, theme: theme))
+                    .accessibilityHidden(true)
+            }.frame(minHeight: 44).padding(.horizontal, 14).padding(.vertical, 8)
+                .background(Calc84Palette.color(.surface, theme: theme), in: RoundedRectangle(cornerRadius: 14))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .accessibilityLabel("Resume Backup")
+            .accessibilityHint("Save the encrypted copy to Files or cancel.")
+            .accessibilityIdentifier("backup.resume")
+            .padding(.horizontal, 14).padding(.bottom, 8)
     }
     private var receivedFiles: some View {
         Button { files = true } label: {

@@ -72,12 +72,36 @@ final class BackupPresentationTests: XCTestCase {
     }
     func testInvalidReplacementCannotImportPreviousSelection() async throws {
         let input = BackupInputModel()
+        let original = try archive()
+        input.prepare(original); try await settle(input)
+        let first = try XCTUnwrap(input.backup)
+        var field = BackupFileKey(first.url)
+        field.text = secret
+        let queued = QueuedSetupBackup(backup: first, recovery: try XCTUnwrap(field.key(for: first)))
+        input.clearSelection()
+
+        // A second selection must not inherit the queued file's key.
         input.prepare(try archive()); try await settle(input)
-        XCTAssertNotNil(input.backup)
+        let second = try XCTUnwrap(input.backup)
+        XCTAssertNotEqual(first.url, second.url)
+        XCTAssertTrue(field.key(for: second) == nil)
+        field = BackupFileKey(second.url)
+        XCTAssertTrue(field.key(for: second) == nil)
+        field.text = "different entry"
+        input.clearSelection()
+        XCTAssertTrue(field.key(for: input.backup) == nil)
+        XCTAssertNil(input.backup)
+        XCTAssertEqual(try Data(contentsOf: queued.backup.url), try Data(contentsOf: original))
+        XCTAssertTrue(queued.recovery == secret)
+
+        input.prepare(original); try await settle(input)
+        field = BackupFileKey(input.backup?.url)
+        field.text = secret
         let invalid = root.appendingPathComponent("broken.c84backup")
         try Data("not a backup".utf8).write(to: invalid)
         input.prepare(invalid); try await settle(input)
         XCTAssertNil(input.backup)
+        XCTAssertTrue(field.key(for: input.backup) == nil)
         XCTAssertNotNil(input.error)
         XCTAssertEqual(try Data(contentsOf: invalid), Data("not a backup".utf8))
     }
@@ -112,6 +136,54 @@ final class BackupPresentationTests: XCTestCase {
         obsolete.invalidate(); obsolete.finish(root)
         XCTAssertEqual(callbacks, 1)
     }
+    func testDisconnectFolderRetiresOnlyConnectionActivityAndPreservesRecoveryEvidence() async throws {
+        let defaults = UserDefaults.standard
+        let keys = ["backupFolderBookmark", "backupFolderName", "automaticFolderBackup",
+                    "lastRecoveryTest", "lastRecoveryTestIdentity", RecoveryEvidenceStore.key]
+        let prior = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, prior) { defaults.set(value, forKey: key) } }
+        let vault = VaultModel(engine: VaultEngine(root: root.appendingPathComponent("folder-disconnect")))
+        let bookmark = Data("synthetic grant".utf8)
+        defaults.set(bookmark, forKey: "backupFolderBookmark")
+        defaults.set("Test Folder", forKey: "backupFolderName")
+        defaults.set(true, forKey: "automaticFolderBackup")
+        XCTAssertFalse(vault.disconnectBackupFolder())
+        XCTAssertEqual(defaults.data(forKey: "backupFolderBookmark"), bookmark)
+
+        vault.unlocked = true
+        // Reconnection to an app-local URL is refused before a provider write.
+        // Its result shares the same activity as a successful connection.
+        vault.connectBackupFolder(root.appendingPathComponent("unavailable"))
+        XCTAssertTrue(vault.busy)
+        XCTAssertFalse(vault.disconnectBackupFolder())
+        for _ in 0..<200 where vault.busy { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertFalse(vault.busy)
+        let connection = try XCTUnwrap(vault.backupActivity)
+        XCTAssertNotNil(connection.error)
+        XCTAssertEqual(vault.status, connection.title)
+        XCTAssertEqual(defaults.data(forKey: "backupFolderBookmark"), bookmark)
+        XCTAssertTrue(defaults.bool(forKey: "automaticFolderBackup"))
+        XCTAssertTrue(vault.disconnectBackupFolder())
+        XCTAssertNil(vault.backupActivity)
+        XCTAssertTrue(vault.status.isEmpty)
+        XCTAssertFalse(BackupFolder.configured)
+        XCTAssertEqual(BackupFolder.name, "Not connected")
+        XCTAssertFalse(defaults.bool(forKey: "automaticFolderBackup"))
+
+        let source = try archive()
+        let original = try Data(contentsOf: source)
+        let verified = await vault.verifyBackup(url: source, recovery: secret)
+        XCTAssertTrue(verified)
+        let receipt = try XCTUnwrap(defaults.data(forKey: RecoveryEvidenceStore.key))
+        let check = try XCTUnwrap(vault.backupActivity)
+        defaults.set(bookmark, forKey: "backupFolderBookmark")
+        XCTAssertTrue(vault.disconnectBackupFolder())
+        XCTAssertEqual(vault.backupActivity?.id, check.id)
+        XCTAssertEqual(vault.status, check.title)
+        XCTAssertEqual(defaults.data(forKey: RecoveryEvidenceStore.key), receipt)
+        XCTAssertEqual(try Data(contentsOf: source), original)
+    }
+
     func testLockKeepsOperationOwnedUntilDrainThenAllowsNextOwner() {
         let vault = VaultModel(engine: VaultEngine(root: root.appendingPathComponent("gate")))
         let old = vault.beginOperation()

@@ -962,12 +962,26 @@ final class VaultModel: ObservableObject {
         UserDefaults.standard.set(libraryID.uuidString, forKey: "lastBackupLibraryID")
     }
 
+    func disconnectBackupFolder() -> Bool {
+        guard unlocked, !busy, manualBackupTask == nil, BackupFolder.configured else { return false }
+        automaticFolderWakeTask?.cancel()
+        automaticFolderWakeTask = nil
+        BackupFolder.forget()
+        // The activity is shared with saved copies and recovery checks. Only
+        // the result of connecting this folder has become obsolete.
+        if let activity = backupActivity, activity.isFolderConnection {
+            if status == activity.title { status = "" }
+            backupActivity = nil
+        }
+        return true
+    }
+
     func connectBackupFolder(_ url: URL) {
         guard unlocked, !busy else { return }
         let access = url.startAccessingSecurityScopedResource()
         let ticket = generation
         let operationToken = beginOperation()
-        backupActivity = BackupActivity(id: operationToken, title: "Checking folder access")
+        backupActivity = BackupActivity(id: operationToken, title: "Checking folder access", isFolderConnection: true)
         Task {
             defer { if access { url.stopAccessingSecurityScopedResource() }; endOperation(operationToken) }
             do {

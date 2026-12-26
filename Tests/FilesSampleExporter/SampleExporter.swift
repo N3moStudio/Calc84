@@ -33,7 +33,14 @@ private struct SampleView: View {
             try Data("Invalid archive sample".utf8).write(to: downloads.appendingPathComponent("Invalid-sample.calc84backup"))
             try Data("Gauge 52".utf8).write(to: downloads.appendingPathComponent("River-reading-52.txt"))
 
-            status = "Saved four samples to Downloads"
+            // Each later snapshot adds exactly one new document while
+            // retaining the previous copies in their original form.
+            for name in ["Meadow", "Harbor"] {
+                _ = try repo.add(data: Data("Reading at \(name)".utf8),
+                                 name: "\(name).txt", contentType: "public.plain-text")
+                try repo.exportBackup(to: downloads.appendingPathComponent("\(name)-sample.calc84backup"))
+            }
+            status = "Saved six samples to Downloads"
         } catch { status = error.localizedDescription }
     }
 }

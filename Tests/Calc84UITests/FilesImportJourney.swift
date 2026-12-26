@@ -69,7 +69,7 @@ extension Calc84UITests {
         let seed = exporter.buttons["Prepare sample files"]
         XCTAssertTrue(seed.waitForExistence(timeout: 15))
         seed.tap()
-        XCTAssertTrue(exporter.staticTexts["Saved four samples to Downloads"].waitForExistence(timeout: 30), exporter.debugDescription)
+        XCTAssertTrue(exporter.staticTexts["Saved six samples to Downloads"].waitForExistence(timeout: 30), exporter.debugDescription)
         exporter.terminate()
     }
 
@@ -180,5 +180,106 @@ extension Calc84UITests {
         XCTAssertTrue(orchard.waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "River-reading-52.txt")).firstMatch.exists)
         capture("files-relaunched-library")
+    }
+
+    func testBackupQueueAndNestedImportsReturnToLibrary() throws {
+        saveSamples()
+        app.launch()
+        XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 15))
+        enter(""); holdEquals()
+        XCTAssertTrue(app.staticTexts["A space of your own."].waitForExistence(timeout: 15))
+        let restore = app.switches["Start from Existing Backups"].firstMatch
+        revealSetup(restore)
+        (restore.switches.firstMatch.exists ? restore.switches.firstMatch : restore).tap()
+        let sourceKey = app.secureTextFields["Source recovery key or original password"]
+        let add = app.buttons["Add Backup to Setup"]
+        let clear = app.buttons["Clear Selection"]
+        func choose(_ name: String) {
+            let choose = app.buttons["backup.chooseFile"]
+            revealSetup(choose, earlier: true)
+            choose.tap()
+            let file = name + "-sample.calc84backup"
+            selectSample(file, until: app.staticTexts[file].firstMatch)
+            revealSetup(sourceKey)
+            XCTAssertTrue(sourceKey.isEnabled)
+            revealSetup(add)
+            XCTAssertFalse(add.isEnabled)
+        }
+        func typeSourceKey(_ secret: String) {
+            revealSetup(sourceKey, earlier: true)
+            sourceKey.tap(); sourceKey.typeText(secret)
+            dismissSetupKeyboard()
+            revealSetup(add)
+            XCTAssertTrue(add.isEnabled)
+        }
+        choose("Orchard")
+        typeSourceKey("orchard-rain-test-key")
+        add.tap()
+        XCTAssertTrue(add.waitForNonExistence(timeout: 5))
+        choose("Meadow")
+        typeSourceKey("unused-test-key")
+        choose("Harbor")
+        revealSetup(clear)
+        clear.tap()
+        XCTAssertTrue(sourceKey.waitForNonExistence(timeout: 5))
+        let queued = app.staticTexts["Orchard-sample.calc84backup"].firstMatch
+        revealSetup(queued)
+        XCTAssertTrue(queued.exists)
+        createDisposableLibrary(fromBackups: true)
+        let orchard = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@", "Orchard-rain-47.txt")).firstMatch
+        XCTAssertTrue(app.buttons["1 Snap"].waitForExistence(timeout: 10))
+        XCTAssertTrue(orchard.waitForExistence(timeout: 10))
+
+        // The return action must dismiss the owning sheet through either
+        // navigation depth. Each overlapping archive adds just one file.
+        for (sample, total) in [("Meadow", 2), ("Harbor", 3)] {
+            let viaTransfer = sample == "Harbor"
+            if viaTransfer {
+                let albums = app.tabBars.firstMatch.buttons["Albums"]
+                albums.tap()
+                XCTAssertTrue(albums.isSelected)
+            }
+            tap("Settings")
+            tap("Backups")
+            if viaTransfer {
+                tap("Transfer to iPhone")
+                XCTAssertTrue(app.navigationBars["Transfer to iPhone"].waitForExistence(timeout: 8))
+            }
+            tap("Import Backup")
+            tap("Choose Backup Files")
+            let archive = "\(sample)-sample.calc84backup"
+            selectSample(archive, until: app.staticTexts[archive])
+            let key = app.secureTextFields["Backup recovery key"]
+            key.tap()
+            key.typeText("orchard-rain-test-key")
+            tap("Review Backup")
+            let apply = app.buttons["backup.apply"]
+            XCTAssertTrue(apply.waitForExistence(timeout: 30))
+            XCTAssertEqual(apply.label, "Import 1 item")
+            XCTAssertTrue(apply.isEnabled && apply.isHittable)
+            if viaTransfer { try captureCalculator("overlap-review") }
+            apply.tap()
+            let viewLibrary = app.buttons["View Library"]
+            XCTAssertTrue(viewLibrary.waitForExistence(timeout: 30))
+            XCTAssertTrue(viewLibrary.isHittable)
+            if viaTransfer { try captureCalculator("overlap-complete") }
+            viewLibrary.tap()
+            let count = app.buttons["\(total) Snaps"]
+            XCTAssertTrue(count.waitForExistence(timeout: 10))
+            XCTAssertTrue(count.isHittable)
+            XCTAssertTrue(app.tabBars.firstMatch.buttons["Library"].isSelected)
+            XCTAssertFalse(app.navigationBars["Backups"].exists)
+            XCTAssertFalse(app.navigationBars["Transfer to iPhone"].exists)
+            let added = app.descendants(matching: .any).matching(
+                NSPredicate(format: "label CONTAINS %@", "\(sample).txt")).firstMatch
+            XCTAssertTrue(added.waitForExistence(timeout: 10))
+            XCTAssertTrue(orchard.exists)
+            if viaTransfer { try captureCalculator("overlap-library") }
+        }
+        app.terminate(); app.launch()
+        enter("963852"); holdEquals()
+        XCTAssertTrue(app.buttons["3 Snaps"].waitForExistence(timeout: 15))
+        XCTAssertTrue(orchard.exists)
     }
 }

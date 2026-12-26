@@ -29,6 +29,7 @@ private struct AccessView: View {
     let close: () -> Void
     @State private var setup = SetupSession()
     @State private var password = ""
+    @State private var sourceKey = BackupFileKey()
     @State private var code = ""
     @State private var confirmation = ""
     @FocusState private var focusedField: SetupInputField?
@@ -37,9 +38,9 @@ private struct AccessView: View {
     @StateObject private var backupInput = BackupInputModel()
     private var creating: Bool { !vault.exists }
     private var canContinue: Bool {
-        !vault.busy && !backupInput.working && VaultCode.valid(code) && code == confirmation
+        !vault.busy && !backupInput.working && !backupInput.isChoosing && VaultCode.valid(code) && code == confirmation
         && (creating ? setup.canCreate : !password.isEmpty)
-        && (!creating || !restoring || (!backups.isEmpty && backupInput.backup == nil && password.isEmpty))
+        && (!creating || !restoring || (!backups.isEmpty && backupInput.backup == nil))
     }
     private var remainingRequirement: String? {
         if vault.busy { return nil }
@@ -48,14 +49,20 @@ private struct AccessView: View {
         if !creating && password.isEmpty { return "Enter your current recovery key or original password." }
         if let issue = SetupSession.calculatorCodeIssue(code, confirmation: confirmation) { return issue }
         if creating && restoring {
-            if backupInput.backup != nil || !password.isEmpty { return "Add the selected backup to setup, or clear the selection." }
+            if backupInput.backup != nil { return "Tap Add Backup to Setup or Clear Selection." }
             if backups.isEmpty { return "Add an existing backup, or turn off Start from Existing Backups to create an empty library." }
         }
         return nil
     }
     private func clearSecrets() {
         focusedField = nil
+        sourceKey.text = ""
         setup.clear(); password = ""; code = ""; confirmation = ""; backups = []
+    }
+    private func clearSelectedBackup() {
+        focusedField = nil
+        sourceKey = BackupFileKey()
+        backupInput.clearSelection()
     }
     var body: some View {
         ThemedForm {
@@ -72,7 +79,7 @@ private struct AccessView: View {
             if !vault.exists {
                 Section {
                     Toggle("Start from Existing Backups", isOn: $restoring)
-                        .disabled(vault.busy)
+                        .disabled(vault.busy || backupInput.working || backupInput.isChoosing)
                     NavigationLink {
                         CloudBackupView(restoring: true, setup: $setup)
                     } label: { Label("Restore from Cloud", systemImage: "icloud.and.arrow.down") }
@@ -89,16 +96,18 @@ private struct AccessView: View {
                 BackupInputSection(input: backupInput, enabled: !vault.busy)
                 if let backup = backupInput.backup {
                     Section {
-                        SecureField("Source recovery key or original password", text: $password)
+                        SecureField("Source recovery key or original password", text: $sourceKey.text)
                             .focused($focusedField, equals: .sourceRecovery)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                         Button("Add Backup to Setup") {
-                            backups.append(.init(backup: backup, recovery: password))
-                            password = ""; backupInput.clearSelection()
-                        }.disabled(password.isEmpty || vault.busy || backups.count >= 32)
+                            guard let selected = backupInput.backup, let key = sourceKey.key(for: selected) else { return }
+                            backups.append(.init(backup: selected, recovery: key))
+                            clearSelectedBackup()
+                        }.disabled(sourceKey.key(for: backup) == nil || vault.busy || backups.count >= 32)
+                        Button("Clear Selection", action: clearSelectedBackup)
                     } header: { Text("This backup’s old key") } footer: {
                         Text("This key only reads this source. Your new key below protects the new library. Every source is checked before setup completes.")
-                    }
+                    }.disabled(vault.busy || backupInput.working || backupInput.isChoosing)
                 }
                 if !backups.isEmpty {
                     Section("Backups to Add") {
@@ -186,8 +195,9 @@ private struct AccessView: View {
                 backupInput.clearSelection()
             }
         }
+        .onChange(of: backupInput.backup?.url) { _, url in sourceKey = BackupFileKey(url) }
         .onChange(of: restoring) { _, value in
-            if !value { backups = []; password = ""; backupInput.clearSelection() }
+            if !value { backups = []; clearSelectedBackup() }
         }
         .alert("Couldn’t Complete", isPresented: Binding(get: { vault.message != nil }, set: { if !$0 { vault.message = nil } })) {
             Button("Close", role: .cancel) { vault.message = nil }

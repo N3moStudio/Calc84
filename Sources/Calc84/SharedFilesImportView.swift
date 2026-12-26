@@ -210,6 +210,7 @@ final class SharedFilesModel: ObservableObject {
 }
 
 struct SharedFilesImportView: View {
+    let onViewLibrary: () -> Void
     @EnvironmentObject private var shared: SharedFilesModel
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.dismiss) private var dismiss
@@ -285,7 +286,7 @@ struct SharedFilesImportView: View {
                 .ignoresSafeArea()
             }
             .navigationDestination(isPresented: $showingBackup) {
-                BackupImportView(preparedSelection: backup, onViewLibrary: { dismiss() })
+                BackupImportView(preparedSelection: backup, onViewLibrary: onViewLibrary)
             }
             .onDisappear { inspection?.cancel() }
             .onChange(of: showingBackup) { _, shown in if !shown { backup = nil } }

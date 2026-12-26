@@ -11,6 +11,9 @@
 | Appearance → Theme | Keep all seven choices and add Sand, Alpine and Petal. Keep Bloom as default. Reset Appearance keeps its original theme-only behavior. |
 | Privacy & Access → Photo Lock | Select unlocked or locked items by month. Locking blocks deletion and both providers. Confirm before reapplying saved cloud settings. The same switch is in Details. |
 | Backups & privacy | Backups, Cloud Copies and Privacy & Access retain all of their pushed pages and checks. Connecting a folder requires a separate backup action. Check a Backup verifies a chosen file before an update. |
+| Welcome → Start from Existing Backups | Clear Selection drops just the pending source. Keep queued files and their separate credentials. Require a new source key for a different file, including in Check a Backup. |
+| Backups → Import Backup | After import, View Library closes the sheet and selects Library, including from Transfer to iPhone. Close still returns one step. |
+| Library → Resume Backup | Offer the prepared encrypted export again only after authentication to the same library. Reuse the existing Files picker and cancellation. Disconnect Folder clears its connection status and preserves existing files and recovery checks. |
 | Library | Largest Items and Storage Optimizer stay connected to the vault and its busy state. |
 | Help | About and its version. Done still dismisses. |
 

@@ -95,7 +95,7 @@ final class BackupReviewModel: ObservableObject {
 
 struct BackupImportView: View {
     var preparedSelection: BackupSelection? = nil
-    var onViewLibrary: (() -> Void)? = nil
+    let onViewLibrary: () -> Void
     @EnvironmentObject private var vault: VaultModel
     @EnvironmentObject private var shared: SharedBackupModel
     @Environment(\.dismiss) private var dismiss
@@ -116,9 +116,12 @@ struct BackupImportView: View {
                 ContentUnavailableView {
                     Label("Added to Your Library", systemImage: "checkmark.circle")
                 } description: {
-                    Text("\(result.added) items added · \(result.skipped) left out\nYour current recovery key stays the same.")
+                    let count = result.added == 1 ? "1 item added" : "\(result.added) items added"
+                    Text("\(count) · \(result.skipped) left out\nYour current recovery key stays the same.")
                     if let resultNotice { Text(resultNotice) }
-                } actions: { Button("View Library") { if let onViewLibrary { onViewLibrary() } else { dismiss() } }.buttonStyle(.borderedProminent) }
+                } actions: {
+                    Button("View Library", action: onViewLibrary).buttonStyle(.borderedProminent)
+                }
             } else if batch.checking || vault.importing {
                 VStack(spacing: 14) {
                     ProgressView(batch.checking ? "Comparing original files…" : "Importing selected items…")

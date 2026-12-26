@@ -94,6 +94,7 @@ final class OfflineTransferModel: ObservableObject {
 }
 
 struct OfflineTransferView: View {
+    let onViewLibrary: () -> Void
     @EnvironmentObject private var vault: VaultModel
     @StateObject private var transfer = OfflineTransferModel()
     @State private var confirming = false
@@ -129,7 +130,7 @@ struct OfflineTransferView: View {
             }
             Section("Already received the file here?") {
                 NavigationLink("Check a Backup") { RecoveryTestView() }
-                NavigationLink("Import Backup") { BackupImportView() }
+                NavigationLink("Import Backup") { BackupImportView(onViewLibrary: onViewLibrary) }
             }.disabled(vault.busy)
         }
         .navigationTitle("Transfer to iPhone").navigationBarTitleDisplayMode(.inline)

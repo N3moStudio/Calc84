@@ -3,6 +3,20 @@ import SwiftUI
 import CalcCore
 import UniformTypeIdentifiers
 
+// Every staged file has a fresh URL. Reject a stale field even before SwiftUI
+// delivers the selection change that clears its contents.
+struct BackupFileKey {
+    private let url: URL?
+    var text = ""
+
+    init(_ url: URL? = nil) { self.url = url }
+
+    func key(for backup: BackupSelection?) -> String? {
+        guard let backup, backup.url == url, !text.isEmpty else { return nil }
+        return text
+    }
+}
+
 struct ChangeCodeView: View {
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.dismiss) private var dismiss
@@ -30,7 +44,7 @@ struct RecoveryTestView: View {
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.calc84Theme) private var theme
     @StateObject private var backupInput = BackupInputModel()
-    @State private var secret = ""
+    @State private var secret = BackupFileKey()
     @State private var passed = false
     var body: some View {
         ThemedForm {
@@ -38,21 +52,21 @@ struct RecoveryTestView: View {
             SharedBackupSection(input: backupInput)
             Section {
                 Text("Use this backup’s recovery key or original password to check that your photos can be restored. This check needs temporary space and leaves your library unchanged.")
-                SecureField("Recovery key or original password", text: $secret,
+                SecureField("Recovery key or original password", text: $secret.text,
                             prompt: Text("Key or password").foregroundColor(Calc84Palette.color(.muted, theme: theme)))
                     .accessibilityLabel("Recovery key or original password")
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .disabled(vault.busy)
+                    .disabled(vault.busy || backupInput.working || backupInput.backup == nil)
                 Button("Check Backup") {
-                    guard let backup = backupInput.backup else { return }
-                    passed = false
+                    guard let backup = backupInput.backup, let key = secret.key(for: backup) else { return }
+                    passed = false; secret.text = ""
                     Task {
-                        let verified = await vault.verifyBackup(url: backup.url, recovery: secret)
-                        passed = verified && backupInput.backup?.url == backup.url
-                        secret = ""
+                        let verified = await vault.verifyBackup(url: backup.url, recovery: key)
+                        guard backupInput.backup?.url == backup.url else { return }
+                        passed = verified && secret.text.isEmpty
                     }
                 }.buttonStyle(ImportButtonStyle())
-                    .disabled(backupInput.backup == nil || secret.isEmpty || vault.busy || backupInput.working)
+                    .disabled(secret.key(for: backupInput.backup) == nil || vault.busy || backupInput.working)
                 if vault.busy { OperationProgressView(title: "Authenticating backup…", detail: "") }
                 if vault.canCancelBackup {
                     Button("Cancel Backup", role: .cancel) { vault.cancelBackup() }
@@ -66,12 +80,12 @@ struct RecoveryTestView: View {
             }
             Section { LabeledContent(AppBrand.name, value: AppBrand.version) }
         }.backupPicker(backupInput).navigationTitle("Check a Backup")
-            .onChange(of: backupInput.backup?.url) { _, _ in passed = false }
-            .onChange(of: secret) { _, value in if !value.isEmpty { passed = false } }
+            .onChange(of: backupInput.backup?.url) { _, url in passed = false; secret = BackupFileKey(url) }
+            .onChange(of: secret.text) { _, value in if !value.isEmpty { passed = false } }
             .alert("Couldn’t Test Backup", isPresented: Binding(get: { vault.message != nil }, set: { if !$0 { vault.message = nil } })) {
                 Button("Close", role: .cancel) { vault.message = nil }
             } message: { Text(vault.message ?? "") }
-            .onDisappear { secret = "" }
+            .onDisappear { secret.text = "" }
     }
 }
 #endif

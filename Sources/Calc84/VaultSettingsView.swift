@@ -45,6 +45,7 @@ extension StudioQuery {
 }
 
 struct VaultSettingsView: View {
+    let onViewLibrary: () -> Void
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
@@ -66,7 +67,7 @@ struct VaultSettingsView: View {
             if backups || cloud || privacy {
                 Section {
                     if backups {
-                        NavigationLink { BackupSettingsView() } label: { SettingsRow("Backups", symbol: "externaldrive") }
+                        NavigationLink { BackupSettingsView(onViewLibrary: onViewLibrary) } label: { SettingsRow("Backups", symbol: "externaldrive") }
                     }
                     if cloud {
                         NavigationLink { CloudBackupView() } label: { SettingsRow("Cloud Copies", symbol: "icloud") }
@@ -164,6 +165,7 @@ private enum BackupSheet: Identifiable {
 }
 
 struct BackupSettingsView: View {
+    let onViewLibrary: () -> Void
     @EnvironmentObject private var vault: VaultModel
     @AppStorage("backupFolderName") private var folderName = "Not connected"
     @AppStorage("privateBackupReminders") private var reminders = true
@@ -179,11 +181,11 @@ struct BackupSettingsView: View {
                     vault.startBackupForFiles()
                 } label: { SettingsRow("Create Backup", symbol: "square.and.arrow.down", detail: "Save an encrypted copy to Files") }
                 .disabled(vault.busy)
-                NavigationLink { BackupImportView() } label: { SettingsRow("Import Backup", symbol: "externaldrive.badge.plus", detail: "Add items to this library") }
+                NavigationLink { BackupImportView(onViewLibrary: onViewLibrary) } label: { SettingsRow("Import Backup", symbol: "externaldrive.badge.plus", detail: "Add items to this library") }
                     .disabled(vault.busy)
                 NavigationLink { RecoveryTestView() } label: { SettingsRow("Check a Backup", symbol: "checkmark.shield", detail: "Verify a file and key without importing") }
                     .disabled(vault.busy)
-                NavigationLink { OfflineTransferView() } label: {
+                NavigationLink { OfflineTransferView(onViewLibrary: onViewLibrary) } label: {
                     SettingsRow("Transfer to iPhone", symbol: "square.and.arrow.up", detail: "Send an encrypted backup with AirDrop")
                 }.disabled(vault.busy)
             } footer: {

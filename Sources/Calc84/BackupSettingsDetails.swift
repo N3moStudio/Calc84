@@ -41,6 +41,7 @@ struct BackupUpdateGuidance: View {
 struct BackupActivity {
     let id: UUID
     var title: String
+    var isFolderConnection = false
     var progress: BackupProgress?
     var running = true
     var cancelling = false
@@ -127,7 +128,11 @@ struct ConnectedBackupFolderSettings: View {
             }
             BackupActivitySection()
             if BackupFolder.configured {
-                Section { Button("Disconnect Folder") { BackupFolder.forget() }.disabled(vault.busy) }
+                Section {
+                    Button("Disconnect Folder") {
+                        if vault.disconnectBackupFolder() { notice = nil }
+                    }.disabled(vault.busy || !vault.unlocked)
+                }
             }
             Section {
                 DisclosureGroup("Google Drive, OneDrive or iCloud Drive") {

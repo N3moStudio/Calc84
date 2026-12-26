@@ -231,6 +231,37 @@ final class BackupReview37Tests: XCTestCase {
         XCTAssertTrue(after.suggested.isEmpty)
     }
 
+    func testSetupThenSuccessiveSnapshotsKeepOneOfEachFileAndTheNewKey() throws {
+        let originalKey = VaultCode.generateRecovery(), newKey = VaultCode.generateRecovery()
+        let sender = try library("sender", originalKey)
+        let target = VaultRepository(root: path("destination"))
+        var expected = [String: Data]()
+        for (offset, name) in ["Orchard.txt", "Meadow.txt", "Harbor.txt"].enumerated() {
+            let data = Data("Reading at \(name)".utf8)
+            expected[name] = data
+            _ = try sender.add(data: data, name: name, contentType: "public.plain-text")
+            let archive = path("\(offset).calc84backup")
+            try sender.exportBackup(to: archive)
+            let before = try Data(contentsOf: archive)
+            if offset == 0 {
+                try target.initializeFromBackups([.init(url: archive, recovery: originalKey)], recovery: newKey)
+            } else {
+                let copy = try restore(archive, originalKey)
+                let plan = try target.review([source(copy)])
+                XCTAssertEqual(plan.suggested.count, 1)
+                let result = try target.applyReview(plan, selected: plan.suggested, skipDuplicates: true)
+                XCTAssertEqual(result.added, 1)
+            }
+            target.lock()
+            XCTAssertThrowsError(try target.unlock(password: originalKey))
+            try target.unlock(password: newKey)
+            XCTAssertEqual(target.items.count, expected.count)
+            XCTAssertEqual(Set(target.items.map(\.name)), Set(expected.keys))
+            for item in target.items { XCTAssertEqual(try target.contents(of: item.id), expected[item.name]) }
+            XCTAssertTrue(try Data(contentsOf: archive) == before)
+        }
+    }
+
     func testDefaultMergeAndManualCopyKeepExclusionsEvenFromUnselectedSource() throws {
         let a = try library("a"), b = try library("b")
         let first = try add(4, to: a), other = try add(4, to: b)

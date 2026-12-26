@@ -351,7 +351,7 @@ final class Calc84UITests: XCTestCase {
     // SwiftUI forms expose partially visible rows as hittable. Keep the actual
     // control clear of the navigation bar and home indicator before tapping it.
     // Rechecking a validation hint can also scroll the next field off the top.
-    private func revealSetup(_ element: XCUIElement, earlier: Bool = false) {
+    func revealSetup(_ element: XCUIElement, earlier: Bool = false) {
         let top = app.navigationBars["Welcome"].frame.maxY + 12
         let bottom = app.frame.maxY - 52
         let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.3))
@@ -383,7 +383,7 @@ final class Calc84UITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [checked], timeout: 5), .completed)
     }
 
-    private func dismissSetupKeyboard() {
+    func dismissSetupKeyboard() {
         let done = app.buttons["setup.dismissKeyboard"]
         XCTAssertTrue(done.waitForExistence(timeout: 5))
         XCTAssertTrue(done.isHittable)
@@ -480,7 +480,7 @@ final class Calc84UITests: XCTestCase {
         XCTAssertTrue(app.buttons["Add to Library"].waitForExistence(timeout: 20))
     }
 
-    func createDisposableLibrary() {
+    func createDisposableLibrary(fromBackups: Bool = false) {
         // Create only this disposable simulator's vault through ordinary setup.
         let key = app.staticTexts["setup.newRecoveryKey"]
         revealSetup(key)
@@ -495,14 +495,14 @@ final class Calc84UITests: XCTestCase {
             revealSetup(field); field.tap(); field.typeText("963852")
             dismissSetupKeyboard()
         }
-        let create = app.buttons["Create Library"]
+        let create = app.buttons[fromBackups ? "Create Library from Backups" : "Create Library"]
         revealSetup(create)
         XCTAssertTrue(create.isEnabled)
         create.tap()
         XCTAssertTrue(app.buttons["Add to Library"].waitForExistence(timeout: 30))
     }
 
-    private func verifyPreparedBackupSurvivesBackground() {
+    private func verifyPreparedBackupSurvivesBackground(resumeFromLibrary: Bool = false) throws {
         // Exercise the real scene and both presentation-dismissal callbacks. A
         // model-only lock test cannot catch a view accidentally locking twice.
         tap("Create Backup")
@@ -518,9 +518,24 @@ final class Calc84UITests: XCTestCase {
         app.activate()
         let calculatorReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: app.buttons["Equals"])
         XCTAssertEqual(XCTWaiter.wait(for: [calculatorReady], timeout: 15), .completed, "Backgrounding must hide the private library")
+        let resume = app.buttons["backup.resume"].firstMatch
+        XCTAssertFalse(resume.exists)
+        XCTAssertFalse(save.exists)
         enter("963852"); holdEquals()
-        XCTAssertTrue(app.buttons["Add to Library"].waitForExistence(timeout: 15))
-        tap("Settings"); tap("Backups")
+        let add = app.buttons["Add to Library"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 15))
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
+        XCTAssertFalse(add.isEnabled, "The pending archive must still own the operation gate")
+        XCTAssertEqual(resume.label, "Resume Backup")
+        XCTAssertGreaterThanOrEqual(resume.frame.height, 43.9)
+        XCTAssertTrue(resume.isEnabled && resume.isHittable)
+        if resumeFromLibrary {
+            try captureCalculator("resume-backup")
+            resume.tap()
+        } else {
+            // The full library journey also verifies the original Settings route.
+            tap("Settings"); tap("Backups")
+        }
         XCTAssertTrue(save.waitForExistence(timeout: 15), "The encrypted archive must survive dismissal and be offered after authentication")
         let canSave = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: save)
         XCTAssertEqual(XCTWaiter.wait(for: [canSave], timeout: 10), .completed)
@@ -530,6 +545,13 @@ final class Calc84UITests: XCTestCase {
         let createBackup = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Create Backup")).firstMatch
         let retryReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: createBackup)
         XCTAssertEqual(XCTWaiter.wait(for: [retryReady], timeout: 10), .completed)
+        if resumeFromLibrary {
+            tap("Done")
+            XCTAssertTrue(add.waitForExistence(timeout: 10))
+            XCTAssertTrue(add.isEnabled)
+            XCTAssertFalse(resume.exists)
+            tap("Settings"); tap("Backups")
+        }
     }
 
     func openDisposableLibrary() {
@@ -725,10 +747,10 @@ final class Calc84UITests: XCTestCase {
         XCTAssertTrue(photo.waitForExistence(timeout: 10))
     }
 
-    func testManualBackupAcrossBackground() {
+    func testManualBackupAcrossBackground() throws {
         openDisposableLibrary()
         tap("Settings"); tap("Backups")
-        verifyPreparedBackupSurvivesBackground()
+        try verifyPreparedBackupSurvivesBackground(resumeFromLibrary: true)
         tap("Import Backup")
         XCTAssertTrue(app.buttons["Choose Backup Files"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Or share from Files"].exists)
@@ -891,7 +913,7 @@ final class Calc84UITests: XCTestCase {
         back(); back()
         tap("Backups")
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Create Backup")).firstMatch.exists)
-        verifyPreparedBackupSurvivesBackground()
+        try verifyPreparedBackupSurvivesBackground()
         tap("Import Backup")
         XCTAssertTrue(app.buttons["Choose Backup Files"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Review Backup"].isEnabled)
