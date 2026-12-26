@@ -8,6 +8,7 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -34,7 +35,18 @@ def boot(device):
     simctl('bootstatus', device, '-b')
 
 
-def export_screens(folder, target, approved=SCREEN_NAMES):
+def check_capture(data, state, display):
+    """Make sure the exported file still matches the oriented XCTest window."""
+    require(state in display and data[:16] == b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' and len(data) >= 24,
+            'Missing PNG geometry for ' + state)
+    width, height, scale = display[state]
+    wide = state.endswith('-wide')
+    require(scale in (1, 2, 3) and (width > height if wide else height > width)
+            and struct.unpack('>II', data[16:24]) == (width * scale, height * scale),
+            'Cropped or misoriented screenshot for ' + state)
+
+
+def export_screens(folder, target, approved=SCREEN_NAMES, *, display=None):
     """Allowlist named screenshots only. Discard all automatic and failure attachments."""
     target.mkdir(parents=True, exist_ok=True)
     hashes = {}
@@ -55,7 +67,10 @@ def export_screens(folder, target, approved=SCREEN_NAMES):
             else:
                 subprocess.run(['sips', '-s', 'format', 'png', path, '--out', final],
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
-            hashes[name] = hashlib.sha256(final.read_bytes()).hexdigest()
+            png = final.read_bytes()
+            if display is not None:
+                check_capture(png, name.removeprefix('review-'), display)
+            hashes[name] = hashlib.sha256(png).hexdigest()
     require(hashes, 'No approved screenshots')
     return hashes
 
@@ -81,6 +96,11 @@ def setup_cases(phase):
     if phase == 'journey':
         return PRIVACY
     return remaining - studio - PRIVACY - {PALETTE_TEST}
+
+
+# Each isolated group must report its own failure. A failed validator or
+# attachment export must not hide the results of independent journeys.
+GROUP_ERRORS = (SystemExit, ValueError, subprocess.CalledProcessError)
 
 
 class Review:
@@ -147,6 +167,8 @@ class Review:
         for rotation in re.findall(r'QA_ROTATION \d{2,4}x\d{2,4} layout=(?:true|false) equals=(?:true|false)', log):
             self.report.setdefault('rotation', {}).setdefault(name, []).append(rotation)
             print(rotation, flush=True)
+        for raster in re.findall(r'QA_RASTER \d{2,5}x\d{2,5} orientation=\d window=\d{2,4}x\d{2,4}', log):
+            print(raster, flush=True)
         if motion:
             self.report['reduceTransparency'] = ('enabled' if 'QA_OPAQUE_ACTIVE' in log else
                                                  'disabled' if 'QA_OPAQUE_INACTIVE' in log else 'unverified')
@@ -273,7 +295,9 @@ class Review:
         subprocess.run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', result,
                         '--output-path', folder], stdout=subprocess.DEVNULL, check=True)
         approved = {'review-' + key for key in allow}
-        hashes = export_screens(folder, OUT / 'screens' / name, approved)
+        # The backup layout probe uses its own UIKit test window.
+        display = None if name == 'bloom' else self.report.get('display', {}).get(result.stem, {})
+        hashes = export_screens(folder, OUT / 'screens' / name, approved, display=display)
         require(set(hashes) == approved, 'Missing review pictures for ' + name)
         self.report.setdefault('extraScreens', {})[name] = hashes
         print('Recorded', name, len(hashes), 'synthetic PNGs', flush=True)
@@ -295,13 +319,14 @@ class Review:
                 folder = self.path / (name + '-raw')
                 subprocess.run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', result,
                                 '--output-path', folder], stdout=subprocess.DEVNULL, check=True)
-                hashes = export_screens(folder, OUT / 'screens' / name)
+                hashes = export_screens(folder, OUT / 'screens' / name,
+                                        display=self.report.get('display', {}).get(name, {}))
                 require(set(hashes) == SCREEN_NAMES, 'Missing review screens ' +
                         ', '.join(sorted(SCREEN_NAMES - set(hashes))))
                 self.report['captures'][name] = hashes
                 self.record_extra('calculator-' + name, result, ['scientific', 'scientific-wide'])
                 print('Recorded', name, len(hashes), 'approved PNGs', flush=True)
-            except SystemExit:
+            except GROUP_ERRORS:
                 self.report.setdefault('failedDesigns', []).append(name)
                 print('Failed independent design check', name, flush=True)
 
@@ -323,7 +348,7 @@ class Review:
                 try:
                     result = self.xcode(name, {UI + '/' + UI + '/testCompactPalettesAndSizing'})
                     self.record_extra(name, result, PALETTE)
-                except SystemExit:
+                except GROUP_ERRORS:
                     failed.append(name)
         require(not failed, 'Failed palette checks ' + ', '.join(failed))
 
@@ -341,7 +366,7 @@ class Review:
                     and info['CFBundleExecutable'] == 'Calc84' and (directory / 'AppIcon.png').is_file(),
                     'Installed candidate identity or icon differs')
             self.report['installed'] = dict(name=info['CFBundleDisplayName'], build=info['CFBundleVersion'])
-        except SystemExit:
+        except GROUP_ERRORS:
             failed.append('journey')
         simctl('shutdown', self.device)
         if os.getenv('CALC84_SPLIT_QA') == '1':
@@ -366,7 +391,7 @@ class Review:
             try:
                 with self.fresh():
                     yield
-            except SystemExit:
+            except GROUP_ERRORS:
                 failed.append(label)
                 print('Failed independent UI check', label, flush=True)
 
@@ -422,7 +447,8 @@ class Review:
         folder = self.path / 'navigation-raw'
         subprocess.run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', result,
                         '--output-path', folder], stdout=subprocess.DEVNULL, check=True)
-        hashes = export_screens(folder, OUT / 'screens/navigation', {'review-albums', 'review-search'})
+        hashes = export_screens(folder, OUT / 'screens/navigation', {'review-albums', 'review-search'},
+                                display=self.report.get('display', {}).get('motion', {}))
         require('review-albums' in hashes, 'Missing Albums review')
         self.report.setdefault('extraScreens', {})['navigation'] = hashes
         require(not failed, 'Failed UI checks ' + ', '.join(failed))
@@ -431,7 +457,7 @@ class Review:
         simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
         try:
             self.xcode('photo-access', {PHOTO})
-        except SystemExit:
+        except GROUP_ERRORS:
             # Keep the original error. Exercise independent privacy and rendering
             # paths even if Photos did not authorize this disposable simulator.
             independent = {m for m in expected(APP) if any(suite in m for suite in (
@@ -480,12 +506,12 @@ class Review:
                 try:
                     result = self.xcode(label, {test, rotation, sizing, UI + '/' + UI + '/testCalculatorScientificFunctionsAndLandscape'})
                     self.record_extra('calculator-' + label, result, DEVICE_SCREENS)
-                except SystemExit:
+                except GROUP_ERRORS:
                     failed.append(label)
                 try:
                     result = self.xcode(label + '-studio', {UI + '/' + UI + '/testStudioAccessibilityLayout'})
                     self.record_extra('studio-' + label, result, ['studio-accessibility'])
-                except SystemExit:
+                except GROUP_ERRORS:
                     failed.append(label + '-studio')
         require(not failed, 'Failed device checks ' + ', '.join(failed))
 

@@ -3,7 +3,13 @@ import UIKit
 
 final class Calc84UITests: XCTestCase {
     let app = XCUIApplication()
-    override func setUpWithError() throws { continueAfterFailure = false }
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+        // A failed assertion can leave the simulator in landscape even if the
+        // previous method used defer. Every journey starts in portrait.
+        let device = XCUIDevice.shared
+        if device.orientation != .portrait { device.orientation = .portrait }
+    }
     override func tearDownWithError() throws {
         if !name.contains("testReviewScreenshots"), (testRun?.failureCount ?? 0) > 0 {
             capture("failure-screen")
@@ -12,15 +18,11 @@ final class Calc84UITests: XCTestCase {
     }
 
     func capture(_ name: String) {
-        let picture = app.screenshot()
-        if name.hasPrefix("review-"), let pixels = picture.image.cgImage {
-            let size = app.frame.size
-            let scale = CGFloat(pixels.width) / size.width
-            XCTAssertEqual(scale, scale.rounded(), accuracy: 0.01)
-            XCTAssertEqual(CGFloat(pixels.height) / size.height, scale, accuracy: 0.01)
-            print("QA_SCREEN \(name.dropFirst(7)) \(Int(size.width)) \(Int(size.height)) \(Int(scale.rounded()))")
+        if name.hasPrefix("review-") {
+            captureReviewScreen(String(name.dropFirst(7)))
+            return
         }
-        let attachment = XCTAttachment(screenshot: picture)
+        let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
     }
     func reveal(_ element: XCUIElement) {

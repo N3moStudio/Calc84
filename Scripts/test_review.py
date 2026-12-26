@@ -181,6 +181,38 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_screens(root, result)
 
+    def test_review_png_matches_actual_rotation_and_scale(self):
+        import struct
+        from review_native import check_capture
+        def header(w, h):
+            return b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' + struct.pack('>II', w, h)
+        for w, h, scale in ((375, 667, 2), (402, 874, 3), (440, 956, 3), (1032, 1376, 2)):
+            display = {'science-tall': (w, h, scale), 'science-wide': (h, w, scale)}
+            tall, wide = header(w * scale, h * scale), header(h * scale, w * scale)
+            check_capture(tall, 'science-tall', display)
+            check_capture(wide, 'science-wide', display)
+            for bad in (tall, wide[:23], header(w * scale, w * scale), header(h * scale - 1, w * scale)):
+                with self.assertRaises(ValueError):
+                    check_capture(bad, 'science-wide', display)
+            for wrong in ({}, display, {'science-tall': (h, w, scale)}):
+                with self.assertRaises(ValueError):
+                    check_capture(wide, 'science-tall', wrong)
+
+    def test_independent_groups_keep_failure_and_run_neighbor(self):
+        from contextlib import nullcontext
+        import subprocess
+        from unittest.mock import Mock, patch
+        from review_native import Review
+        for error in (SystemExit('xcode'), ValueError('capture'), subprocess.CalledProcessError(1, 'tool')):
+            review = Review.__new__(Review)
+            review.device = 'disposable'
+            review.fresh = nullcontext
+            review.xcode = Mock(side_effect=[error, None])
+            with patch('review_native.simctl'), redirect_stdout(io.StringIO()):
+                failed = review.independent_ui({'UI/UI/testFirst', 'UI/UI/testSecond'})
+            self.assertEqual(failed, ['testFirst'])
+            self.assertEqual([c.args[0] for c in review.xcode.call_args_list], ['testFirst', 'testSecond'])
+
     def test_current_ios_review_scope(self):
         workflow = (ROOT / '.github/workflows/ipa.yml').read_text()
         self.assertNotIn('matrix.runtime', workflow)
