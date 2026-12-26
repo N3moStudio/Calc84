@@ -64,6 +64,7 @@ jobs:
           test -x "$app/Calc84"
           mkdir -p .build/device/Payload xtool
           mv "$app" .build/device/Payload/
+          python3 Scripts/stage_device_resources.py
           (cd .build/device && COPYFILE_DISABLE=1 /usr/bin/zip -qry -X ../../xtool/Calc84.ipa Payload)
           python3 Scripts/check_brand.py --ipa xtool/Calc84.ipa
           python3 Scripts/inspect_device.py xtool/Calc84.ipa

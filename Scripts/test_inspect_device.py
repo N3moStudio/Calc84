@@ -70,6 +70,31 @@ class InspectionTests(unittest.TestCase):
                     archive.writestr(APP + 'Info.plist', b'duplicate')
         return self.path
 
+    def test_only_restore_existing_unsigned_resource_files(self):
+        from stage_device_resources import stage
+        folder = self.path.parent
+        for name, source in source_resources().items():
+            path = folder / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(source.read_bytes())
+        self.assertEqual(stage(folder), [])
+        mark = WIDGET + 'Division.png'
+        original = (folder / mark).read_bytes()
+        (folder / mark).write_bytes(b'changed')
+        self.assertEqual(stage(folder), [mark])
+        self.assertEqual((folder / mark).read_bytes(), original)
+        signature = folder / APP / '_CodeSignature'
+        signature.mkdir()
+        with self.assertRaises(InvalidPackage):
+            stage(folder)
+        signature.rmdir()
+        (folder / mark).unlink()
+        with self.assertRaises(InvalidPackage):
+            stage(folder)
+        (folder / mark).symlink_to(folder / APP / 'AppIcon.png')
+        with self.assertRaises(InvalidPackage):
+            stage(folder)
+
     def test_byte_exact_read_only_digest(self):
         path = self.package()
         original = path.read_bytes()
