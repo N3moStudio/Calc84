@@ -15,13 +15,13 @@ env:
   HOMEBREW_NO_AUTO_UPDATE: '1'
 jobs:
   simulator:
-    if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && github.run_attempt == 1 && github.event.head_commit.message == 'QA remaining media and setup'
+    if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && github.run_attempt == 1 && github.event.head_commit.message == 'QA remaining iOS 26.5 checks'
     name: iPhone 17 Pro Max · ${{ matrix.phase }} ${{ matrix.second }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {phase: media, second: setup, host: macos-26}
+          - {phase: devices, second: '', host: macos-26}
     runs-on: ${{ matrix.host }}
     # Each phase keeps its own time budget. Paired phases reuse the
     # generated project and SDK, never an installed app or a simulator.
