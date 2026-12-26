@@ -205,7 +205,8 @@ class ReviewTests(unittest.TestCase):
         from review_native import privacy_cases
         app, ui = privacy_cases()
         self.assertTrue({SEED, PROBE, HEAVY}.isdisjoint(app))
-        self.assertEqual(len(app), 10)
+        self.assertEqual(len(app), 11)
+        self.assertIn(APP + '/StudioAppearanceTests/testSettingsSearchFindsNestedDestinations', app)
         self.assertTrue(any('testHiddenPreview' in m for m in ui))
         self.assertTrue(any('testCalculatorEquals' in m for m in ui))
         self.assertTrue(any('testStudioAccessibilityLayout' in m for m in ui))

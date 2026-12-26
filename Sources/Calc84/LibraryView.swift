@@ -672,10 +672,13 @@ private struct LibraryPane: View {
                 } label: {
                     selectionActionLabel("Share", symbol: "square.and.arrow.up")
                 }
+                .accessibilityLabel("Share")
+                .accessibilityIdentifier("library.selection.share")
                 Button { albumSheet = true } label: {
                     selectionActionLabel("Add to Album", symbol: "rectangle.stack.badge.plus")
-                        .accessibilityLabel("Add to Album")
                 }
+                .accessibilityLabel("Add to Album")
+                .accessibilityIdentifier("library.selection.album")
             }
             Button(role: .destructive) {
                 deletion = LibraryDeletion(items: selectedItems, generation: vault.generation, permanently: filter == "Recently Deleted")
@@ -684,6 +687,7 @@ private struct LibraryPane: View {
             }
             .disabled(!canDelete)
             .opacity(canDelete ? 1 : 0.4)
+            .accessibilityLabel("Delete")
             .accessibilityHint("Locked items stay in your library.")
             .accessibilityIdentifier("library.selection.delete")
         }.padding(6).disabled(vault.busy || selection.isEmpty)
@@ -695,7 +699,7 @@ private struct LibraryPane: View {
             Image(systemName: symbol)
             Text(title).font(textSize.isAccessibilitySize ? .body : .caption)
                 .fixedSize(horizontal: false, vertical: true)
-        }.frame(maxWidth: .infinity, minHeight: 48)
+        }.frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
     }
     private func open(_ item: VaultItem) {
         if selecting { if !selection.insert(item.id).inserted { selection.remove(item.id) } }

@@ -6,16 +6,23 @@ import CalcCore
 // Never include account names, file paths or library contents in this list.
 extension StudioQuery {
     var matchesBackups: Bool {
-        matches("Backups import export restore folder reminders help recovery transfer AirDrop check status update updating")
+        matches("Backups Create Backup Import Backup Check a Backup Transfer to iPhone Space Details " +
+                "Connected Folder Backup Status Backup Reminders Backup Help export restore recovery AirDrop update updating")
     }
     var matchesCloudCopies: Bool {
-        matches("Cloud Copies backups MEGA Koofr sync Never Upload")
+        matches("How Cloud Copies Work backups MEGA Koofr sync Never Upload Back Up Now iCloud Drive & Files Allow cellular data")
     }
     var matchesPrivacy: Bool {
-        matches("Privacy & Access change Forgot Your Calculator Code? replace recovery key photo indexing photo lock protected deletion security hide preview emergency double equals")
+        matches("Privacy & Access Change Calculator Code Forgot Your Calculator Code? Replace Recovery Key " +
+                "Photo Indexing Photo Lock Hide Preview protected deletion security Private storage " +
+                "Emergency access block Double Equals Show completed math publicly Live Activity Lock Screen Dynamic Island")
     }
     var matchesAbout: Bool {
-        matches("Help About version Recovery Guide")
+        matches("Help About version Storage Originals and resources Stored resources Support & source " +
+                "Recovery Guide Privacy Third-party notices")
+    }
+    var matchesCalculatorLock: Bool {
+        matches("Lock & Return to Calculator")
     }
 }
 
@@ -70,7 +77,7 @@ struct VaultSettingsView: View {
                     NavigationLink { AboutView() } label: { SettingsRow("About", symbol: "info.circle", value: AppBrand.version) }
                 } header: { StudioHeading("Help") }
             }
-            if !(look || backups || cloud || privacy || largest || optimize || about) && !query.matches("lock return calculator") {
+            if !(look || backups || cloud || privacy || largest || optimize || about) && !query.matchesCalculatorLock {
                 ContentUnavailableView.search(text: search).listRowBackground(Color.clear)
                     .accessibilityIdentifier("settings.noResults")
             }

@@ -143,6 +143,7 @@ def privacy_cases():
         APP + '/PhotosRestoreTests/testPhotoSubmissionRechecksSessionAndItemAfterMetadata',
         APP + '/PhotosRestoreTests/testPhotoSubmissionKeepsAnAlreadySubmittedSave',
         APP + '/PhotosRestoreTests/testPendingExportCleansOnlyUnclaimedFolders',
+        APP + '/StudioAppearanceTests/testSettingsSearchFindsNestedDestinations',
     }
     ui = {UI + '/' + UI + '/' + name for name in (
         'testCalculatorEqualsDistinguishesEvaluationFromFreshSetup', 'testStudioSizeThemesAndRelaunch',
@@ -253,6 +254,7 @@ class Review:
             self.report['reduceTransparency'] = ('enabled' if 'QA_OPAQUE_ACTIVE' in log else
                                                  'disabled' if 'QA_OPAQUE_INACTIVE' in log else 'unverified')
         for measure in re.findall(r'QA_DETAILS bar=\d{1,4} row=-?\d{1,4} ready=(?:true|false)|'
+                                  r'QA_TARGET line=\d{1,4} exists=(?:true|false) enabled=(?:true|false) hit=(?:true|false)|'
                                   r'QA_FILTER selected=(?:true|false) all=(?:true|false) photos=(?:true|false) reset=(?:true|false)', log):
             print(measure, flush=True)
         for marker in ('QA_RETURN_LOCKED', 'QA_RETURN_REVIEW', 'QA_PICKER_LOCKED',

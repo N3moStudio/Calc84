@@ -78,17 +78,28 @@ final class StudioAppearanceTests: XCTestCase {
     }
 
     func testSettingsSearchFindsNestedDestinations() {
-        for text in ["Backup Reminders", "reminder", "backup HELP", "AirDrop"] {
+        for text in ["Create Backup", "Import Backup", "Check a Backup", "Transfer to iPhone", "Space Details",
+                     "Connected Folder", "Backup Status", "Backup Reminders", "reminder", "backup HELP", "AirDrop"] {
             XCTAssertTrue(StudioQuery(text).matchesBackups, text)
         }
-        XCTAssertTrue(StudioQuery("guide recovery").matchesAbout)
+        for text in ["Originals and resources", "Stored resources", "Support & source", "guide recovery",
+                     "Privacy", "Third-party notices"] {
+            XCTAssertTrue(StudioQuery(text).matchesAbout, text)
+        }
         XCTAssertFalse(StudioQuery("recovery guide").matchesBackups)
-        for text in ["forgot code", "Forgot Your Calculator Code?", "replace key", "photo lock", "hide preview"] {
+        for text in ["forgot code", "Forgot Your Calculator Code?", "replace key", "photo lock", "hide preview",
+                     "Emergency access block", "Double Equals", "Show completed math publicly", "public math",
+                     "Live Activity", "Lock Screen", "Dynamic Island", "Private storage"] {
             XCTAssertTrue(StudioQuery(text).matchesPrivacy, text)
         }
-        for text in ["Never Upload", "Koofr never upload", "MEGA"] {
+        for text in ["Never Upload", "Koofr never upload", "MEGA", "Back Up Now", "iCloud Drive & Files",
+                     "Allow cellular data", "How Cloud Copies Work"] {
             XCTAssertTrue(StudioQuery(text).matchesCloudCopies, text)
         }
+        XCTAssertTrue(StudioQuery("Lock & Return to Calculator").matchesCalculatorLock)
+        XCTAssertFalse(StudioQuery("Lock Screen").matchesCalculatorLock)
+        XCTAssertFalse(StudioQuery("Privacy & Access").matchesAbout)
+        XCTAssertFalse(StudioQuery("Create Backup").matchesCloudCopies)
         XCTAssertFalse(StudioQuery("Never Upload").matchesPrivacy)
         XCTAssertFalse(StudioQuery("backup reminders").matchesCloudCopies)
         XCTAssertFalse(StudioQuery("forgot code qzx").matchesPrivacy)

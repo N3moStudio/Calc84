@@ -15,11 +15,16 @@ extension Calc84UITests {
         let close = app.buttons["media.viewer.close"]
         let options = app.buttons["Snap Options"]
 
-        func ready(_ control: XCUIElement) {
+        func ready(_ control: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
             let available = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 control.exists && control.isEnabled && control.isHittable
             }, object: nil)
-            XCTAssertEqual(XCTWaiter.wait(for: [available], timeout: 10), .completed)
+            let result = XCTWaiter.wait(for: [available], timeout: 10)
+            if result != .completed {
+                let exists = control.exists
+                print("QA_TARGET line=\(line) exists=\(exists) enabled=\(exists && control.isEnabled) hit=\(exists && control.isHittable)")
+            }
+            XCTAssertEqual(result, .completed, file: file, line: line)
         }
         func visit(_ tab: XCUIElement) {
             ready(tab)
@@ -38,12 +43,13 @@ extension Calc84UITests {
             XCTAssertEqual(photos.count, 2)
             XCTAssertFalse(first.frame.intersects(second.frame))
         }
-        func checkTargets(_ buttons: [XCUIElement]) {
-            for (index, button) in buttons.enumerated() {
-                ready(button)
-                XCTAssertGreaterThanOrEqual(button.frame.width, 43.9)
-                XCTAssertGreaterThanOrEqual(button.frame.height, 43.9)
-                for other in buttons.prefix(index) { XCTAssertFalse(button.frame.intersects(other.frame)) }
+        func checkTarget(_ button: XCUIElement, beside others: [XCUIElement] = [],
+                         file: StaticString = #filePath, line: UInt = #line) {
+            ready(button, file: file, line: line)
+            XCTAssertGreaterThanOrEqual(button.frame.width, 43.9, file: file, line: line)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 43.9, file: file, line: line)
+            for other in others {
+                XCTAssertFalse(button.frame.intersects(other.frame), file: file, line: line)
             }
         }
 
@@ -64,13 +70,20 @@ extension Calc84UITests {
         XCTAssertTrue(app.staticTexts["1 Snap Selected"].waitForExistence(timeout: 5))
         second.tap()
         XCTAssertTrue(app.staticTexts["2 Snaps Selected"].waitForExistence(timeout: 5))
-        let add = app.buttons["Add to Album"]
-        let share = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Share'")).firstMatch
-        checkTargets([share, add, app.buttons["library.selection.delete"]])
+        // Save the approved synthetic state even if one of the targets below fails.
+        try captureCalculator("walk-selection")
+        let share = app.buttons["library.selection.share"]
+        let add = app.buttons["library.selection.album"]
+        let delete = app.buttons["library.selection.delete"]
+        checkTarget(share)
+        XCTAssertEqual(share.label, "Share")
+        checkTarget(add, beside: [share])
+        XCTAssertEqual(add.label, "Add to Album")
+        checkTarget(delete, beside: [share, add])
+        XCTAssertEqual(delete.label, "Delete")
         XCTAssertFalse(app.buttons["library.selection.more"].exists)
         XCTAssertFalse(library.exists && library.isHittable)
         XCTAssertTrue(first.isSelected && second.isSelected)
-        try captureCalculator("walk-selection")
 
         add.tap()
         let editor = app.navigationBars["Albums & Tags"]
@@ -95,13 +108,16 @@ extension Calc84UITests {
         let garden = app.buttons["Garden, 2 items"]
         let customize = app.buttons["Customize Garden"]
         let album = app.navigationBars["Garden"]
-        checkTargets([garden, customize])
+        checkTarget(garden)
+        checkTarget(customize, beside: [garden])
         try captureCalculator("walk-albums")
 
         // The sheet and the grid both have the album's name. Require the pin
         // switch and the synthetic cover choices before recording the sheet.
         customize.tap()
-        let pin = app.switches["Pin Album"].firstMatch
+        let pinRow = app.switches["Pin Album"].firstMatch
+        XCTAssertTrue(pinRow.waitForExistence(timeout: 5))
+        let pin = pinRow.switches.firstMatch.exists ? pinRow.switches.firstMatch : pinRow
         ready(pin)
         XCTAssertEqual(pin.value as? String, "0")
         let covers = app.buttons.matching(NSPredicate(
@@ -109,7 +125,11 @@ extension Calc84UITests {
         ))
         XCTAssertTrue(covers.element(boundBy: 1).waitForExistence(timeout: 5))
         XCTAssertEqual(covers.count, 2)
-        (pin.switches.firstMatch.exists ? pin.switches.firstMatch : pin).tap()
+        pin.tap()
+        let pinned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            pin.exists && pin.value as? String == "1"
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [pinned], timeout: 5), .completed)
         XCTAssertEqual(pin.value as? String, "1")
         ready(album.buttons["Save"])
         try captureCalculator("walk-album-options")
@@ -163,7 +183,8 @@ extension Calc84UITests {
             XCTAssertTrue(tab.isSelected)
             ready(item)
             item.tap()
-            checkTargets([close, options])
+            checkTarget(close)
+            checkTarget(options, beside: [close])
             Thread.sleep(forTimeInterval: dwell)
             XCTAssertTrue(options.isHittable)
             if details {
@@ -202,13 +223,17 @@ extension Calc84UITests {
         visit(albums)
         XCTAssertTrue(album.waitForNonExistence(timeout: 5))
         ready(garden)
-        let videos = app.buttons["album.smart.videos"]
-        for _ in 0..<3 {
-            if videos.exists && videos.isHittable && videos.frame.maxY < tabs.frame.minY { break }
-            app.swipeUp()
+        func revealSmartAlbum(_ row: XCUIElement) {
+            for _ in 0..<3 {
+                if row.exists && row.isHittable && row.frame.maxY < tabs.frame.minY { break }
+                if row.exists && row.frame.minY < app.frame.midY { app.swipeDown() }
+                else { app.swipeUp() }
+            }
+            ready(row)
+            XCTAssertLessThan(row.frame.maxY, tabs.frame.minY)
         }
-        ready(videos)
-        XCTAssertLessThan(videos.frame.maxY, tabs.frame.minY)
+        let videos = app.buttons["album.smart.videos"]
+        revealSmartAlbum(videos)
         videos.tap()
         let videoGrid = app.navigationBars["Videos"]
         XCTAssertTrue(videoGrid.waitForExistence(timeout: 5))
@@ -216,7 +241,7 @@ extension Calc84UITests {
         XCTAssertTrue(first.waitForNonExistence(timeout: 5))
         visit(albums)
         XCTAssertTrue(videoGrid.waitForNonExistence(timeout: 5))
-        ready(app.buttons["album.smart.anniversary"])
+        revealSmartAlbum(app.buttons["album.smart.anniversary"])
         visit(library)
         ready(app.buttons["2 Snaps"])
         checkGrid()
