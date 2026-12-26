@@ -719,6 +719,10 @@ class Review:
             'testPreparedBackupCancellationDrainsAndRejectsTheOldSaveCallbackAfterRetry',
             'testReadyArchiveSurvivesBackgroundAndRequiresFreshAuthentication',
             'testFailedProviderReadbackPreservesCopyAndDoesNotRecordSuccess')}
+        methods.update(APP + '/MemoryGridTests/' + name for name in (
+            'testDocumentCaptionBelongsOnlyToTheCurrentVisibleLibraryCell',
+            'testFilePlaceholderIsBoundedAndPrivacyClearRemovesContent',
+            'testHiddenPreviewRejectsCachedPixelsTransitionAndStaleResults'))
         ui = {UI + '/' + UI + '/' + name for name in (BACKUP_ROUTE, 'testManualBackupAcrossBackground')}
         require(methods <= expected(APP) and ui <= expected(UI), 'Missing backup checks')
         failed = []
