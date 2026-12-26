@@ -25,14 +25,15 @@ final class Calc84UITests: XCTestCase {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
     }
-    func reveal(_ element: XCUIElement) {
+    func reveal(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         for _ in 0..<12 {
             if element.exists && element.isHittable { return }
             app.swipeUp()
         }
-        XCTAssertTrue(element.isHittable, "Not reachable: \(element)")
+        print("QA_TARGET line=\(line) exists=\(element.exists) enabled=\(element.isEnabled) hit=\(element.isHittable)")
+        XCTAssertTrue(element.isHittable, "Control unreachable", file: file, line: line)
     }
-    func tap(_ label: String) {
+    func tap(_ label: String, file: StaticString = #filePath, line: UInt = #line) {
         let matches = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label))
         XCTAssertTrue(matches.firstMatch.waitForExistence(timeout: 10), "Missing button: \(label)")
         // Full-screen covers can leave the calculator in the AX tree. Interact
@@ -43,7 +44,7 @@ final class Calc84UITests: XCTestCase {
             XCTFail("Button disappeared: \(label)")
             return
         }
-        if visible == nil { reveal(button) }
+        if visible == nil { reveal(button, file: file, line: line) }
         XCTAssertTrue(button.isEnabled, "Disabled button: \(label)")
         button.tap()
     }

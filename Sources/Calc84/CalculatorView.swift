@@ -657,32 +657,22 @@ struct CalculatorView: View {
     }
     @ViewBuilder private func key(_ value: String, side: CGFloat, height: CGFloat) -> some View {
         if value == "=" {
-            if #available(iOS 26.0, *), !doubleEquals, !EmergencyAccess.blocked {
-                modernEquals(side: side, height: height)
-            } else {
-                // SwiftUI on iOS 17 can consume the tap when a high-priority hold fails.
-                // Keep the same appearance and give the native button both actions.
-                CalculatorEqualsButton(evaluate: { press("=") }, hold: unlockLibrary,
-                                       emergency: (doubleEquals || EmergencyAccess.blocked) ? emergencyAction : nil,
-                                       highlight: UIColor(operatorInk))
-                    .frame(width: side, height: height)
-                    .background(operatorFill, in: Capsule())
-                    .overlay {
-                        keyLabel("=", side: side, height: height)
-                            .foregroundStyle(operatorInk)
-                            .allowsHitTesting(false).accessibilityHidden(true)
-                    }
-            }
+            // One control owns tap and hold across both layouts. A separate
+            // SwiftUI high-priority gesture could leave Equals unreachable
+            // after switching between the expanded and scientific pads.
+            CalculatorEqualsButton(evaluate: { press("=") }, hold: unlockLibrary,
+                                   emergency: (doubleEquals || EmergencyAccess.blocked) ? emergencyAction : nil,
+                                   highlight: UIColor(operatorInk))
+                .frame(width: side, height: height)
+                .background(operatorFill, in: Capsule())
+                .overlay {
+                    keyLabel("=", side: side, height: height)
+                        .foregroundStyle(operatorInk)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
         } else { keyFace(value, side: side, height: height) }
     }
 
-    private func modernEquals(side: CGFloat, height: CGFloat) -> some View {
-        keyFace("=", side: side, height: height)
-            // Recognize at the threshold while still held; a short tap remains Equals.
-            .highPriorityGesture(LongPressGesture(minimumDuration: 0.5, maximumDistance: 10)
-                .onEnded { _ in unlockLibrary() })
-            .accessibilityAction(named: "Hold Equals") { unlockLibrary() }
-    }
     private func keyFill(_ value: String) -> Color {
         if ["÷", "×", "−", "+", "="].contains(value) { return operatorFill }
         let utility = ["⌫", "AC", "%"].contains(value)

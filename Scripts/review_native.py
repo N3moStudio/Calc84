@@ -799,6 +799,10 @@ class Review:
             failed.append('components')
         self.keypad(app, ui, failed)
 
+    def controls(self):
+        # Include the Library walkthrough that previously stopped at Equals.
+        self.keypad(ui={REVIEW})
+
     def keypad(self, app=frozenset(), ui=frozenset(), errors=()):
         # One current-phone session plus an isolated theme and menu journey.
         methods = {UI + '/' + UI + '/' + name for name in (
@@ -809,6 +813,8 @@ class Review:
             'testCalculatorCorrectsTheMiddleOfAnEntryAndRecallsTheLongResultAtLargeText',
             'testCalculatorDoubleTapKeepsNativeSelectionForKeypadReplacement',
             'testCalculatorEqualsDistinguishesEvaluationFromFreshSetup')}
+        if self.phase == 'controls':
+            methods.add(UI + '/' + UI + '/testCalculatorShortTapEvaluatesWhileHoldPreservesAnOrdinaryExpression')
         walk = UI + '/' + UI + '/testWalkthroughCalculatorThemeEditingAndReturn'
         require(methods | {walk} <= expected(UI), 'Missing keypad checks')
         failed = list(errors)
@@ -1005,7 +1011,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()
