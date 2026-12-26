@@ -136,6 +136,9 @@ class ReviewTests(unittest.TestCase):
             groups = [setup_cases(phase) for phase in ('journey', 'setup', 'appearance', 'walkthrough')]
             groups.append({JOURNEY, REVIEW, REVIEW_WIDE, MOTION, PHOTO, PALETTE_TEST})
             self.assertEqual(set.union(*groups), expected(UI))
+            focused = setup_cases('files')
+            self.assertEqual(focused, {UI + '/' + UI + '/testBackupQueueAndNestedImportsReturnToLibrary'})
+            self.assertLess(focused, setup_cases('journey'))
             self.assertEqual(sum(map(len, groups)), len(expected(UI)))
         for phase in ('upgrade', 'upgrade30', 'upgrade40', 'reference41', 'direct_update'):
             self.assertFalse(hasattr(Review, phase))

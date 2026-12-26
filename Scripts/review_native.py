@@ -194,6 +194,8 @@ def setup_cases(phase):
     studio = {m for m in remaining if '/testStudio' in m}
     if phase == 'appearance':
         return studio
+    if phase == 'files':
+        return {UI + '/' + UI + '/' + BACKUP_ROUTE}
     if phase == 'journey':
         return PRIVACY
     if phase == 'walkthrough':
@@ -283,7 +285,8 @@ class Review:
         if motion and 'QA_OPAQUE_' in log:
             self.report['reduceTransparency'] = ('enabled' if 'QA_OPAQUE_ACTIVE' in log else
                                                  'disabled' if 'QA_OPAQUE_INACTIVE' in log else 'unverified')
-        for measure in re.findall(r'QA_ALBUM field=(?:true|false) hasText=(?:true|false) placeholder=(?:true|false)|'
+        for measure in re.findall(r'QA_FILES line=\d{1,4} selected=(?:true|false) confirmations=[012] alert=(?:true|false)|'
+                                  r'QA_ALBUM field=(?:true|false) hasText=(?:true|false) placeholder=(?:true|false)|'
                                   r'QA_DETAILS bar=\d{1,4} row=-?\d{1,4} ready=(?:true|false)|'
                                   r'QA_TARGET line=\d{1,4} exists=(?:true|false) enabled=(?:true|false) hit=(?:true|false)|'
                                   r'QA_FILTER selected=(?:true|false) all=(?:true|false) photos=(?:true|false) reset=(?:true|false)', log):
@@ -492,6 +495,14 @@ class Review:
                 except GROUP_ERRORS:
                     failed.append(name)
         require(not failed, 'Failed palette checks ' + ', '.join(failed))
+
+    def files(self):
+        require(os.getenv('CALC84_SPLIT_QA') == '1', 'Files requires isolated simulator checks')
+        self.journey()
+        methods = {JOURNEY} | setup_cases('files')
+        require(set(self.report['passed']) == methods and self.report.get('installed'),
+                'Missing Files checks or installed identity')
+        verify_screens(OUT / 'screens', self.report)
 
     def journey(self):
         simctl('launch', self.device, 'com.apple.DocumentsApp')
@@ -949,7 +960,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()

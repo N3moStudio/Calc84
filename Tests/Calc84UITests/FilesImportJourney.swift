@@ -73,28 +73,51 @@ extension Calc84UITests {
         exporter.terminate()
     }
 
-    private func selectSample(_ name: String, until destination: XCUIElement) {
+    private func selectSample(_ name: String, until destination: XCUIElement, line: UInt = #line) {
         openSampleDownloads(app)
         let cell = fileCell(name, in: app)
         XCTAssertTrue(cell.waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(cell.isEnabled)
         capture("files-select-" + name)
-        if !cell.isHittable { app.swipeUp() }
-        XCTAssertTrue(cell.isHittable)
-        cell.tap()
-        // Single-file pickers can close on selection. Multi-select pickers
-        // enable Open while the selection animation is still in progress.
-        // Wait for either dismissal or an actionable Open in this picker.
+        // Files can reflow as previews arrive. Let the named cell settle
+        // clear of the navigation bar before selecting it.
         let picker = filesNavigation(app)
-        let open = app.buttons.matching(NSPredicate(
-            format: "label == %@ OR label BEGINSWITH %@", "Open", "Open (")).firstMatch
+        if !cell.isHittable { app.swipeUp() }
+        let ready = ProcessInfo.processInfo.systemUptime + 4
+        var previous = CGRect.zero
+        var settled = false
+        repeat {
+            let rect = cell.frame
+            if !rect.isEmpty, rect == previous, cell.isHittable, cell.isEnabled,
+               rect.midY > picker.frame.maxY, !picker.progressIndicators.firstMatch.exists {
+                settled = true
+                break
+            }
+            previous = rect
+            Thread.sleep(forTimeInterval: 0.15)
+        } while ProcessInfo.processInfo.systemUptime < ready
+        XCTAssertTrue(settled, "The sample did not settle in Files", line: line)
+        cell.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+
+        // Single-file pickers may dismiss immediately. For multi-selection
+        // prefer an actionable Open in Files over a hidden first match.
+        let label = NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Open", "Open (")
+        func openButton() -> XCUIElement? {
+            for buttons in [picker.buttons, app.buttons] {
+                let matches = buttons.matching(label).allElementsBoundByIndex
+                if let button = matches.first(where: { $0.isEnabled && $0.isHittable }) {
+                    return button
+                }
+            }
+            return nil
+        }
         let deadline = Date().addingTimeInterval(65)
         var attempts = 0
         var confirmations = 0
         while Date() < deadline && !picker.waitForNonExistence(timeout: 1) {
             // Files can animate the first cell into place while the initial tap lands.
             // Never change a confirmed selection or handle a system alert here.
-            if attempts < 3, confirmations == 0, !(open.exists && open.isEnabled),
+            if attempts < 3, confirmations == 0, !app.buttons.matching(label).allElementsBoundByIndex.contains(where: { $0.isEnabled }),
                cell.exists, cell.isHittable, !cell.isSelected, !app.alerts.firstMatch.exists,
                !picker.progressIndicators.firstMatch.exists {
                 if attempts == 1 {
@@ -106,7 +129,7 @@ extension Calc84UITests {
             }
             // Retry a missed tap once, only if the same disposable file is
             // still in the picker and the Open button is still actionable.
-            if confirmations < 2, open.exists, open.isEnabled, open.isHittable,
+            if confirmations < 2, picker.exists, cell.exists, let open = openButton(),
                !app.alerts.firstMatch.exists,
                confirmations == 0 || (cell.exists && !picker.progressIndicators.firstMatch.exists) {
                 open.tap()
@@ -115,8 +138,12 @@ extension Calc84UITests {
             }
         }
         // The filename alone could also match a cell still visible in Files.
-        XCTAssertFalse(picker.exists, "Files still open for \(name) after \(confirmations) confirmations.\n\(app.debugDescription)")
-        XCTAssertTrue(destination.waitForExistence(timeout: 85), "Expected Calc84 to handle fixture \(name) after Files closed.\n\(app.debugDescription)")
+        if picker.exists {
+            let selected = cell.exists && cell.isSelected
+            print("QA_FILES line=\(line) selected=\(selected) confirmations=\(confirmations) alert=\(app.alerts.firstMatch.exists)")
+        }
+        XCTAssertFalse(picker.exists, "Files did not dismiss after sample selection", line: line)
+        XCTAssertTrue(destination.waitForExistence(timeout: 85), "Calc84 did not handle the selection", line: line)
     }
 
     func verifyNativeFilesImport() throws {
