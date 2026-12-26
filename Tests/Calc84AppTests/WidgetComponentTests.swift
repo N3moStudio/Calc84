@@ -20,7 +20,7 @@ final class WidgetComponentTests: XCTestCase {
         let ink = stride(from: 0, to: bytes.count, by: 4).filter { i in
             max(bytes[i], bytes[i + 1], bytes[i + 2]) > 64
         }
-        XCTAssertGreaterThan(ink.count, crop.width * crop.height / 25, "Blank activity mark")
+        XCTAssertGreaterThan(ink.count, crop.width * crop.height / 25, "Missing activity ink in the expected bounds")
         return bytes
     }
 
@@ -44,7 +44,7 @@ final class WidgetComponentTests: XCTestCase {
                 // Exercise the same full line and the individual compact/minimal
                 // components at their actual point sizes on a black test surface.
                 let content = VStack(spacing: 0) {
-                    ActivityLine(state: state, bundle: widget).padding(.vertical, 16)
+                    ActivityLine(state: state, bundle: widget, lockScreen: true).padding(.vertical, 16)
                     ActivityLine(state: state, bundle: widget).frame(width: 332).padding(.bottom, 6)
                     HStack(spacing: 8) {
                         ActivityMark(state: state, bundle: widget).frame(width: 17, height: 17)
@@ -65,9 +65,17 @@ final class WidgetComponentTests: XCTestCase {
                 attachment.lifetime = .keepAlways
                 add(attachment)
                 let height = image.size.height
+                XCTAssertGreaterThan(height, 160)
+                if kind == "answer" {
+                    // At the regular Lock Screen width, the short equation
+                    // extends at least 125 pt beyond its 64 pt left edge.
+                    // A line compressed to 70% ends before this window.
+                    _ = try self.pixels(pixels, rect: CGRect(x: 189, y: 43, width: 17, height: 32),
+                                        scale: renderer.scale)
+                }
                 let slots = [
-                    CGRect(x: 14, y: 16, width: 28, height: 42),
-                    CGRect(x: 46, y: 64, width: 28, height: height - 104),
+                    CGRect(x: 20, y: 18, width: 28, height: 56),
+                    CGRect(x: 46, y: 92, width: 28, height: height - 130),
                     CGRect(x: 14, y: height - 25, width: 17, height: 17),
                     CGRect(x: 365, y: height - 25, width: 17, height: 17)
                 ]

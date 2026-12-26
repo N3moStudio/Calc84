@@ -6,7 +6,7 @@ import WidgetKit
 struct CalculatorWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: CalculatorAttributes.self) { context in
-            ActivityLine(state: context.state).padding(.vertical, 16)
+            ActivityLine(state: context.state, lockScreen: true).padding(.vertical, 16)
                 .activityBackgroundTint(.black)
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in

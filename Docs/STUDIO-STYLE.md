@@ -64,6 +64,10 @@ The source is the Calc84 Elsepin Style package, adapted to build 37 at 6e432d283
 
 Use “saved” for an exported backup whose bytes were read back. Reserve a successful recovery check for an exact archive opened with its recovery key. A write committed at lock must mark the old copy out of date without restoring a private screen. Hide item-level tags and album membership summaries in covered selections. The recovery picker lists concealed items with neutral numbered labels and no source-derived search terms. These protections never change the stored album or tag data.
 
+## Live Activity sizing
+
+Use a 92 pt minimum black Lock Screen card at ordinary text sizes with room for a full-sized equation. The expanded region uses its own narrower layout. Let accessibility text wrap. The simulator captures the production lines and marks, while the phone controls placement.
+
 ## Privacy surfaces
 
 Keep the calculator canvas, text, keys, pressed state and History in the selected palette. Glacier and Alpine follow the system. Afterhours, Ion and Ember stay dark. Bloom, Porcelain, Blueprint, Sand and Petal stay light. Test mode persistence after a cold launch and compare the same expression in both orientations. Preserve the medium glass History sheet, Copy Equation and Copy Answer. Use primary text for both lines over tinted glass. Use it also for the duplicate count and instructions on the backup review bar. Reserve its height below the scrollable thumbnails at ordinary sizes so it cannot cover the final selection badge or source. At accessibility sizes and on short windows the action stays in the scrollable content. Keep expressions smaller than results. The calculator gear opens Appearance without exposing private settings.
