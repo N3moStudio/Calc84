@@ -7,6 +7,23 @@ import SwiftUI
 /// Dynamic Island or Lock Screen. The system's presentation needs a phone.
 @MainActor
 final class WidgetComponentTests: XCTestCase {
+    // Never accept a resource lookup alone. An Image can reserve space
+    // without drawing the PNG. Read the produced pixels in each mark slot.
+    private func pixels(_ image: CGImage, rect: CGRect, scale: CGFloat) throws -> Data {
+        let area = rect.applying(.init(scaleX: scale, y: scale)).integral
+        let crop = try XCTUnwrap(image.cropping(to: area))
+        let context = try XCTUnwrap(CGContext(data: nil, width: crop.width, height: crop.height,
+            bitsPerComponent: 8, bytesPerRow: crop.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(crop, in: CGRect(x: 0, y: 0, width: CGFloat(crop.width), height: CGFloat(crop.height)))
+        let bytes = Data(bytes: try XCTUnwrap(context.data), count: crop.width * crop.height * 4)
+        let ink = stride(from: 0, to: bytes.count, by: 4).filter { i in
+            max(bytes[i], bytes[i + 1], bytes[i + 2]) > 64
+        }
+        XCTAssertGreaterThan(ink.count, crop.width * crop.height / 25, "Blank activity mark")
+        return bytes
+    }
+
     func testEveryMarkWithEmptyCompletedAndLongAnswers() throws {
         typealias State = CalculatorAttributes.ContentState
         let plugins = try XCTUnwrap(Bundle.main.builtInPlugInsURL)
@@ -16,6 +33,7 @@ final class WidgetComponentTests: XCTestCase {
         let states: [(String, State.Calculation?)] = [("empty", nil), ("answer", short), ("long", long)]
         let names = ["division", "folded", "keys", "equals", "bars", "split", "classic"]
         XCTAssertEqual(names.count, HomeIcon.allCases.count)
+        var seen = [String: Set<Data>]()
         for (name, icon) in zip(names, HomeIcon.allCases) {
             XCTAssertNotNil(UIImage(named: icon.rawValue, in: widget, compatibleWith: nil))
             for (kind, math) in states {
@@ -44,7 +62,34 @@ final class WidgetComponentTests: XCTestCase {
                 attachment.name = "review-activity-" + name + "-" + kind
                 attachment.lifetime = .keepAlways
                 add(attachment)
+                let height = image.size.height
+                let slots = [
+                    CGRect(x: 14, y: 16, width: 28, height: 42),
+                    CGRect(x: 46, y: 64, width: 28, height: height - 104),
+                    CGRect(x: 14, y: height - 25, width: 17, height: 17),
+                    CGRect(x: 365, y: height - 25, width: 17, height: 17)
+                ]
+                for (slot, rect) in slots.enumerated() {
+                    let data = try self.pixels(pixels, rect: rect, scale: renderer.scale)
+                    let key = kind + String(slot)
+                    XCTAssertTrue(seen[key, default: []].insert(data).inserted, "Repeated mark in " + key)
+                }
             }
+        }
+        for (kind, math) in [("empty", Optional<State.Calculation>.none), ("long", Optional(long))] {
+            let state = State(mark: HomeIcon.division.rawValue, calculation: math)
+            let line = ActivityLine(state: state, bundle: widget).frame(width: 332)
+                .padding(.vertical, 16).background(Color.black).environment(\.colorScheme, .dark)
+            let large = ImageRenderer(content: line.environment(\.dynamicTypeSize, .accessibility2))
+            let regular = ImageRenderer(content: line.environment(\.dynamicTypeSize, .large))
+            large.scale = UIScreen.main.scale
+            let image = try XCTUnwrap(large.uiImage)
+            let normal = try XCTUnwrap(regular.uiImage)
+            XCTAssertGreaterThan(image.size.height, normal.size.height)
+            let attachment = XCTAttachment(image: image, quality: .original)
+            attachment.name = "review-activity-type-" + kind
+            attachment.lifetime = .keepAlways
+            add(attachment)
         }
     }
 }

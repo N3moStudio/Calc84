@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 #if CALC84_WIDGET_VIEWS_TEST
 @testable import Calc84
 #endif
@@ -6,13 +7,25 @@ import SwiftUI
 struct ActivityMark: View {
     let state: CalculatorAttributes.ContentState
     var bundle: Bundle = .main
+    // These are standalone transparent PNGs in the extension, separate
+    // from the application's Home Screen asset catalog. Decode the chosen
+    // file before SwiftUI archives the view for the system renderer.
+    private var artwork: UIImage? {
+        let file = bundle.url(forResource: state.mark, withExtension: "png")
+            ?? bundle.url(forResource: "Division", withExtension: "png")
+        return file.flatMap { UIImage(contentsOfFile: $0.path) }
+    }
+
     var body: some View {
-        Image(state.mark, bundle: bundle).renderingMode(.original).resizable().scaledToFit()
-            .accessibilityHidden(true)
+        if let artwork {
+            Image(uiImage: artwork).renderingMode(.original).resizable().scaledToFit()
+                .accessibilityHidden(true)
+        }
     }
 }
 
 struct ActivityLine: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let state: CalculatorAttributes.ContentState
     var bundle: Bundle = .main
     var body: some View {
@@ -23,10 +36,11 @@ struct ActivityLine: View {
                     .foregroundStyle(Color(red: 0.83, green: 0.81, blue: 0.95))
                 if let math = state.calculation {
                     (Text(verbatim: math.equation + " = ") + Text(verbatim: math.answer).bold())
-                        .font(.title3).minimumScaleFactor(0.7)
+                        .font(.title3.weight(.medium)).minimumScaleFactor(0.7)
                 } else {
                     Text(verbatim: CalculatorAttributes.ContentState.emptyLine).font(.subheadline.weight(.medium))
-                        .minimumScaleFactor(0.8)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                        .minimumScaleFactor(0.75)
                 }
             }
             Spacer(minLength: 2)
@@ -43,7 +57,8 @@ struct CompactActivityResult: View {
     var body: some View {
         if let answer = state.compact {
             ViewThatFits(in: .horizontal) {
-                Text(verbatim: answer).font(.subheadline.weight(.semibold)).fixedSize()
+                Text(verbatim: answer).font(.subheadline.weight(.semibold)).fontDesign(.rounded)
+                    .foregroundStyle(Color(red: 0.89, green: 0.86, blue: 1)).fixedSize()
                 Color.clear.frame(width: 0)
             }
         }

@@ -122,7 +122,7 @@ DIRECTORY_SCREENS = ['folder', 'reminders', 'help', 'copies', 'access', 'replace
                      'privacy-guide', 'notices', 'indexing', 'largest-items', 'optimizer']
 COMPONENTS = ['activity-' + mark + '-' + state
               for mark in ('division', 'folded', 'keys', 'equals', 'bars', 'split', 'classic')
-              for state in ('empty', 'answer', 'long')] + [
+              for state in ('empty', 'answer', 'long')] + ['activity-type-empty', 'activity-type-long'] + [
     'consent-' + kind + '-' + size for kind in ('photo', 'video') for size in ('standard', 'accessibility')]
 WALK_METHODS = {f'{UI}/{UI}/{method}' for method in WALKS}
 WALK_SCREENS = {state for _, names in WALKS.values() for state in names}
@@ -564,6 +564,7 @@ class Review:
         try:
             components_result = self.xcode('components', components)
             self.record_extra('components', components_result, COMPONENTS)
+            validate_components(self.report)
         except GROUP_ERRORS:
             component_error = True
             print('Component review failed. Continuing independent media and recovery checks.', flush=True)
@@ -576,6 +577,15 @@ class Review:
         self.report['loopback'] = True
         self.report['passed'].append(PROBE)
         require(not component_error, 'Component review failed')
+
+    def activity(self):
+        tests = {m for m in expected(APP) if any('/' + suite + '/' in m for suite in
+                 ('ActivityPrivacyTests', 'WidgetComponentTests', 'ConsentLayoutTests'))}
+        require(len(tests) == 4, 'Missing activity or consent coverage')
+        result = self.xcode('components', tests)
+        self.record_extra('components', result, COMPONENTS)
+        validate_components(self.report)
+        verify_screens(OUT / 'screens', self.report)
 
     def walkthrough(self):
         failed = self.independent_ui(setup_cases(self.phase))
@@ -671,14 +681,22 @@ def check_rotation(data):
             'Missing focused calculator images')
 
 
+def validate_components(data):
+    images = data.get('extraScreens', {}).get('components', {})
+    require(set(images) == {'review-' + state for state in COMPONENTS}, 'Incomplete component captures')
+    for state in ('answer', 'empty', 'long'):
+        marks = {v for k, v in images.items() if k.startswith('review-activity-')
+                 and not k.startswith('review-activity-type-') and k.endswith('-' + state)}
+        require(len(marks) == 7, 'Indistinguishable activity marks in ' + state)
+
+
 def validate_candidate_phase(data, phase):
     runtime = '26-5' if phase == 'devices' else '26-2'
     require(data['runtime'] == 'com.apple.CoreSimulator.SimRuntime.iOS-' + runtime and
             data.get('activityExtension') is True and data['runs'], 'Wrong runtime, missing widget or empty phase')
     require(data.get('defaultDevice') == PHONE, 'Wrong candidate simulator')
     if phase == 'media':
-        require(set(data.get('extraScreens', {}).get('components', {})) == {'review-' + state for state in COMPONENTS},
-                'Incomplete component captures')
+        validate_components(data)
     if phase == 'walkthrough':
         require(set(data['passed']) == WALK_METHODS, 'Incorrect walkthrough scope')
         for method, (group, states) in WALKS.items():
@@ -764,7 +782,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()

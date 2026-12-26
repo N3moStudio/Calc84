@@ -178,11 +178,15 @@ class ReviewTests(unittest.TestCase):
         from review_native import COMPONENTS, DIRECTORY_SCREENS, validate_candidate_phase
         data = dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-2', defaultDevice='iPhone 17 Pro Max',
                     activityExtension=True, reduceTransparency='enabled', extraScreens={}, runs={'suite': 1})
-        for phase, group, states, count in [('media', 'components', COMPONENTS, 25),
+        for phase, group, states, count in [('media', 'components', COMPONENTS, 27),
                                              ('setup', 'settings', DIRECTORY_SCREENS, 18)]:
             self.assertEqual(len(set(states)), count)
-            data['extraScreens'][group] = {'review-' + s: 'a' * 64 for s in states}
+            data['extraScreens'][group] = {'review-' + s: f'{i:064x}' for i, s in enumerate(states)}
             validate_candidate_phase(data, phase)
+            if phase == 'media':
+                repeated = {key: 'a' * 64 for key in data['extraScreens'][group]}
+                with self.assertRaisesRegex(ValueError, 'Indistinguishable'):
+                    validate_candidate_phase(dict(data, extraScreens={group: repeated}), phase)
             data['extraScreens'][group].popitem()
             with self.assertRaisesRegex(ValueError, 'Incomplete'):
                 validate_candidate_phase(data, phase)
