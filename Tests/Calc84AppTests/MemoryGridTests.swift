@@ -105,6 +105,7 @@ final class MemoryGridTests: XCTestCase {
         let months = try XCTUnwrap(years.values.first)
         XCTAssertEqual(months.map(\.id), groups.suffix(2).map(\.id))
         XCTAssertEqual(months.map(\.count), [1, 1])
+        XCTAssertEqual(months.map(\.countLabel), ["1 item", "\(1.formatted()) visible"])
         XCTAssertTrue(LibraryMonthPicker.monthsByYear(sections([covered, hiddenYear]), calendar: calendar).isEmpty)
         XCTAssertNil(LibraryOverviewMonth(try XCTUnwrap(groups.first)))
         let mixed = try XCTUnwrap(groups.last)

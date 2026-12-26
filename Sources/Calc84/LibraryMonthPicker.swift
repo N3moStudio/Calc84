@@ -13,6 +13,7 @@ struct LibraryOverviewMonth: Identifiable {
     let id: String
     let date: Date
     let count: Int
+    let countLabel: String
 
     init?(_ section: LibrarySection) {
         let visible = section.items.reduce(into: 0) { if !$1.isPreviewHidden { $0 += 1 } }
@@ -20,6 +21,11 @@ struct LibraryOverviewMonth: Identifiable {
         id = section.id
         date = section.date
         count = visible
+        if visible < section.items.count {
+            countLabel = "\(visible.formatted()) visible"
+        } else {
+            countLabel = visible == 1 ? "1 item" : "\(visible.formatted()) items"
+        }
     }
 
     // Called while scrolling. Look at just the leading cell, even in a mixed month.
@@ -74,7 +80,7 @@ struct LibraryMonthPicker: View {
                                     .background(Calc84Palette.color(.accent).opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
                                 }.buttonStyle(.plain)
                                     .accessibilityLabel(section.date.formatted(.dateTime.month(.wide).year()))
-                                    .accessibilityValue(section.count == 1 ? "1 item" : "\(section.count.formatted()) items")
+                                    .accessibilityValue(section.countLabel)
                             }
                         }
                     }

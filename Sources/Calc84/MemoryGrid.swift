@@ -152,6 +152,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     func clearImages() {
         dragSelection?.cancel()
         hideMonth?.cancel(); month.alpha = 0
+        month.text = nil; scrubber.accessibilityValue = nil
         grid.layer.removeAllAnimations(); grid.alpha = 1
         images.removeAllObjects()
         for cell in grid.visibleCells.compactMap({ $0 as? MemoryCell }) { cell.clear() }
@@ -347,7 +348,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         guard model.sections.indices.contains(path.section) else { return }
         let summary = LibraryOverviewMonth(model.sections[path.section])
         let format: Date.FormatStyle = model.grouping == "Years" ? .dateTime.year() : model.grouping == "Days" ? .dateTime.month(.wide).day().year() : .dateTime.month(.wide).year()
-        header.configure(summary?.date.formatted(format) ?? "Hidden", count: summary?.count, style: model.style, theme: model.theme)
+        header.configure(summary?.date.formatted(format) ?? "Hidden", count: summary?.countLabel, style: model.style, theme: model.theme)
     }
     func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         (cell as? MemoryCell)?.clear()
@@ -363,7 +364,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) { if !decelerate { scheduleHide() } }
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { scheduleHide() }
     private func updateDate(show: Bool) {
-        guard isViewLoaded else { return }
+        guard isViewLoaded, restoredVisibility else { return }
         let fraction = LibraryScrollPosition.fraction(offset: Double(grid.contentOffset.y), content: Double(grid.contentSize.height), viewport: Double(grid.bounds.height))
         scrubber.fraction = fraction
         scrubber.isHidden = model.selecting || model.sections.isEmpty || grid.contentSize.height <= grid.bounds.height
@@ -496,13 +497,12 @@ private final class MonthHeader: UICollectionReusableView {
         isAccessibilityElement = true; accessibilityTraits = [.header]
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    func configure(_ value: String, count: Int?, style: GalleryStyle, theme: Calc84Theme) {
-        let summary = count.map { $0 == 1 ? "1 item" : "\($0.formatted()) items" }
+    func configure(_ value: String, count: String?, style: GalleryStyle, theme: Calc84Theme) {
         backgroundColor = Calc84Palette.ui(.canvas, theme: theme)
         title.textColor = Calc84Palette.ui(.text, theme: theme)
         self.count.textColor = Calc84Palette.ui(.muted, theme: theme)
-        title.text = value; self.count.text = summary
-        accessibilityLabel = summary.map { "\(value), \($0)" } ?? value
+        title.text = value; self.count.text = count
+        accessibilityLabel = count.map { "\(value), \($0)" } ?? value
         inset = style.inset > 0 ? 0 : 16
         let size: CGFloat = style == .timeline ? 21 : style == .contactSheet ? 14 : 16
         title.font = UIFontMetrics(forTextStyle: .headline).scaledFont(for: .systemFont(ofSize: size, weight: .semibold))
