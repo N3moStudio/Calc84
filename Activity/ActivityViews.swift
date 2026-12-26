@@ -43,8 +43,8 @@ struct ActivityLine: View {
                         .minimumScaleFactor(0.75)
                 }
             }
-            Spacer(minLength: 2)
-            Image(systemName: "chevron.right").font(.caption.bold()).accessibilityHidden(true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "chevron.right").font(.caption.bold()).fixedSize().accessibilityHidden(true)
         }
         .fontDesign(.rounded).foregroundStyle(.white).padding(.horizontal, 14)
         .frame(maxWidth: .infinity, alignment: .leading).background(Color.black)
