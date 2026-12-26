@@ -13,12 +13,13 @@ jobs:
     if: >-
       github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' &&
       github.ref == 'refs/heads/codex/calc84-finish-41' &&
-      contains(fromJSON('["QA backup routes","QA accessible calculator readout","QA setup and accessibility","QA iOS 26.5 edits","QA album and search","QA library and privacy","QA calculator rotation and History","QA viewer and consent","QA activity marks","QA backup and privacy","QA library journeys"]'), github.event.head_commit.message)
+      contains(fromJSON('["QA interface sizes","QA backup routes","QA accessible calculator readout","QA setup and accessibility","QA iOS 26.5 edits","QA album and search","QA library and privacy","QA calculator rotation and History","QA viewer and consent","QA activity marks","QA backup and privacy","QA library journeys"]'), github.event.head_commit.message)
     strategy:
       fail-fast: false
       matrix:
         phase: >-
           ${{ fromJSON('{
+            "QA interface sizes": ["sizing"],
             "QA backup routes": ["backups"],
             "QA accessible calculator readout": ["readout"],
             "QA setup and accessibility": ["setup"],
@@ -32,7 +33,7 @@ jobs:
             "QA calculator rotation and History": ["rotation"]
           }')[github.event.head_commit.message] }}
     name: iPhone 17 Pro Max · ${{ matrix.phase }}
-    runs-on: ${{ contains(fromJSON('["journey","privacy","devices","setup","backups","walkthrough"]'), matrix.phase) && 'macos-26' || 'macos-15' }}
+    runs-on: ${{ contains(fromJSON('["sizing","journey","privacy","devices","setup","backups","walkthrough"]'), matrix.phase) && 'macos-26' || 'macos-15' }}
     timeout-minutes: 110
     env:
       CHECKS: ${{ matrix.phase }}
@@ -51,6 +52,9 @@ jobs:
           brew install xcodegen
           python3 Scripts/prepare_mega.py --simulator
           python3 Scripts/prepare_simulator.py
+      - name: Verify the native size slider, theme persistence and accessibility layout
+        if: env.CHECKS == 'sizing'
+        run: python3 -u Scripts/review_native.py --phase sizing
       - name: Check backup resume, import controls, Library return and document privacy
         if: env.CHECKS == 'backups'
         run: python3 -u Scripts/review_native.py --phase backups
