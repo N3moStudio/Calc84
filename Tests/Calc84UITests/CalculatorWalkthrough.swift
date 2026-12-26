@@ -17,6 +17,10 @@ extension Calc84UITests {
             XCTAssertTrue(settings.waitForExistence(timeout: 8))
             XCTAssertTrue(card.waitForExistence(timeout: 8))
             XCTAssertTrue(card.isHittable)
+            let top = settings.frame.minY / app.frame.height
+            XCTAssertTrue((0.42...0.58).contains(top), "Calculator Settings should open at half height")
+            XCTAssertTrue(app.switches["Scientific buttons"].firstMatch.isHittable)
+            XCTAssertTrue(app.switches["Use degrees"].firstMatch.isHittable)
             XCTAssertFalse(app.buttons["privacy.replaceKey"].exists)
             XCTAssertFalse(app.buttons["Backups"].exists)
         }
@@ -24,7 +28,9 @@ extension Calc84UITests {
             card.tap()
             XCTAssertTrue(appearance.waitForExistence(timeout: 8))
             XCTAssertTrue(app.sliders["appearance.interfaceScale"].waitForExistence(timeout: 8))
-            return scrollToTheme("Afterhours")
+            let tile = scrollToTheme("Afterhours")
+            XCTAssertLessThan(appearance.frame.minY, app.frame.height * 0.25)
+            return tile
         }
         func leaveAppearance() {
             back()
@@ -106,6 +112,20 @@ extension Calc84UITests {
         tap("Done")
         XCTAssertTrue(history.waitForNonExistence(timeout: 6))
         tap("Calculator mode")
+        let basic = app.buttons["Basic Calculator"].firstMatch
+        XCTAssertTrue(basic.waitForExistence(timeout: 5))
+        XCTAssertTrue(basic.isSelected)
+        XCTAssertTrue(app.buttons["Scientific Calculator"].isHittable)
+        XCTAssertTrue(app.buttons["Use Radians"].isHittable)
+        try captureCalculator("walk-calculator-menu")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.36)).tap()
+        XCTAssertTrue(basic.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(display.value as? String, "164")
+        tap("Calculator mode")
+        tap("Use Radians")
+        tap("Calculator mode")
+        tap("Use Degrees")
+        tap("Calculator mode")
         tap("Scientific Calculator")
         XCTAssertTrue(scientific.waitForExistence(timeout: 8))
         XCTAssertTrue(scientific.isHittable && app.buttons["Equals"].isHittable)
@@ -147,5 +167,17 @@ extension Calc84UITests {
         XCTAssertTrue(scientific.waitForNonExistence(timeout: 8))
         XCTAssertEqual(display.value as? String, "0")
         XCTAssertEqual(basicFrames(), original)
+        enter("100")
+        tap("Divide")
+        XCTAssertEqual(display.value as? String, "100÷")
+        try captureCalculator("walk-calculator-input")
+        openSettings()
+        try captureCalculator("walk-calculator-sheet")
+        tap("Done")
+        XCTAssertTrue(settings.waitForNonExistence(timeout: 8))
+        XCTAssertEqual(display.value as? String, "100÷")
+        tap("4")
+        tap("Equals")
+        XCTAssertEqual(display.value as? String, "25")
     }
 }

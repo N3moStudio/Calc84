@@ -157,7 +157,7 @@ class ReviewTests(unittest.TestCase):
         import copy
         import re
         from review_native import WALKS, WALK_METHODS, WALK_SCREENS, validate_candidate_phase
-        self.assertEqual((len(WALK_METHODS), len(WALK_SCREENS)), (3, 19))
+        self.assertEqual((len(WALK_METHODS), len(WALK_SCREENS)), (3, 22))
         report = dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-2', defaultDevice='iPhone 17 Pro Max',
                       runs={}, extraScreens={}, display={}, passed=sorted(WALK_METHODS), activityExtension=True)
         for method, (group, states) in WALKS.items():

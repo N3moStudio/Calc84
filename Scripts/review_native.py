@@ -135,7 +135,8 @@ STUDIO_SCREENS = ['size-ultra', 'size-extra-compact', 'size-compact', 'size-smal
 WALKS = {
     'testWalkthroughCalculatorThemeEditingAndReturn': ('walk-calculator', [
         'walk-calculator-settings', 'walk-calculator-theme', 'walk-calculator-result',
-        'walk-calculator-history', 'walk-calculator-scientific', 'walk-calculator-return']),
+        'walk-calculator-history', 'walk-calculator-scientific', 'walk-calculator-return',
+        'walk-calculator-menu', 'walk-calculator-input', 'walk-calculator-sheet']),
     'testMediaWalkthrough': ('walk-media', [
         'walk-library', 'walk-selection', 'walk-album-editor', 'walk-albums', 'walk-album-options', 'walk-album-grid',
         'walk-search-empty', 'walk-search-results', 'walk-viewer']),
@@ -778,6 +779,29 @@ class Review:
         require(not failed, 'Failed checks ' + ', '.join(failed))
         verify_screens(OUT / 'screens', self.report)
 
+    def keypad(self):
+        # One current-phone session plus an isolated theme and menu journey.
+        methods = {UI + '/' + UI + '/' + name for name in (
+            'testCalculatorBasicAndScientificKeySizes',
+            'testCalculatorAcceptsOffCenterAndRapidKeypadTaps',
+            'testCalculatorChainsAcrossRotation',
+            'testCalculatorScientificFunctionsAndLandscape',
+            'testCalculatorCorrectsTheMiddleOfAnEntryAndRecallsTheLongResultAtLargeText',
+            'testCalculatorDoubleTapKeepsNativeSelectionForKeypadReplacement',
+            'testCalculatorEqualsDistinguishesEvaluationFromFreshSetup')}
+        walk = UI + '/' + UI + '/testWalkthroughCalculatorThemeEditingAndReturn'
+        require(methods | {walk} <= expected(UI), 'Missing keypad checks')
+        failed = []
+        try:
+            result = self.xcode('phone', methods)
+            self.record_extra('calculator-phone', result, DEVICE_SCREENS)
+        except GROUP_ERRORS:
+            failed.append('phone')
+        simctl('shutdown', self.device)
+        failed.extend(self.independent_ui({walk}))
+        require(not failed and set(self.report['passed']) == methods | {walk}, 'Incomplete keypad checks')
+        verify_screens(OUT / 'screens', self.report)
+
     def rotation(self):
         require(ROTATION_METHODS <= expected(UI), 'Missing focused calculator tests')
         result = self.xcode('rotation', ROTATION_METHODS)
@@ -960,7 +984,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()

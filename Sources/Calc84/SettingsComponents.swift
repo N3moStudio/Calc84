@@ -52,11 +52,12 @@ struct SettingsRow: View {
 }
 
 struct AppearanceSettingsCard: View {
+    var onOpen: () -> Void = {}
     @Environment(\.calc84Theme) private var theme
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.studioSize) private var scale
     var body: some View {
-        NavigationLink { AppearanceSettingsView() } label: {
+        NavigationLink { AppearanceSettingsView().onAppear(perform: onOpen) } label: {
             HStack(spacing: 15) {
                 if !size.isAccessibilitySize {
                     Calc84Artwork().frame(width: 62, height: 62).accessibilityHidden(true)

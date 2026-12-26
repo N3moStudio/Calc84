@@ -48,6 +48,13 @@ private struct HistorySurface: ViewModifier {
     }
 }
 
+private struct ModeAnchor: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
 struct CalculatorView: View {
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.scenePhase) private var scenePhase
@@ -76,6 +83,9 @@ struct CalculatorView: View {
     @State private var copyMessage = ""
     @State private var historyHeight: PresentationDetent = .medium
     @State private var showingSettings = false
+    @State private var settingsHeight: PresentationDetent = .medium
+    @State private var showingMode = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var history: [CalculationRecord] = []
     @AppStorage(EmergencyAccess.enabledKey) private var doubleEquals = false
     @State private var pair = EqualsPair()
@@ -114,9 +124,18 @@ struct CalculatorView: View {
             }.foregroundStyle(ink)
                 .tint(ink)
                 .background { canvas.ignoresSafeArea() }
+                .allowsHitTesting(!showingMode)
+                .accessibilityHidden(showingMode)
+                .overlayPreferenceValue(ModeAnchor.self) { anchor in
+                    if let anchor {
+                        GeometryReader { proxy in
+                            modeOverlay(source: proxy[anchor], available: proxy.size)
+                        }.allowsHitTesting(showingMode)
+                    }
+                }
         }
             .background {
-                if !access && !showingSettings && !showingHistory {
+                if !access && !showingSettings && !showingHistory && !showingMode {
                     Button(action: { press("=") }) { Color.clear }
                         .keyboardShortcut("=", modifiers: [])
                         .frame(width: 0, height: 0).clipped().opacity(0).accessibilityHidden(true)
@@ -125,16 +144,19 @@ struct CalculatorView: View {
             .sheet(isPresented: $showingSettings) {
                 NavigationStack {
                     ThemedForm {
-                        Section { AppearanceSettingsCard() }
+                        Section { AppearanceSettingsCard(onOpen: { settingsHeight = .large }) }
                         Section("Calculator") {
                             Toggle("Scientific buttons", isOn: $scientific)
                             Toggle("Use degrees", isOn: $degrees)
                         }
                         Section { LabeledContent(AppBrand.name, value: AppBrand.version) }
                     }.contentMargins(.top, 16, for: .scrollContent)
+                        .onAppear { settingsHeight = textSize.isAccessibilitySize ? .large : .medium }
                         .navigationTitle("Calculator Settings").navigationBarTitleDisplayMode(.inline)
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingSettings = false } } }
                 }.tint(Calc84Palette.color(.accent, theme: theme))
+                    .presentationDetents([.medium, .large], selection: $settingsHeight)
+                    .presentationDragIndicator(.visible)
             }
             .sheet(isPresented: $showingHistory) {
                 historySheet
@@ -172,6 +194,7 @@ struct CalculatorView: View {
                     presentedGeneration = nil
                     access = false
                     showingHistory = false
+                    showingMode = false
                     if !inPublicSettings { showingSettings = false }
                     expression = ""; result = "0"; didEvaluate = false; directCodeEntry = true
                     concealedResult = false; calculationError = nil; history = []; entrySelection = nil
@@ -183,8 +206,11 @@ struct CalculatorView: View {
             }
     }
 
-    private var calculatorToolbar: some View {
-        Calc84GlassGroup {
+    private func calculatorToolbar(width: CGFloat) -> some View {
+        // Reserve room beside the gear only while the panel is expanded.
+        // In a narrow landscape toolbar it opens below the buttons instead.
+        let expandedWidth = modePanelWidth(for: width) ?? 44
+        return Calc84GlassGroup {
             HStack(spacing: 8) {
                 toolbarButton("History", symbol: "list.bullet") {
                     finishPair()
@@ -192,10 +218,15 @@ struct CalculatorView: View {
                     showingHistory = true
                 }
                 Spacer(minLength: 2)
-                toolbarButton("Settings", symbol: "gearshape") { finishPair(); showingSettings = true }
-                Menu {
-                    Button(scientific ? "Basic Calculator" : "Scientific Calculator") { unlockRequest = nil; finishPair(); scientific.toggle() }
-                    Button(degrees ? "Use Radians" : "Use Degrees") { unlockRequest = nil; finishPair(); degrees.toggle() }
+                toolbarButton("Settings", symbol: "gearshape") {
+                    finishPair()
+                    settingsHeight = textSize.isAccessibilitySize ? .large : .medium
+                    showingSettings = true
+                }
+                Button {
+                    unlockRequest = nil
+                    finishPair()
+                    setModeMenu(true)
                 } label: {
                     VStack(spacing: 1.5) {
                         RoundedRectangle(cornerRadius: 0.8).frame(width: 10, height: 4)
@@ -212,9 +243,82 @@ struct CalculatorView: View {
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
                     .modifier(CalculatorToolbarSurface(ink: ink, fill: functionFill))
-                }.accessibilityLabel("Calculator mode")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Calculator mode")
+                .accessibilityValue(scientific ? "Scientific" : "Basic")
+                .opacity(showingMode ? 0 : 1)
+                .frame(width: showingMode ? expandedWidth : 44, alignment: .trailing)
             }.font(.system(size: 20, weight: .regular))
+        }.frame(width: width)
+            .anchorPreference(key: ModeAnchor.self, value: .bounds) { $0 }
+    }
+
+    private func modePanelWidth(for toolbar: CGFloat) -> CGFloat? {
+        toolbar >= 302 && !textSize.isAccessibilitySize ? min(224, toolbar - 106) : nil
+    }
+
+    private func setModeMenu(_ open: Bool) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.88)) {
+            showingMode = open
         }
+    }
+
+    private func modeRow(_ title: LocalizedStringKey, label: LocalizedStringKey,
+                         selected: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            setModeMenu(false)
+            action()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark").font(.body.weight(.semibold))
+                    .foregroundStyle(operatorFill).opacity(selected ? 1 : 0).frame(width: 20)
+                    .accessibilityHidden(true)
+                Text(title).fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 7)
+            .frame(minHeight: 48).contentShape(Rectangle())
+        }
+        .buttonStyle(CalcKeyStyle())
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func modeOverlay(source: CGRect, available: CGSize) -> some View {
+        let inlineWidth = modePanelWidth(for: source.width)
+        let width = inlineWidth ?? min(textSize.isAccessibilitySize ? 360 : 224, available.width - 16)
+        let x = min(max(8, source.maxX - width), available.width - width - 8)
+        let y = max(0, inlineWidth != nil ? source.minY : source.maxY + 8)
+        let rows = VStack(spacing: 0) {
+            modeRow("Basic", label: "Basic Calculator", selected: !scientific) { scientific = false }
+            modeRow("Scientific", label: "Scientific Calculator", selected: scientific) { scientific = true }
+            Divider().padding(.horizontal, 14)
+            modeRow(degrees ? "Use Radians" : "Use Degrees",
+                    label: degrees ? "Use Radians" : "Use Degrees", selected: false) { degrees.toggle() }
+        }.padding(.vertical, 6).foregroundStyle(ink).font(.body)
+        return ZStack(alignment: .topLeading) {
+            if showingMode {
+                Button { setModeMenu(false) } label: {
+                    Color.clear.contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close calculator menu")
+                .accessibilitySortPriority(-1)
+                .keyboardShortcut(.cancelAction)
+                ViewThatFits(in: .vertical) {
+                    rows.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { rows }.scrollBounceBehavior(.basedOnSize)
+                }
+                .frame(width: width)
+                .modifier(Calc84Glass(tint: .clear, shape: RoundedRectangle(cornerRadius: 27), interactive: false))
+                .frame(maxHeight: max(44, available.height - y - 8), alignment: .top)
+                .padding(.leading, x).padding(.top, y)
+                .transition(.scale(scale: 0.16, anchor: .topTrailing).combined(with: .opacity))
+            }
+        }
+        .accessibilityAction(.escape) { setModeMenu(false) }
     }
 
     private func scientificKeys(width: CGFloat, height: CGFloat, spacing: CGFloat) -> some View {
@@ -246,20 +350,19 @@ struct CalculatorView: View {
         let basic = BasicKeypadLayout(available: size)
         let width = scientific ? toolbarWidth : basic.width
         let spacing: CGFloat = scientific ? (compact ? 5 : 8) : basic.gap
-        let side = (width - 3 * spacing) / 4
-        let height = scientific ? max(44, min(54, floor(width * 0.132), floor((size.height - 215) / 10))) : side
+        let height = scientific ? max(44, min(54, floor(width * 0.132), floor((size.height - 215) / 10))) : basic.keyHeight
         let bottom = scientific ? min(40, max(8, (size.height - 620) * 0.28))
-                                : min(70, max(8, (size.height - 600) * 0.4))
+                                : basic.bottomInset
         let panel = VStack(spacing: 0) {
-            calculatorToolbar.frame(width: toolbarWidth).padding(.top, compact ? 2 : 6)
+            calculatorToolbar(width: toolbarWidth).padding(.top, compact ? 2 : 6)
             Spacer(minLength: compact ? 2 : 8)
-            calculatorDisplay(width: width, compact: compact, landscape: false)
-                .padding(.bottom, compact ? 5 : (scientific ? 10 : 19))
+            calculatorDisplay(width: width, compact: compact, landscape: false, basicSize: basic.resultSize)
+                .padding(.bottom, compact ? 5 : 10)
             if scientific {
                 scientificKeys(width: width, height: height, spacing: spacing).padding(.bottom, spacing)
             }
             numberPad(width: width, height: height, spacing: spacing).padding(.bottom, bottom)
-        }.frame(width: toolbarWidth)
+        }.frame(width: max(width, toolbarWidth))
             .frame(minHeight: size.height, alignment: .bottom).frame(maxWidth: .infinity)
         return ViewThatFits(in: .vertical) {
             panel.fixedSize(horizontal: false, vertical: true)
@@ -276,7 +379,7 @@ struct CalculatorView: View {
             let top = size.height - 5 * height - 4 * gap - 14
             VStack(spacing: 6) {
                 HStack(spacing: 12) {
-                    calculatorToolbar.frame(width: 158)
+                    calculatorToolbar(width: 158)
                     calculatorDisplay(width: width - 170, compact: top < 90, landscape: true)
                 }.frame(height: top)
                 HStack(spacing: gap) {
@@ -292,7 +395,7 @@ struct CalculatorView: View {
             HStack(spacing: 24) {
                 ScrollView {
                     VStack(spacing: 0) {
-                        calculatorToolbar.padding(.top, 6)
+                        calculatorToolbar(width: columnWidth).padding(.top, 6)
                         Spacer(minLength: 12)
                         calculatorDisplay(width: columnWidth, compact: false, landscape: false).padding(.bottom, 10)
                     }
@@ -452,12 +555,12 @@ struct CalculatorView: View {
             .accessibilityLabel(concealReadout ? Text("Number entered") : Text(verbatim: value))
     }
 
-    private func calculatorDisplay(width: CGFloat, compact: Bool, landscape: Bool) -> some View {
+    private func calculatorDisplay(width: CGFloat, compact: Bool, landscape: Bool, basicSize: CGFloat = 50) -> some View {
         let previous = (didEvaluate || calculationError != nil) && expression != displayValue ? expression : ""
-        let typeSize: CGFloat = scientific ? (compact ? 42 : 48) : 50
+        let typeSize: CGFloat = scientific ? (compact ? 42 : 48) : basicSize
         let readout = landscape ? (compact ? CGFloat(34) : 48) : textSize.isAccessibilitySize ? scaledDisplaySize : typeSize
         let small = landscape ? CGFloat(27) : min(readout, max(34, scaledDisplaySize * 34 / 52))
-        let subSize: CGFloat = landscape ? 16 : scientific ? (compact ? 18 : 22) : 21
+        let subSize: CGFloat = landscape ? 16 : scientific ? (compact ? 18 : 22) : max(21, basicSize * 0.39)
         return VStack(alignment: .trailing, spacing: landscape || compact ? 2 : 5) {
             if !previous.isEmpty && !(landscape && compact) {
                 ScrollView(.horizontal) {
@@ -588,7 +691,8 @@ struct CalculatorView: View {
     private func keyLabel(_ value: String, side: CGFloat, height: CGFloat) -> some View {
         let symbol = ["÷": "divide", "×": "multiply", "−": "minus", "+": "plus", "=": "equal",
                       "⌫": "delete.left", "+/−": "plus.forwardslash.minus", "%": "percent"][value]
-        let size = scientific ? min(40, height * 0.43, side * 0.44) : min(25, height * 0.43)
+        let size = scientific ? min(40, height * 0.43, side * 0.44)
+            : min(side > height ? 38 : 25, height * 0.43)
         return Group {
             if let symbol {
                 Image(systemName: symbol)

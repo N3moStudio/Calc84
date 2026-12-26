@@ -75,16 +75,22 @@ extension Calc84UITests {
         let clear = app.buttons["Clear all"].firstMatch
         XCTAssertTrue(one.waitForExistence(timeout: 12))
         let basic = one.frame
-        XCTAssertEqual(basic.width, basic.height, accuracy: 1)
-        XCTAssertGreaterThanOrEqual(basic.width, 43.9)
+        XCTAssertGreaterThanOrEqual(min(basic.width, basic.height), 43.9)
+        XCTAssertLessThanOrEqual(basic.width / basic.height, 1.09)
         if abs(app.frame.width - 402) <= 1 || abs(app.frame.width - 440) <= 1 {
-            XCTAssertEqual(basic.width, 64, accuracy: 1)
-            XCTAssertEqual(basic.minX, (app.frame.width - 304) / 2, accuracy: 1)
-            XCTAssertEqual(two.frame.minX - basic.maxX, 16, accuracy: 1)
-            XCTAssertEqual(basic.minY - app.buttons["4"].frame.maxY, 16, accuracy: 1)
+            let maxPhone = app.frame.width > 430
+            XCTAssertEqual(basic.width, maxPhone ? 96 : 86.5, accuracy: 1)
+            XCTAssertEqual(basic.height, maxPhone ? 90 : 81, accuracy: 1)
+            XCTAssertEqual(basic.minX, 16, accuracy: 1)
+            XCTAssertEqual(two.frame.minX - basic.maxX, 8, accuracy: 1)
+            XCTAssertEqual(basic.minY - app.buttons["4"].frame.maxY, 8, accuracy: 1)
             let equals = app.buttons["Equals"].frame
-            XCTAssertEqual(equals.maxX - basic.minX, 304, accuracy: 1)
-            XCTAssertEqual(equals.maxY - delete.frame.minY, 384, accuracy: 1)
+            XCTAssertEqual(equals.maxX, app.frame.width - 16, accuracy: 1)
+            XCTAssertEqual(equals.maxY - delete.frame.minY, maxPhone ? 482 : 437, accuracy: 1)
+            if maxPhone {
+                XCTAssertEqual(app.frame.maxY - equals.maxY, 62, accuracy: 3)
+                XCTAssertEqual(delete.frame.minY, 412, accuracy: 3)
+            }
         }
         XCTAssertGreaterThan(two.frame.minX - basic.maxX, 4)
         XCTAssertGreaterThan(clear.frame.minX - delete.frame.maxX, 4)
