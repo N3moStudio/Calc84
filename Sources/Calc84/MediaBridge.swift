@@ -242,24 +242,46 @@ enum MediaBridge {
             return nil
         }.value
     }
-    static func saveToPhotos(item: VaultItem, main: URL, companion: URL?) async throws {
+    @MainActor
+    static func submitPhotoSave(metadata: @MainActor () async -> MediaDetails,
+                                validate: @MainActor () throws -> Void,
+                                submit: @MainActor (MediaDetails) async throws -> Void) async throws {
+        let details = await metadata()
+        try Task.checkCancellation()
+        // A session or its item can change before SwiftUI cancels the task.
+        try validate()
+        try await submit(details)
+    }
+
+    @MainActor
+    static func saveToPhotos(item: VaultItem, main: URL, companion: URL?,
+                             validate: @MainActor () throws -> Void) async throws {
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
         guard status == .authorized || status == .limited else {
             throw failure("Allow Add Photos in Settings to save a copy. Your library is unchanged.")
         }
         let isVideo = UTType(item.contentType)?.conforms(to: .movie) == true
         guard isVideo || UTType(item.contentType)?.conforms(to: .image) == true else { throw failure("This file can be exported to Files.") }
-        let details = await detailsForPhotoSave(item: item, original: main, companion: companion)
-        try Task.checkCancellation()
-        try await PHPhotoLibrary.shared().performChanges { @Sendable in
-            let request = PHAssetCreationRequest.forAsset()
-            let options = PHAssetResourceCreationOptions()
-            options.originalFilename = item.name; options.uniformTypeIdentifier = item.contentType
-            request.addResource(with: isVideo ? .video : .photo, fileURL: main, options: options)
-            if let companion { request.addResource(with: .pairedVideo, fileURL: companion, options: nil) }
-            if let captured = details.captured { request.creationDate = captured }
-            if let latitude = details.latitude, let longitude = details.longitude {
-                request.location = CLLocation(latitude: latitude, longitude: longitude)
+        try await submitPhotoSave(metadata: {
+            await detailsForPhotoSave(item: item, original: main, companion: companion)
+        }, validate: validate) { details in
+            // Enqueue on the same main-actor turn as validation. Once submitted,
+            // keep the resources alive and report PhotoKit's actual outcome.
+            try await withCheckedThrowingContinuation { (completion: CheckedContinuation<Void, Error>) in
+                PHPhotoLibrary.shared().performChanges({ @Sendable in
+                    let request = PHAssetCreationRequest.forAsset()
+                    let options = PHAssetResourceCreationOptions()
+                    options.originalFilename = item.name; options.uniformTypeIdentifier = item.contentType
+                    request.addResource(with: isVideo ? .video : .photo, fileURL: main, options: options)
+                    if let companion { request.addResource(with: .pairedVideo, fileURL: companion, options: nil) }
+                    if let captured = details.captured { request.creationDate = captured }
+                    if let latitude = details.latitude, let longitude = details.longitude {
+                        request.location = CLLocation(latitude: latitude, longitude: longitude)
+                    }
+                }) { saved, error in
+                    if saved { completion.resume() }
+                    else { completion.resume(throwing: error ?? failure("Photos couldn’t save this copy.")) }
+                }
             }
         }
     }

@@ -47,9 +47,8 @@ extension CloudBackupModel {
                 value in await self.showProgress(value, provider: provider)
             }
             // Reconcile a committed import even if cancellation raced its last write.
-            guard vault.unlocked, vault.generation == generation else { return }
+            guard vault.recordCommittedChange(in: generation) else { return }
             vault.items = result.items
-            vault.changed()
             let policies = try await vault.engine.cloudPreferences()
             guard vault.unlocked, vault.generation == generation else { return }
             vault.cloudPreferences = policies
@@ -73,14 +72,6 @@ struct CloudRecoveryPicker: View {
     @State private var search = ""
     @State private var confirming = false
 
-    private var matches: [VaultItem] {
-        if search.isEmpty { return review.items }
-        return review.items.filter { item in
-            item.name.localizedCaseInsensitiveContains(search) ||
-                item.albumNames.contains { $0.localizedCaseInsensitiveContains(search) }
-        }
-    }
-
     private func toggle(_ ids: Set<UUID>) {
         if ids.isSubset(of: selected) { selected.subtract(ids) }
         else { selected.formUnion(ids) }
@@ -102,32 +93,42 @@ struct CloudRecoveryPicker: View {
     var body: some View {
         NavigationStack {
             ThemedList {
-                if cloud.running {
+                if !vault.unlocked {
+                    EmptyView()
+                } else if cloud.running {
                     Section {
                         Text(cloud.phase)
                         ProgressView(value: cloud.progress)
                         Button("Stop", role: .cancel) { cloud.pause() }
                     }
                 } else {
+                    let picker = review.picker(concealing: Set(vault.items.lazy.filter(\.isPreviewHidden).map(\.id)))
                     Section {
-                        Text("\(selected.count) selected · \(ByteCountFormatter.string(fromByteCount: review.downloadBytes(for: selected), countStyle: .file)) to download")
+                        if selected.isDisjoint(with: picker.hiddenIDs) {
+                            Text("\(selected.count) selected · \(ByteCountFormatter.string(fromByteCount: review.downloadBytes(for: selected), countStyle: .file)) to download")
+                        } else {
+                            Text("\(selected.count) selected")
+                        }
                         if let error = cloud.error { Text(error).foregroundStyle(.red) }
                         Button("Clear Selection") { selected.removeAll() }.disabled(selected.isEmpty)
                     } footer: {
                         Text("Restore includes paired videos and thumbnails. Exact duplicates combine albums and tags. If a matching copy is in Recently Deleted, restore it there.")
+                        if !picker.hiddenIDs.isEmpty {
+                            Text("Albums select only items with visible previews. Select hidden items individually under Items.")
+                        }
                     }
-                    if !review.albums.isEmpty && search.isEmpty {
+                    if !picker.albums.isEmpty && search.isEmpty {
                         Section("Albums") {
-                            ForEach(review.albums.keys.sorted(), id: \.self) { name in
-                                if let ids = review.albums[name] {
+                            ForEach(picker.albums.keys.sorted(), id: \.self) { name in
+                                if let ids = picker.albums[name] {
                                     selectionButton(name, detail: "\(ids.intersection(selected).count) of \(ids.count) selected", ids: ids)
                                 }
                             }
                         }
                     }
                     Section("Items") {
-                        ForEach(matches) { item in
-                            selectionButton(item.name, detail: item.chronologicalDate.formatted(date: .abbreviated, time: .shortened),
+                        ForEach(picker.matches(search)) { item in
+                            selectionButton(item.title, detail: item.date?.formatted(date: .abbreviated, time: .shortened) ?? "Preview hidden",
                                             ids: [item.id])
                         }
                     }

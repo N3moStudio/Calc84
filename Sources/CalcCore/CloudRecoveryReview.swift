@@ -53,6 +53,45 @@ public struct CloudRecoveryReview: Identifiable, Sendable {
         selection.reduce(0) { $0 + (sizes[$1] ?? 0) }
     }
 
+    /// Only this projection supplies picker text, search terms and album
+    /// selections. Restore still uses the complete authenticated inventory.
+    public struct Picker: Sendable {
+        public struct Row: Identifiable, Sendable {
+            public let id: UUID
+            public let title: String
+            public let date: Date?
+            fileprivate let albumNames: [String]
+        }
+        public let rows: [Row]
+        public let albums: [String: Set<UUID>]
+        public let hiddenIDs: Set<UUID>
+
+        public func matches(_ query: String) -> [Row] {
+            guard !query.isEmpty else { return rows }
+            return rows.filter { row in
+                row.title.localizedCaseInsensitiveContains(query) ||
+                    row.albumNames.contains { $0.localizedCaseInsensitiveContains(query) }
+            }
+        }
+    }
+
+    public func picker(concealing locallyHidden: Set<UUID>) -> Picker {
+        var rows = [Picker.Row]()
+        var groups = [String: Set<UUID>]()
+        var hidden = Set<UUID>()
+        for item in items {
+            // An earlier snapshot can predate Hide Preview on this phone.
+            if item.isPreviewHidden || locallyHidden.contains(item.id) {
+                hidden.insert(item.id)
+                rows.append(.init(id: item.id, title: "Hidden item \(hidden.count)", date: nil, albumNames: []))
+            } else {
+                rows.append(.init(id: item.id, title: item.name, date: item.chronologicalDate, albumNames: item.albumNames))
+                for name in item.albumNames { groups[name, default: []].insert(item.id) }
+            }
+        }
+        return Picker(rows: rows, albums: groups, hiddenIDs: hidden)
+    }
+
     /// Stage only verified ciphertext. Keep the authenticated source index
     /// intact and let the existing atomic importer remap IDs and re-encrypt.
     public func restore(_ selection: Set<UUID>, from store: any CloudStore, into destination: VaultEngine,

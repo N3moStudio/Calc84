@@ -10,9 +10,8 @@ extension VaultModel {
         defer { endOperation(operation) }
         let result = try await engine.updateCaptureMetadata(id: id, captured: captured,
                                                            latitude: latitude, longitude: longitude)
-        guard unlocked, generation == ticket else { throw VaultError.locked }
+        guard recordCommittedChange(in: ticket) else { throw VaultError.locked }
         items = result
-        changed()
         scheduleAutomaticBackup()
     }
 }

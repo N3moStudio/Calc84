@@ -19,6 +19,17 @@ public struct EqualsPair {
     }
 }
 
+public enum CalculatorReadoutPrivacy {
+    /// Unary signs and even unfinished groups leave a single number private.
+    /// Only the readout strips these wrappers. A hold must check the raw entry.
+    public static func concealsEntry(_ expression: String) -> Bool {
+        let operand = expression.drop(while: { "(+−-".contains($0) })
+        let digits = operand.prefix(while: { $0.isNumber })
+        return operand[digits.endIndex...].allSatisfy { $0 == ")" }
+            && VaultCode.isDirectEntry(String(digits), evaluated: false)
+    }
+}
+
 /// Only evaluated operations can leave the readout. The activity admits a narrower
 /// subset than private, session-only history, including no code-length digit runs.
 public enum CompletedMath {

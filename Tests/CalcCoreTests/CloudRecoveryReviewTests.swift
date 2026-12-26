@@ -60,6 +60,56 @@ final class CloudRecoveryReviewTests: XCTestCase {
         return engine
     }
 
+    func testPickerProtectsHiddenMetadataAndKeepsEveryOriginalSelectable() async throws {
+        let source = VaultRepository(root: root.appendingPathComponent("source"))
+        try source.create(password: password)
+        let bytes = Data([7, 8, 9])
+        let photo = try source.add(data: bytes, name: "Confidential.heic", contentType: "public.heic",
+                                   details: .init(captured: Date(timeIntervalSince1970: 1_660_123_000)))
+        let visible = try source.add(data: Data([2]), name: "Scenery.jpg", contentType: "public.jpeg")
+        let video = try source.add(data: Data([3]), name: "Notebook.mov", contentType: "com.apple.quicktime-movie")
+        try source.organize(ids: [photo.id, visible.id], albums: ["Shared"], tags: [], mode: .add)
+        try source.organize(ids: [photo.id], albums: ["Secluded"], tags: ["PrivateTag"], mode: .add)
+        try source.organize(ids: [video.id], albums: ["Earlier"], tags: [], mode: .add)
+        try source.setPreviewHidden(ids: [photo.id], enabled: true)
+        let plan = try source.cloudPlanIncludingAllForTest()
+        try source.setPreviewHidden(ids: [video.id], enabled: true)
+        let local = Set(source.items.filter(\.isPreviewHidden).map(\.id))
+        source.lock()
+
+        let review = try CloudRecoveryReview(plan.snapshot, password: password)
+        let picker = review.picker(concealing: local)
+        XCTAssertEqual(Set(picker.matches("").map(\.id)), [photo.id, video.id, visible.id])
+        XCTAssertEqual(picker.hiddenIDs, [photo.id, video.id])
+        let hidden = picker.rows.filter { picker.hiddenIDs.contains($0.id) }
+        XCTAssertEqual(hidden.map(\.title), ["Hidden item 1", "Hidden item 2"])
+        XCTAssertTrue(hidden.allSatisfy { $0.date == nil })
+        for query in ["confidential", "Secluded", "privatetag", "Notebook", "Earlier"] {
+            XCTAssertTrue(picker.matches(query).isEmpty)
+        }
+        XCTAssertEqual(picker.albums, ["Shared": [visible.id]])
+        XCTAssertEqual(picker.matches("shared").map(\.id), [visible.id])
+        XCTAssertEqual(picker.matches("SCENERY").first?.date, visible.chronologicalDate)
+        let elsewhere = review.picker(concealing: [])
+        XCTAssertEqual(elsewhere.hiddenIDs, [photo.id])
+        XCTAssertEqual(elsewhere.matches("Earlier").map(\.id), [video.id])
+        XCTAssertNil(elsewhere.albums["Secluded"])
+
+        let selected = Set(picker.matches("Hidden item").map(\.id))
+        XCTAssertEqual(selected, [photo.id, video.id])
+        let target = try await destination()
+        let result = try await review.restore(selected, from: RecoveryOnlyStore(plan), into: target, scratch: scratch)
+        XCTAssertEqual(result.added, 2)
+        XCTAssertFalse(result.items.contains { $0.name == visible.name })
+        let restored = try XCTUnwrap(result.items.first { $0.name == photo.name })
+        XCTAssertTrue(restored.isPreviewHidden)
+        XCTAssertEqual(restored.captured, photo.captured)
+        XCTAssertEqual(Set(restored.albumNames), ["Shared", "Secluded"])
+        XCTAssertEqual(restored.tags, ["PrivateTag"])
+        let data = try await target.contents(id: restored.id)
+        XCTAssertEqual(data, bytes)
+    }
+
     func testAlbumDownloadsOnlyItsPhotoAndRelatedResourcesAndPreservesCurrentKey() async throws {
         let sample = try source()
         let review = try CloudRecoveryReview(sample.plan.snapshot, password: password)

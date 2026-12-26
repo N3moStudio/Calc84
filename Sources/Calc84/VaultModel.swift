@@ -266,6 +266,8 @@ final class VaultModel: ObservableObject {
             try Task.checkCancellation()
             guard unlocked, ticket == generation else { throw VaultError.locked }
             let bytes = items.reduce(Int64(0)) { $0 + Int64($1.byteCount) }
+            // The final write can commit while a lock clears the on-screen items.
+            let archivedCount = items.lazy.filter(\.visible).count
             try StoragePreflight.require(bytes: 3 * bytes)
             let temporary = try TemporaryFiles.fresh(extension: "calc84backup")
             defer { try? FileManager.default.removeItem(at: temporary); withExtendedLifetime(folder) {} }
@@ -284,7 +286,7 @@ final class VaultModel: ObservableObject {
             let digest = plan.digest.map { String(format: "%02x", $0) }.joined()
             cloud.resetReceipts()
             recordBackup(saved, digest: digest, libraryID: plan.libraryID)
-            recordRecoveryEvidence(source: "Files", snapshotID: digest, items: items.filter(\.visible).count)
+            recordRecoveryEvidence(source: "Files", snapshotID: digest, items: archivedCount)
             if ticket == generation, unlocked { scheduleAutomaticBackup() }
             return saved
         }
@@ -372,6 +374,13 @@ final class VaultModel: ObservableObject {
         }
         cloud.changed()
     }
+    /// A successful write can finish just before the library locks. The
+    /// backup is then out of date even when its UI must discard the result.
+    func recordCommittedChange(in ticket: UUID) -> Bool {
+        changed()
+        return unlocked && generation == ticket
+    }
+
     func refreshLibraryExtras() async {
         let ticket = generation
         do {
@@ -386,9 +395,10 @@ final class VaultModel: ObservableObject {
         let operationToken = beginOperation(); defer { endOperation(operationToken) }; let ticket = generation
         do {
             let result = try await engine.organize(ids: ids, albums: albums, tags: tags, mode: mode)
+            guard recordCommittedChange(in: ticket) else { return false }
             let preferences = try await engine.albumPreferences()
             guard unlocked, ticket == generation else { return false }
-            items = result; albumPreferences = preferences; changed(); scheduleAutomaticBackup(); return true
+            items = result; albumPreferences = preferences; scheduleAutomaticBackup(); return true
         } catch { if ticket == generation { message = error.localizedDescription }; return false }
     }
     func setAlbumPreference(_ value: AlbumPreference, name: String) async -> Bool {
@@ -396,8 +406,8 @@ final class VaultModel: ObservableObject {
         let operationToken = beginOperation(); defer { endOperation(operationToken) }; let ticket = generation
         do {
             let result = try await engine.setAlbumPreference(value, name: name)
-            guard unlocked, ticket == generation else { return false }
-            albumPreferences = result; changed(); scheduleAutomaticBackup(); return true
+            guard recordCommittedChange(in: ticket) else { return false }
+            albumPreferences = result; scheduleAutomaticBackup(); return true
         } catch { if ticket == generation { message = error.localizedDescription }; return false }
     }
     func cancelImport() { importTask?.cancel(); status = "Cancelling import…" }
@@ -423,12 +433,14 @@ final class VaultModel: ObservableObject {
             defer { endOperation(operationToken); importing = false; importCount = ""; importTask = nil }
             do {
                 let result = try await operation()
-                guard ticket == generation else { return }
-                items = result.items; cloudPreferences = try await engine.cloudPreferences()
+                guard recordCommittedChange(in: ticket) else { return }
+                let policies = try await engine.cloudPreferences()
                 let preferences = try await engine.albumPreferences()
-                guard ticket == generation else { return }
+                guard unlocked, ticket == generation else { return }
+                items = result.items
+                cloudPreferences = policies
                 albumPreferences = preferences
-                changed(); status = "Added \(result.added) items. Left out \(result.skipped)."
+                status = "Added \(result.added) items. Left out \(result.skipped)."
                 completion(.success(result)); scheduleAutomaticBackup()
             } catch {
                 if ticket == generation {
@@ -695,10 +707,9 @@ final class VaultModel: ObservableObject {
         defer { endOperation(token) }
         do {
             let result = try await engine.setPreviewHidden(ids: ids, enabled: enabled)
-            guard unlocked, generation == ticket else { return false }
+            guard recordCommittedChange(in: ticket) else { return false }
             items = result
             textSearch.prune(items: result)
-            changed()
             scheduleAutomaticBackup()
             return true
         } catch { if generation == ticket { message = error.localizedDescription }; return false }
@@ -711,9 +722,8 @@ final class VaultModel: ObservableObject {
         defer { endOperation(token) }
         do {
             let result = try await engine.setDeletionProtection(ids: ids, enabled: enabled)
-            guard unlocked, generation == ticket else { return false }
+            guard recordCommittedChange(in: ticket) else { return false }
             items = result
-            changed()
             scheduleAutomaticBackup()
             return true
         } catch { if generation == ticket { message = error.localizedDescription }; return false }
@@ -724,8 +734,8 @@ final class VaultModel: ObservableObject {
         defer { endOperation(operationToken) }
         do {
             try await engine.setCloudPolicy(policy, provider: provider)
-            guard ticket == generation, unlocked else { return false }
-            cloudPreferences[provider] = policy; changed(); scheduleAutomaticBackup()
+            guard recordCommittedChange(in: ticket) else { return false }
+            cloudPreferences[provider] = policy; scheduleAutomaticBackup()
             return true
         } catch { if ticket == generation { message = error.localizedDescription }; return false }
     }
@@ -928,8 +938,8 @@ final class VaultModel: ObservableObject {
             guard ticket == generation else { return }
             recordBackup(saved.url, digest: saved.digest.map { String(format: "%02x", $0) }.joined(), libraryID: libraryID)
             let title = saved.cleanupDeferred
-                ? "Backup saved and checked. Some older automatic copies were kept because cleanup could not finish."
-                : "Backup saved and checked. Check Files for cloud upload status."
+                ? "Backup saved. Some older automatic copies were kept because cleanup could not finish."
+                : "Backup saved. Check Files for cloud upload status."
             finishBackupActivity(operationToken, title: title, error: saved.cleanupDeferred
                 ? "Older copies will be checked again after the next automatic backup." : nil)
         } catch { if ticket == generation {
@@ -1082,7 +1092,7 @@ final class VaultModel: ObservableObject {
             // Gate still owns this unchanged library, even if its UI is locked.
             recordBackup(saved.url, digest: saved.digest.map { String(format: "%02x", $0) }.joined(), libraryID: archive.libraryID)
             succeeded = true
-            finishBackupActivity(run.token, title: "Backup saved and checked. Check Files for cloud upload status.")
+            finishBackupActivity(run.token, title: "Backup saved. Check Files for cloud upload status.")
         } catch {
             let cancelled = run.cancelled || Task.isCancelled || error is CancellationError
             finishBackupActivity(run.token, title: cancelled ? "Backup cancelled. Changes still need a backup." : "Backup not completed.",
@@ -1124,7 +1134,7 @@ final class VaultModel: ObservableObject {
                 try requireCurrent(run)
                 recordBackup(destination, digest: request.digest.map { String(format: "%02x", $0) }.joined(), libraryID: request.archive.libraryID)
                 succeeded = true
-                finishBackupActivity(run.token, title: "Backup saved and checked. Keep its recovery key separately.")
+                finishBackupActivity(run.token, title: "Backup saved. Use Check a Backup to test it. Keep the recovery key separately.")
             } catch {
                 // A provider callback is not proof of read-back. Never delete its copy.
                 finishBackupActivity(run.token, title: "Files reported a save, but this copy still needs checking.",

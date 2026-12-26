@@ -11,10 +11,27 @@ struct AlbumTagEditor: View {
     @State private var newAlbum = ""
     @State private var tags = ""
     private var names: [String] { Set(vault.items.filter(\.visible).flatMap(\.albumNames) + Array(vault.albumPreferences.keys)).sorted() }
-    private var selected: [VaultItem] { vault.items.filter { ids.contains($0.id) } }
+    /// A covered selection can still be organized. Its tags and memberships
+    /// must stay out of both the visible summary and the accessibility tree.
+    struct SelectionSummary {
+        let tags: [String]
+        let memberships: [String: Int]
+
+        init?(ids: Set<UUID>, items: [VaultItem]) {
+            let selected = items.filter { ids.contains($0.id) }
+            guard !ids.isEmpty, selected.count == ids.count,
+                  selected.allSatisfy({ $0.visible && $0.deletedAt == nil && !$0.isPreviewHidden }) else { return nil }
+            tags = Set(selected.flatMap { $0.tags ?? [] }).sorted()
+            memberships = selected.reduce(into: [:]) { counts, item in
+                for name in Set(item.albumNames) { counts[name, default: 0] += 1 }
+            }
+        }
+    }
+
     private var albumsToApply: [String] { LibraryOrganization.names(chosen.sorted() + [newAlbum]) }
     private var tagsToApply: [String] { LibraryOrganization.names(tags.components(separatedBy: ","), limit: 64) }
     var body: some View {
+        let summary = SelectionSummary(ids: ids, items: vault.items)
         ThemedForm {
             Section {
                 Picker("Action", selection: $mode) {
@@ -29,16 +46,19 @@ struct AlbumTagEditor: View {
                     Toggle(isOn: Binding(get: { chosen.contains(name) }, set: { if $0 { chosen.insert(name) } else { chosen.remove(name) } })) {
                         VStack(alignment: .leading) {
                             Text(name)
-                            Text("\(selected.filter { $0.albumNames.contains(name) }.count) selected items already here")
-                                .font(.caption).foregroundStyle(Calc84Palette.color(.muted))
+                            if let summary {
+                                Text("\(summary.memberships[name, default: 0]) selected items already here")
+                                    .font(.caption).foregroundStyle(Calc84Palette.color(.muted))
+                            }
                         }
                     }
                 }
             }
             Section {
                 TextField("Tags, separated by commas", text: $tags).textInputAutocapitalization(.never)
-                let existing = Set(selected.flatMap { $0.tags ?? [] }).sorted()
-                if !existing.isEmpty { Text("Current: " + existing.joined(separator: ", ")).font(.footnote).foregroundStyle(Calc84Palette.color(.muted)) }
+                if let summary, !summary.tags.isEmpty {
+                    Text("Current: " + summary.tags.joined(separator: ", ")).font(.footnote).foregroundStyle(Calc84Palette.color(.muted))
+                }
             } header: { Text("Tags") } footer: { Text("For example: travel, receipt, school. Albums and tags stay inside encrypted backups. Up to 24 albums and 32 tags per item.") }
         }.navigationTitle("Albums & Tags").navigationBarTitleDisplayMode(.inline)
             .toolbar {

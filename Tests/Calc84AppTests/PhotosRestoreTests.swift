@@ -8,6 +8,17 @@ import CoreVideo
 import CalcCore
 @testable import Calc84
 
+// Restore and benchmark fixtures use standalone files after the source vault
+// is gone. Only this test bundle has the overload without a live session.
+extension MediaBridge {
+    @MainActor
+    static func saveToPhotos(item: VaultItem, main: URL, companion: URL?) async throws {
+        try await saveToPhotos(item: item, main: main, companion: companion) {
+            guard FileManager.default.fileExists(atPath: main.path) else { throw VaultError.missing }
+        }
+    }
+}
+
 /// These assets exist only in the disposable CI simulator's Photos library.
 /// The source vault and source file are removed before recovery/export so the
 /// archive, rather than a surviving original, must supply bytes and chronology.
@@ -149,6 +160,106 @@ final class PhotosRestoreTests: XCTestCase {
         let adjusted = MediaDetails(captured: captured.addingTimeInterval(86_400),
                                     latitude: latitude, longitude: longitude)
         try await roundTrip(file, type: UTType.jpeg.identifier, details: adjusted, importIntoNewVault: true)
+    }
+
+    func testPhotoSubmissionRechecksSessionAndItemAfterMetadata() async throws {
+        let source = try photo()
+        let engine = VaultEngine(root: root.appendingPathComponent("before-submit"))
+        _ = try await engine.create(password: secret)
+        let initial = try await engine.add(data: Data(contentsOf: source), name: "seed.jpg", contentType: UTType.jpeg.identifier)
+        let item = try XCTUnwrap(initial.first)
+        let concealed = try await engine.setPreviewHidden(ids: [item.id], enabled: true)
+        let vault = VaultModel(engine: engine, privacyNotifications: NotificationCenter())
+        enum Change: CaseIterable { case removed, hidden, locked, newSession }
+        for change in Change.allCases {
+            vault.items = initial
+            vault.unlocked = true
+            let ticket = vault.generation
+            var read = false
+            do {
+                try await MediaBridge.submitPhotoSave(metadata: {
+                    let details = await MediaBridge.detailsForPhotoSave(item: item, original: source)
+                    read = true
+                    switch change {
+                    case .removed: vault.items = []
+                    case .hidden: vault.items = concealed
+                    case .locked: vault.unlocked = false
+                    case .newSession:
+                        vault.lock()
+                        vault.items = initial
+                        vault.unlocked = true
+                    }
+                    return details
+                }, validate: {
+                    try PhotosExportBatch.requireCurrent(item, vault: vault, generation: ticket)
+                }) { _ in XCTFail("A stale export reached the Photos submission step") }
+                XCTFail("Expected to reject \(change)")
+            } catch VaultError.locked {}
+            XCTAssertTrue(read)
+            XCTAssertFalse(Task.isCancelled)
+        }
+        await engine.lock()
+    }
+
+    func testPhotoSubmissionKeepsAnAlreadySubmittedSave() async throws {
+        let source = try photo()
+        let engine = VaultEngine(root: root.appendingPathComponent("after-submit"))
+        _ = try await engine.create(password: secret)
+        let vault = VaultModel(engine: engine, privacyNotifications: NotificationCenter())
+        vault.items = try await engine.add(data: Data(contentsOf: source), name: "seed.jpg", contentType: UTType.jpeg.identifier)
+        vault.unlocked = true
+        let item = try XCTUnwrap(vault.items.first)
+        let ticket = vault.generation
+        var saved = 0
+        try await PhotosExportBatch.saveRemaining(total: 1, saved: 0) { _ in
+            try await MediaBridge.submitPhotoSave(metadata: {
+                await MediaBridge.detailsForPhotoSave(item: item, original: source)
+            }, validate: {
+                try PhotosExportBatch.requireCurrent(item, vault: vault, generation: ticket)
+            }) { details in
+                XCTAssertNotNil(details.captured)
+                vault.lock()
+                await Task.yield()
+            }
+        } didSave: { saved = $0 }
+        XCTAssertFalse(vault.unlocked)
+        XCTAssertEqual(saved, 1)
+        await engine.lock()
+    }
+
+    func testPendingExportCleansOnlyUnclaimedFolders() throws {
+        func stage(_ name: String, share: Bool) throws -> MediaExport {
+            let folder = root.appendingPathComponent(name, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent("seed.txt")
+            try Data([1]).write(to: file)
+            return MediaExport(urls: [file], share: share, folder: folder)
+        }
+        func exists(_ name: String) -> Bool {
+            FileManager.default.fileExists(atPath: root.appendingPathComponent(name).path)
+        }
+        let shareRequest = try stage("share", share: true)
+        let filesRequest = try stage("files", share: false)
+        let share = ActivitySheet(export: shareRequest) { _ in }.makeCoordinator()
+        let files = DocumentsExportSheet(export: filesRequest) { _ in }.makeCoordinator()
+        shareRequest.discardIfPending()
+        filesRequest.discardIfPending()
+        for mode in [true, false] {
+            do {
+                let pending = try stage("pending", share: mode)
+                XCTAssertTrue(pending.pending)
+                withExtendedLifetime(pending) { XCTAssertTrue(exists("pending")) }
+                if mode { pending.discardIfPending() }
+            }
+            XCTAssertFalse(exists("pending"))
+            XCTAssertTrue(exists("share"))
+            XCTAssertTrue(exists("files"))
+        }
+        share.finish(false)
+        XCTAssertFalse(exists("share"))
+        XCTAssertTrue(exists("files"))
+        files.finish(true)
+        XCTAssertFalse(exists("files"))
     }
 
     func testCancelledPhotosBatchKeepsCommittedCopyAndOnlySavesRemainingItems() async throws {

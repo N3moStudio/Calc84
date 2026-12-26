@@ -90,7 +90,7 @@ struct CalculatorView: View {
     private var concealReadout: Bool {
         // A standalone entry stays private after tapping Equals, including repeated
         // Equals. A recalled answer or a genuine equation can still be spoken.
-        didEvaluate ? concealedResult : VaultCode.isDirectEntry(expression, evaluated: false)
+        didEvaluate ? concealedResult : CalculatorReadoutPrivacy.concealsEntry(expression)
     }
     private var isEditingEntry: Bool { !didEvaluate && calculationError == nil && !expression.isEmpty }
     private var selection: NSRange {

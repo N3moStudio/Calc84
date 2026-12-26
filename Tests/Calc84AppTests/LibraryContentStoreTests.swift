@@ -4,6 +4,46 @@ import CalcCore
 
 @MainActor
 final class LibraryContentStoreTests: XCTestCase {
+    func testAlbumEditorHidesTagsAndMembershipsForMixedAndHiddenSelections() throws {
+        typealias Summary = AlbumTagEditor.SelectionSummary
+        let photo = try item("seed.jpg", metadata: ["album": "Garden", "tags": ["flower", "day"]])
+        let visible = try item("sky.jpg", metadata: ["albums": ["Garden", "Sky"], "tags": ["day"]])
+        let movie = try item("seed.mov", type: "com.apple.quicktime-movie",
+                             metadata: ["previewHidden": true, "albums": ["Garden"], "tags": ["hidden-movie"]])
+        let hidden = try item("seed.png", metadata: ["previewHidden": true, "tags": ["hidden-photo"]])
+        let library = [photo, visible, movie, hidden]
+        let summary = try XCTUnwrap(Summary(ids: [photo.id, visible.id], items: library))
+        XCTAssertEqual(summary.tags, ["day", "flower"])
+        XCTAssertEqual(summary.memberships, ["Garden": 2, "Sky": 1])
+        XCTAssertNil(Summary(ids: [movie.id], items: library))
+        XCTAssertNil(Summary(ids: [movie.id, hidden.id], items: library))
+        XCTAssertNil(Summary(ids: [photo.id, movie.id], items: library))
+        XCTAssertNil(Summary(ids: [photo.id, UUID()], items: library))
+    }
+
+    func testAlbumEditorCanOrganizeTheEntireMixedSelectionWithoutUnhiding() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let engine = VaultEngine(root: root)
+        _ = try await engine.create(password: VaultCode.generateRecovery())
+        let first = try await engine.add(data: Data([1]), name: "seed.mov", contentType: "com.apple.quicktime-movie")
+        let movieID = try XCTUnwrap(first.first?.id)
+        _ = try await engine.add(data: Data([2]), name: "seed.jpg", contentType: "public.jpeg")
+        let items = try await engine.setPreviewHidden(ids: [movieID], enabled: true)
+        let ids = Set(items.map(\.id))
+        XCTAssertEqual(ids.count, 2)
+        for mode in [OrganizationMode.add, .remove] {
+            let updated = try await engine.organize(ids: ids, albums: ["Garden"], tags: ["day"], mode: mode)
+            XCTAssertEqual(Set(updated.map(\.id)), ids)
+            XCTAssertEqual(updated.filter(\.isPreviewHidden).map(\.id), [movieID])
+            XCTAssertNil(AlbumTagEditor.SelectionSummary(ids: ids, items: updated))
+            for entry in updated {
+                XCTAssertEqual(entry.albumNames, mode == .add ? ["Garden"] : [])
+                XCTAssertEqual(entry.tags ?? [], mode == .add ? ["day"] : [])
+            }
+        }
+    }
+
     func testNotInAnAlbumFiltersSearchAndExcludesDeletedAndInternalItems() async throws {
         let unfiled = try item("Trip photo")
         let explicitlyUnfiled = try item("Receipt", metadata: ["albums": [String]()])

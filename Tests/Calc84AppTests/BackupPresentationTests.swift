@@ -126,6 +126,52 @@ final class BackupPresentationTests: XCTestCase {
         vault.endOperation(next)
         XCTAssertFalse(vault.busy)
     }
+    func testCommittedChangeAtLockInvalidatesFilesCoverageWithoutRestoringPrivateUI() async throws {
+        let engine = VaultEngine(root: root.appendingPathComponent("committed-before-lock"))
+        _ = try await engine.create(password: secret)
+        let libraryID = try await engine.identifier()
+        let vault = VaultModel(engine: engine)
+        let defaults = UserDefaults.standard
+        let keys = ["libraryNeedsBackup", "lastBackupLibraryID", "lastEncryptedExport", "lastBackupDigest"]
+            + CloudProvider.backupProviders.map { "cloudReceipt." + $0.rawValue }
+        let prior = keys.map { defaults.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, prior) { defaults.set(value, forKey: key) }
+        }
+        vault.unlocked = true
+        vault.cloud.setLibrary(libraryID)
+        defaults.set(libraryID.uuidString, forKey: "lastBackupLibraryID")
+        defaults.set(Date().timeIntervalSince1970, forKey: "lastEncryptedExport")
+        defaults.set(String(repeating: "a", count: 64), forKey: "lastBackupDigest")
+        defaults.set(false, forKey: "libraryNeedsBackup")
+        XCTAssertTrue(vault.cloud.backupHealth(for: vault).currentFilesCopy)
+
+        // Place lock precisely between the engine's completed write and
+        // applying its result on the main actor. No time-based race.
+        let ticket = vault.generation
+        let token = vault.beginOperation()
+        let bytes = Data("archived later".utf8)
+        let updated = try await engine.add(data: bytes, name: "later.txt", contentType: "public.plain-text")
+        let id = try XCTUnwrap(updated.first).id
+        vault.lock(forBackground: true)
+        XCTAssertFalse(vault.recordCommittedChange(in: ticket))
+        vault.endOperation(token)
+        XCTAssertTrue(defaults.bool(forKey: "libraryNeedsBackup"))
+        XCTAssertFalse(vault.unlocked)
+        XCTAssertTrue(vault.items.isEmpty)
+        XCTAssertNil(vault.cloud.libraryID)
+        await engine.lock()
+        vault.items = try await engine.unlock(password: secret)
+        vault.cloud.setLibrary(libraryID)
+        vault.unlocked = true
+        XCTAssertFalse(vault.cloud.backupHealth(for: vault).currentFilesCopy)
+        XCTAssertTrue(vault.cloud.backupHealth(for: vault).unprotectedIDs.contains(id))
+        let restored = try await engine.contents(id: id)
+        XCTAssertEqual(restored, bytes)
+        XCTAssertTrue(vault.recordCommittedChange(in: vault.generation))
+        vault.lock()
+    }
+
     func testActualBackupInterruptedByLockReleasesBusyAndRetainsLibrary() async throws {
         let engine = VaultEngine(root: root.appendingPathComponent("interrupted"))
         _ = try await engine.create(password: secret)

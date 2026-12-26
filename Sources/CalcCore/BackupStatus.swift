@@ -13,7 +13,9 @@ public struct BackupDestinationStatus: Sendable {
 public enum BackupStatus {
     public static func summary(_ destinations: [BackupDestinationStatus]) -> String {
         let current = destinations.filter(\.current).sorted { $0.saved! > $1.saved! }
-        if let latest = current.first { return latest.name + " backup checked" }
+        // Reading back the saved bytes is distinct from opening this archive
+        // with its recovery key. Only the matching recovery record proves that.
+        if let latest = current.first { return latest.name + " backup saved" }
         return destinations.contains { $0.connected && $0.saved != nil } ? "Back up changes" : "Back up"
     }
 }

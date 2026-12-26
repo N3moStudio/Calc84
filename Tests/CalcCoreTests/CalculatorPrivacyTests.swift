@@ -15,6 +15,20 @@ final class CalculatorPrivacyTests: XCTestCase {
         XCTAssertTrue(pair.tap(at: 2.54))
     }
 
+    func testStandaloneReadoutHidesSignedAndUnfinishedGroupsWithoutGrantingAccess() {
+        let number = "123456"
+        XCTAssertTrue(CalculatorReadoutPrivacy.concealsEntry(number))
+        for entry in [Calculator.toggleSign(number), "-(123456", "((123456)", "(+123456)",
+                      "−123456", "+123456", "123456)", "(-000001234567)"] {
+            XCTAssertTrue(CalculatorReadoutPrivacy.concealsEntry(entry), entry)
+            XCTAssertFalse(VaultCode.isDirectEntry(entry, evaluated: false), entry)
+        }
+        for entry in ["", "-(", "12345", "-(12345)", "1234567890123", "128+36",
+                      "193456789012+3", "(-123456)+1", "1−123456", "123456%", "sin(123456)"] {
+            XCTAssertFalse(CalculatorReadoutPrivacy.concealsEntry(entry), entry)
+        }
+    }
+
     func testPrivateInputNeverBecomesEligibleMath() {
         for value in ["", "7", "123456", "-125", "9.1", "0.0003", "(123456)", "(-42)",
                       "((+42))", "-(2)", "--1", "1E-3", "(1e+3)", "(π)"] {
