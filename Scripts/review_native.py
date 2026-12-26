@@ -95,6 +95,16 @@ PRIVACY = {UI + '/' + UI + '/' + name for name in (
     'testOriginalDeletionDenial', 'testHiddenPreviewConsentEndsAtLock')}
 
 
+def device_choices():
+    # Candidate QA uses the same single phone on both supported runtimes.
+    # Keep the existing delivery workflow's independent requirements intact.
+    if os.getenv('GITHUB_REF') != 'refs/heads/review/native-36' or os.getenv('CALC84_SPLIT_QA') == '1':
+        return {'phone': ['iPhone 17 Pro']}
+    return {'compact': ['iPhone SE (3rd generation)', 'iPhone 13 mini', 'iPhone 16e'],
+            'large': ['iPhone 17 Pro Max', 'iPhone 16 Pro Max'],
+            'tablet': ['iPad Pro 13-inch (M5)', 'iPad Pro 13-inch (M4)', 'iPad (A16)']}
+
+
 def setup_cases(phase):
     remaining = expected(UI) - {REVIEW, REVIEW_WIDE, JOURNEY, PHOTO, MOTION}
     if os.getenv('CALC84_SPLIT_QA') != '1':
@@ -282,7 +292,7 @@ class Review:
             approved = SCREEN_NAMES | {'review-scientific', 'review-scientific-wide'}
         elif name == 'rotation':
             approved = {'review-' + state for state in ROTATION_SCREENS}
-        elif name in ('compact', 'large', 'tablet'):
+        elif name in ('phone', 'compact', 'large', 'tablet'):
             approved = {'review-' + state for state in DEVICE_SCREENS}
         elif name == 'testDoubleEqualsBlocksAcrossLaunchAndNeverAuthenticates':
             approved = {'review-emergency'}
@@ -516,9 +526,7 @@ class Review:
         supported = {d['identifier'] for d in runtime.get('supportedDeviceTypes', [])}
         types = {d['name']: d['identifier'] for d in inventory['devicetypes']
                  if not supported or d['identifier'] in supported}
-        choices = {'compact': ['iPhone SE (3rd generation)', 'iPhone 13 mini', 'iPhone 16e'],
-                   'large': ['iPhone 17 Pro Max', 'iPhone 16 Pro Max'],
-                   'tablet': ['iPad Pro 13-inch (M5)', 'iPad Pro 13-inch (M4)', 'iPad (A16)']}
+        choices = device_choices()
         failed = []
         for label, candidates in choices.items():
             device = next((name for name in candidates if name in types), None)

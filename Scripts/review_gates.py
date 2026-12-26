@@ -81,6 +81,13 @@ def verify_methods(log, methods):
     require(expected_names and not missing, 'Missing passing XCTest methods ' + ', '.join(missing[:20]))
 
 
+def check_devices(devices, *, current_only):
+    if current_only:
+        require(devices == {'phone': 'iPhone 17 Pro'}, 'Expected iPhone 17 Pro only')
+    else:
+        require({'compact', 'large', 'tablet'} <= set(devices), 'Missing device sizes')
+
+
 def check_native(report, *, current_only=False):
     require(report['sha'] == revision() and report['source'] == source_digest(),
             'Native QA is for different source')
@@ -114,7 +121,7 @@ def check_native(report, *, current_only=False):
             require(set(extra) == SCIENTIFIC_NAMES and all(
                 re.fullmatch('[a-f0-9]{64}', digest) for digest in extra.values()),
                 'Missing scientific views for ' + group)
-    require({'compact', 'large', 'tablet'} <= set(report['devices']), 'Missing device sizes')
+    check_devices(report['devices'], current_only=current_only)
 
 
 def diagnostics(log):

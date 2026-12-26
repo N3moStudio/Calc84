@@ -239,6 +239,30 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_rotation(report)
 
+    def test_candidate_uses_only_the_reference_phone(self):
+        import os
+        from unittest.mock import patch
+        from review_native import device_choices
+        from review_gates import check_devices
+        candidate = (ROOT / '.github/workflows/candidate.yml').read_text()
+        self.assertIn("CALC84_SPLIT_QA: '1'", candidate)
+        focused = (ROOT / '.github/workflows/calculator.yml').read_text()
+        self.assertIn('--phase rotation', focused)
+        self.assertNotIn('device layouts', focused)
+        for context in ({}, {'GITHUB_REF': 'refs/heads/codex/calc84-finish-41'},
+                        {'CALC84_SPLIT_QA': '1', 'GITHUB_REF': 'refs/heads/review/native-36'}):
+            with patch.dict(os.environ, context, clear=True):
+                self.assertEqual(device_choices(), {'phone': ['iPhone 17 Pro']})
+        phone = {'phone': 'iPhone 17 Pro'}
+        check_devices(phone, current_only=True)
+        for other in ({}, {'phone': 'iPhone 17 Pro Max'}, dict(phone, tablet='iPad')):
+            with self.assertRaises(ValueError):
+                check_devices(other, current_only=True)
+        with self.assertRaises(ValueError):
+            check_devices(phone, current_only=False)
+        with patch.dict(os.environ, CALC84_SPLIT_QA='0', GITHUB_REF='refs/heads/review/native-36'):
+            self.assertEqual(set(device_choices()), {'compact', 'large', 'tablet'})
+
     def test_current_ios_review_scope(self):
         workflow = (ROOT / '.github/workflows/ipa.yml').read_text()
         self.assertNotIn('matrix.runtime', workflow)
