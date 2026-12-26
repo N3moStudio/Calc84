@@ -1,4 +1,5 @@
 import XCTest
+import Combine
 import CalcCore
 @testable import Calc84
 
@@ -105,12 +106,61 @@ final class LibraryContentStoreTests: XCTestCase {
         XCTAssertEqual(store.visibleSelection(chosen), [b.id])
     }
 
+    func testUnreadablePhotosWaitForRetryWithoutBlockingNewImports() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let key = LibraryTextSearch.enabledKey
+        let prior = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(prior, forKey: key) }
+        let engine = VaultEngine(root: root)
+        _ = try await engine.create(password: VaultCode.generateRecovery())
+        let vault = VaultModel(engine: engine)
+        vault.unlocked = true
+        let index = vault.textSearch
+        // Malformed fixtures exercise real decryption and ImageIO failure,
+        // without depending on recognized words or a particular language.
+        vault.items = try await engine.add(data: Data([1]), name: "one.jpg", contentType: "public.jpeg")
+        var reads = 0
+        let observation = index.$status.sink { if $0.hasPrefix("Reading photo ") { reads += 1 } }
+        defer { observation.cancel() }
+        @MainActor func settle() async throws {
+            for _ in 0..<200 where index.running { try await Task.sleep(nanoseconds: 20_000_000) }
+            XCTAssertFalse(index.running)
+            XCTAssertNil(index.error)
+        }
+
+        index.scan(vault: vault)
+        try await settle()
+        XCTAssertEqual(reads, 1)
+        for _ in 0..<3 {
+            await vault.refreshLibraryExtras()
+            try await settle()
+        }
+        XCTAssertEqual(reads, 1)
+        XCTAssertTrue(index.status.contains("Index New Photos to retry"))
+        vault.items = try await engine.add(data: Data([2]), name: "two.jpg", contentType: "public.jpeg")
+        index.resumeWhenIdle(vault: vault)
+        try await settle()
+        XCTAssertEqual(reads, 2)
+        index.scan(vault: vault)
+        try await settle()
+        XCTAssertEqual(reads, 4)
+        let saved = try await engine.searchIndex()
+        XCTAssertTrue(saved.entries.isEmpty)
+
+        index.lock()
+        await index.load(vault: vault)
+        try await settle()
+        XCTAssertEqual(reads, 6)
+    }
+
     func testManualIndexingPauseSurvivesReopeningSettingsUntilExplicitResumeOrLock() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let engine = VaultEngine(root: root)
         _ = try await engine.create(password: VaultCode.generateRecovery())
         let vault = VaultModel(engine: engine)
+        vault.items = try await engine.add(data: Data([1]), name: "pending.jpg", contentType: "public.jpeg")
         vault.unlocked = true
         let index = vault.textSearch
         index.scan(vault: vault)

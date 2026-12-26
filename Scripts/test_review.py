@@ -258,7 +258,7 @@ class ReviewTests(unittest.TestCase):
     def test_device_regressions_require_all_library_and_calculator_results(self):
         from review_native import DEVICE_SCREENS, edit_cases, validate_candidate_phase
         app, ui = edit_cases()
-        self.assertEqual((len(app), len(ui)), (12, 1))
+        self.assertEqual((len(app), len(ui)), (13, 1))
         result = dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-5', defaultDevice='iPhone 17 Pro Max',
                       activityExtension=True, devices={'phone': 'iPhone 17 Pro Max'}, runs={'phone': 5},
                       passed=list(app | ui), extraScreens={'calculator-phone': {'review-' + s: '' for s in DEVICE_SCREENS},

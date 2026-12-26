@@ -100,6 +100,7 @@ def edit_cases():
         'LibraryContentStoreTests/testHiddenLivePhotoAndStillHaveTheSameExportAndDeletionNotices',
         'LibraryContentStoreTests/testDuplicateLabelsProtectMatchingCopiesAndDistinguishPhotoLockFromExclusion',
         'LibraryContentStoreTests/testIdleIndexBatchesKeepGridStableAndChangedQueriesDropStaleSelections',
+        'LibraryContentStoreTests/testUnreadablePhotosWaitForRetryWithoutBlockingNewImports',
         'LibraryContentStoreTests/testManualIndexingPauseSurvivesReopeningSettingsUntilExplicitResumeOrLock',
         'LibraryContentStoreTests/testMonthPickerUsesActiveDateSourceAndKeepsSectionIDs',
         'LibraryContentStoreTests/testSmartAlbumCountsMatchRoutesForActiveOriginalsOnly',
