@@ -255,6 +255,22 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 verify_screens(root, result)
 
+    def test_device_regressions_require_all_library_and_calculator_results(self):
+        from review_native import DEVICE_SCREENS, edit_cases, validate_candidate_phase
+        app, ui = edit_cases()
+        self.assertEqual((len(app), len(ui)), (12, 1))
+        result = dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-5', defaultDevice='iPhone 17 Pro Max',
+                      activityExtension=True, devices={'phone': 'iPhone 17 Pro Max'}, runs={'phone': 5},
+                      passed=list(app | ui), extraScreens={'calculator-phone': {'review-' + s: '' for s in DEVICE_SCREENS},
+                                                         'studio-phone': {'review-studio-accessibility': ''}})
+        validate_candidate_phase(result, 'devices')
+        for subset in (app, ui):
+            with self.assertRaisesRegex(ValueError, 'Missing device regression'):
+                validate_candidate_phase(dict(result, passed=list(subset)), 'devices')
+        result['extraScreens']['studio-phone'].clear()
+        with self.assertRaisesRegex(ValueError, 'Incomplete device'):
+            validate_candidate_phase(result, 'devices')
+
     def test_studio_evidence_survives_both_phone_runtimes(self):
         from contextlib import nullcontext
         import os
@@ -262,6 +278,7 @@ class ReviewTests(unittest.TestCase):
         from review_native import Review, merge_screens
         review = Review.__new__(Review)
         review.device = 'disposable'
+        review.phase = 'scope-test'
         review.runtime = '26-5'
         review.report = dict(devices={})
         review.fresh = lambda *args: nullcontext()

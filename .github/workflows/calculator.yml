@@ -13,19 +13,28 @@ jobs:
     if: >-
       github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' &&
       github.ref == 'refs/heads/codex/calc84-finish-41' &&
-      contains(fromJSON('["QA library and privacy","QA calculator rotation and History","QA viewer and consent","QA activity marks","QA backup and privacy","QA library journeys"]'), github.event.head_commit.message)
+      contains(fromJSON('["QA iOS 26.5 edits","QA library and privacy","QA calculator rotation and History","QA viewer and consent","QA activity marks","QA backup and privacy","QA library journeys"]'), github.event.head_commit.message)
     strategy:
       fail-fast: false
       matrix:
-        phase: ${{ fromJSON(github.event.head_commit.message == 'QA library and privacy' && '["walkthrough","privacy"]' || github.event.head_commit.message == 'QA library journeys' && '["journey"]' || github.event.head_commit.message == 'QA backup and privacy' && '["privacy"]' || github.event.head_commit.message == 'QA activity marks' && '["activity"]' || github.event.head_commit.message == 'QA viewer and consent' && '["viewer"]' || '["rotation"]') }}
+        phase: >-
+          ${{ fromJSON('{
+            "QA iOS 26.5 edits": ["devices"],
+            "QA library and privacy": ["walkthrough","privacy"],
+            "QA library journeys": ["journey"],
+            "QA backup and privacy": ["privacy"],
+            "QA activity marks": ["activity"],
+            "QA viewer and consent": ["viewer"],
+            "QA calculator rotation and History": ["rotation"]
+          }')[github.event.head_commit.message] }}
     name: iPhone 17 Pro Max · ${{ matrix.phase }}
-    runs-on: ${{ contains(fromJSON('["journey","privacy"]'), matrix.phase) && 'macos-26' || 'macos-15' }}
+    runs-on: ${{ contains(fromJSON('["journey","privacy","devices"]'), matrix.phase) && 'macos-26' || 'macos-15' }}
     timeout-minutes: 110
     env:
       CHECKS: ${{ matrix.phase }}
       CALC84_SPLIT_QA: '1'
-      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
-      CALC84_SIMULATOR_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-2
+      DEVELOPER_DIR: ${{ matrix.phase == 'devices' && '/Applications/Xcode_26.5.app/Contents/Developer' || '/Applications/Xcode_26.2.app/Contents/Developer' }}
+      CALC84_SIMULATOR_RUNTIME: ${{ matrix.phase == 'devices' && 'com.apple.CoreSimulator.SimRuntime.iOS-26-5' || 'com.apple.CoreSimulator.SimRuntime.iOS-26-2' }}
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -56,6 +65,9 @@ jobs:
       - name: Check repeated imports, album selection, search, Settings and calculator return
         if: env.CHECKS == 'walkthrough'
         run: python3 -u Scripts/review_native.py --phase walkthrough
+      - name: Verify calculator input, selection, privacy and backup labels on iOS 26.5
+        if: env.CHECKS == 'devices'
+        run: python3 -u Scripts/review_native.py --phase devices
       - name: Save only the focused summary and approved synthetic captures
         if: ${{ !cancelled() && hashFiles('.build/review/*.json') != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

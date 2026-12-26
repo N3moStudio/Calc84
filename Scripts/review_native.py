@@ -95,6 +95,25 @@ PRIVACY = {UI + '/' + UI + '/' + name for name in (
     'testOriginalDeletionDenial', 'testHiddenPreviewConsentEndsAtLock')}
 
 
+def edit_cases():
+    app = {APP + '/' + name for name in (
+        'LibraryContentStoreTests/testHiddenLivePhotoAndStillHaveTheSameExportAndDeletionNotices',
+        'LibraryContentStoreTests/testDuplicateLabelsProtectMatchingCopiesAndDistinguishPhotoLockFromExclusion',
+        'LibraryContentStoreTests/testIdleIndexBatchesKeepGridStableAndChangedQueriesDropStaleSelections',
+        'LibraryContentStoreTests/testManualIndexingPauseSurvivesReopeningSettingsUntilExplicitResumeOrLock',
+        'LibraryContentStoreTests/testMonthPickerUsesActiveDateSourceAndKeepsSectionIDs',
+        'LibraryContentStoreTests/testSmartAlbumCountsMatchRoutesForActiveOriginalsOnly',
+        'BackupUpdateGuidanceTests/testProviderStatusCountsEachActiveOriginalOnce',
+        'BackupUpdateGuidanceTests/testGuidanceRequiresCurrentFilesCopyAndExactRecoveryEvidence',
+        'StudioAppearanceTests/testSettingsSearchFindsNestedDestinations',
+        'MemoryGridTests/testOverviewDatesExcludeHiddenMonthsAndCountsWithoutReordering',
+        'MemoryGridTests/testReviewDatesRespectConcealedDuplicatesAcrossRowsAndFilters',
+        'MemoryGridTests/testHiddenPreviewRejectsCachedPixelsTransitionAndStaleResults')}
+    ui = {UI + '/' + UI + '/testCalculatorScientificReciprocalAndClearingAnExponent'}
+    require(app <= expected(APP) and ui <= expected(UI), 'Missing input and library regression tests')
+    return app, ui
+
+
 def device_choices():
     # Candidate QA uses the same single phone on both supported runtimes.
     # Keep the existing delivery workflow's independent requirements intact.
@@ -694,8 +713,16 @@ class Review:
                 rotation = UI + '/' + UI + '/testCalculatorChainsAcrossRotation'
                 sizing = UI + '/' + UI + '/testCalculatorBasicAndScientificKeySizes'
                 self.report['devices'][label] = device
+                ui = {test, rotation, sizing, UI + '/' + UI + '/testCalculatorScientificFunctionsAndLandscape'}
+                if os.getenv('CALC84_SPLIT_QA') == '1':
+                    app, edits = edit_cases()
+                    try:
+                        self.xcode(label + '-library', app)
+                    except GROUP_ERRORS:
+                        failed.append(label + '-library')
+                    ui.update(edits)
                 try:
-                    result = self.xcode(label, {test, rotation, sizing, UI + '/' + UI + '/testCalculatorScientificFunctionsAndLandscape'})
+                    result = self.xcode(label, ui)
                     self.record_extra('calculator-' + label, result, DEVICE_SCREENS)
                 except GROUP_ERRORS:
                     failed.append(label)
@@ -705,6 +732,9 @@ class Review:
                 except GROUP_ERRORS:
                     failed.append(label + '-studio')
         require(not failed, 'Failed device checks ' + ', '.join(failed))
+        if self.phase == 'devices' and os.getenv('CALC84_SPLIT_QA') == '1':
+            validate_candidate_phase(self.report, 'devices')
+            verify_screens(OUT / 'screens', self.report)
 
     def run(self):
         try:
@@ -748,6 +778,12 @@ def validate_candidate_phase(data, phase):
     require(data['runtime'] == 'com.apple.CoreSimulator.SimRuntime.iOS-' + runtime and
             data.get('activityExtension') is True and data['runs'], 'Wrong runtime, missing widget or empty phase')
     require(data.get('defaultDevice') == PHONE, 'Wrong candidate simulator')
+    if phase == 'devices':
+        app, ui = edit_cases()
+        require((app | ui) <= set(data['passed']), 'Missing device regression results')
+        require(data['devices'] == {'phone': PHONE}, 'Wrong device')
+        for group, screens in [('calculator-phone', DEVICE_SCREENS), ('studio-phone', ['studio-accessibility'])]:
+            require(set(data['extraScreens'][group]) == {'review-' + s for s in screens}, 'Incomplete device images')
     if phase == 'media':
         validate_components(data)
     if phase == 'walkthrough':
