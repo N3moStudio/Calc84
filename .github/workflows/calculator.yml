@@ -13,12 +13,13 @@ jobs:
     if: >-
       github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' &&
       github.ref == 'refs/heads/codex/calc84-finish-41' &&
-      contains(fromJSON('["QA calculator controls","QA compact Library","QA Basic keypad","QA Files picker","QA interface sizes","QA backup routes","QA accessible calculator readout","QA setup and accessibility","QA iOS 26.5 edits","QA album and search","QA library and privacy","QA calculator rotation and History","QA viewer and consent","QA activity marks","QA backup and privacy","QA library journeys"]'), github.event.head_commit.message)
+      contains(fromJSON('["QA mode panel","QA calculator controls","QA compact Library","QA Basic keypad","QA Files picker","QA interface sizes","QA backup routes","QA accessible calculator readout","QA setup and accessibility","QA iOS 26.5 edits","QA album and search","QA library and privacy","QA calculator rotation and History","QA viewer and consent","QA activity marks","QA backup and privacy","QA library journeys"]'), github.event.head_commit.message)
     strategy:
       fail-fast: false
       matrix:
         phase: >-
           ${{ fromJSON('{
+            "QA mode panel": ["menu"],
             "QA calculator controls": ["controls"],
             "QA compact Library": ["library"],
             "QA Basic keypad": ["keypad"],
@@ -59,6 +60,9 @@ jobs:
       - name: Verify the native size slider, theme persistence and accessibility layout
         if: env.CHECKS == 'sizing'
         run: python3 -u Scripts/review_native.py --phase sizing
+      - name: Check the mode panel, Equals and calculator Settings
+        if: env.CHECKS == 'menu'
+        run: python3 -u Scripts/review_native.py --phase menu
       - name: Check mode changes, keypad reactivation, calculator screens and backup reminders
         if: env.CHECKS == 'controls'
         run: python3 -u Scripts/review_native.py --phase controls
