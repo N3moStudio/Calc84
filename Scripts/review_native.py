@@ -690,6 +690,16 @@ class Review:
         require(not failed, 'Failed focused UI checks ' + ', '.join(failed))
         verify_screens(OUT / 'screens', self.report)
 
+    def readout(self):
+        methods = {UI + '/' + UI + '/' + name for name in (
+            'testCalculatorEqualsDistinguishesEvaluationFromFreshSetup',
+            'testCalculatorDoubleTapKeepsNativeSelectionForKeypadReplacement',
+            'testCalculatorCorrectsTheMiddleOfAnEntryAndRecallsTheLongResultAtLargeText',
+            'testCalculatorRepeatedEqualsChainsFromTheResultAndDigitsStartFresh',
+            'testCalculatorScientificReciprocalAndClearingAnExponent')}
+        require(methods <= expected(UI), 'Missing readout or adjacent editing tests')
+        self.xcode('readout', methods)
+
     def rotation(self):
         require(ROTATION_METHODS <= expected(UI), 'Missing focused calculator tests')
         result = self.xcode('rotation', ROTATION_METHODS)
@@ -872,7 +882,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()
