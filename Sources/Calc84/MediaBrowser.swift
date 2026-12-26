@@ -353,6 +353,9 @@ private struct MediaPage: View {
         .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { _ in
             stopPlayer()
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
+            stopPlayer()
+        }
         .onChange(of: previews.activeID) { _, _ in updatePlayer() }
         .onChange(of: asset.url) { _, _ in updatePlayer() }
         .onDisappear {
@@ -366,7 +369,9 @@ private struct MediaPage: View {
         }
     }
     private func updatePlayer() {
-        guard movie, previews.activeID == item.id, let url = asset.url else { stopPlayer(); return }
+        guard movie, previews.activeID == item.id, !item.isPreviewHidden || asset.revealed,
+              UIApplication.shared.applicationState == .active,
+              let url = asset.url else { stopPlayer(); return }
         if player == nil { player = AVPlayer(url: url) }
     }
     private func stopPlayer() { player?.pause(); player?.replaceCurrentItem(with: nil); player = nil }
@@ -438,7 +443,6 @@ private struct MediaDetailsView: View {
                 Section {
                     if item.deletedAt == nil || item.isDeletionProtected {
                         PhotoLockToggle(item: item)
-                        if item.supportsConcealment { HidePreviewToggle(item: item) }
                     }
                     NavigationLink("Backup Status") { CloudItemStatusView(item: item).environmentObject(vault.cloud) }
                 }

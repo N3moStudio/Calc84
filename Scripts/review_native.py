@@ -59,9 +59,9 @@ def export_screens(folder, target, approved=SCREEN_NAMES):
     return hashes
 
 
-# The active install is the only upgrade source in the current simulator workflow.
+# Keep the original delivery gate for build 30. Candidate QA also checks 40 independently.
 JOURNEY_UPDATES = {'30': SOURCE_30}
-# Historical comparisons remain available only through an explicit local --phase upgrade.
+# A test-only fixture compares the candidate with the build 41 calculator.
 SOURCE_41 = 'b11e3debabde2ba97ac62717c5d00c378d18357e'
 DIGEST_41 = 'd43bd7ceaa30ff9c7af15ed8ec023c2a80a1e58c88cb4197f7a529bdabf813b4'
 DEVICE_SCREENS = ['basic-tall', 'basic-wide', 'science-tall', 'science-wide']
@@ -180,11 +180,13 @@ class SimulatorOrientationError(RuntimeError):
 class Review:
     def __init__(self, phase):
         self.phase = phase
-        self.device = (SIM / 'device-id.txt').read_text().strip()
+        self.device = '' if phase == 'compile' else (SIM / 'device-id.txt').read_text().strip()
         self.runtime = os.environ['CALC84_SIMULATOR_RUNTIME']
         self.path, self.product = SIM, 'Calc84'
         self.report = dict(phase=phase, sha=revision(), source=source_digest(), runtime=self.runtime,
-                           passed=[], runs={}, captures={}, devices={})
+                           passed=[], runs={}, captures={}, devices={}, locale='en_US',
+                           defaultDevice='iPhone 17 Pro',
+                           xcode=subprocess.check_output(['xcodebuild', '-version'], text=True).strip())
 
     @contextmanager
     def fresh(self, device_type='com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro'):
@@ -211,6 +213,10 @@ class Review:
                    '-destination', 'platform=iOS Simulator,id=' + self.device, '-derivedDataPath',
                    self.path / 'DerivedData', '-parallel-testing-enabled', 'NO',
                    'CODE_SIGN_IDENTITY=-', 'CODE_SIGNING_ALLOWED=YES']
+        if self.phase == 'compile':
+            require(building, 'Cross-compiled targets cannot run on this host')
+            command[command.index('-destination') + 1] = 'generic/platform=iOS Simulator'
+            command[-2:] = ['CODE_SIGNING_ALLOWED=NO', 'ARCHS=arm64', 'ONLY_ACTIVE_ARCH=NO']
         if self.product != 'Calc84' or name.startswith('build-before-'):
             flags = '$(inherited) DEBUG CALC84_BASELINE'
             if name in ('build-before-39', 'build-before-40'):
@@ -240,6 +246,8 @@ class Review:
                 print(marker, flush=True)
         if process.returncode:
             diagnostics(log)
+            if not building and result.is_dir():
+                self.preserve_partial(name, result)
             if name.startswith(('original-', 'A-', 'B-')) and 'testReviewScreenshots' in log and any(
                     marker in log for marker in ('Landscape calculator did not settle', 'Portrait calculator did not settle',
                                                  'The simulator did not produce a full landscape screenshot',
@@ -280,7 +288,10 @@ class Review:
                 for mark in marks:
                     require((extension / mark.name).is_file(), 'Missing activity artwork')
                 self.report['activityExtension'] = True
-            subprocess.run(['codesign', '--verify', app], check=True)
+            if self.phase == 'compile':
+                print('Unsigned arm64 simulator app, widget and test bundles compiled. No simulator executed.')
+            else:
+                subprocess.run(['codesign', '--verify', app], check=True)
             return
         summary = json.loads(subprocess.check_output(
             ['xcrun', 'xcresulttool', 'get', 'test-results', 'summary', '--path', result]))
@@ -351,6 +362,14 @@ class Review:
         print('Same simulator retained original library after iOS update', self.runtime, target, flush=True)
 
     def direct_update(self, build):
+        def witness():
+            # An install can move a container. Check its persistent content, never
+            # rely on a hard-coded sandbox path or publish a simulator identifier.
+            directory = Path(simctl('get_app_container', self.device, BUNDLE, 'data'))
+            file = directory / 'Library/Application Support/UpgradeWitness/snapshot.json'
+            require(file.is_file() and file.stat().st_size > 0, 'Missing original data container witness')
+            return hashlib.sha256(file.read_bytes()).digest()
+
         old = baseline_project(build)
         self.product, self.path = old
         self.xcode('build-before-' + build)
@@ -367,6 +386,7 @@ class Review:
                     'Installed version mismatch')
             return directory, info
         installed(build)
+        original = witness()
         self.check_opt_outs('before ' + build)
         self.product, self.path = 'Calc84', SIM
         simctl('install', self.device, self.product_path(self.product))
@@ -375,8 +395,11 @@ class Review:
                 and info['CFBundleExecutable'] == 'Calc84' and (directory / 'AppIcon.png').is_file(),
                 'Installed candidate identity or icon differs')
         self.report['installed'] = dict(name=info['CFBundleDisplayName'], build=info['CFBundleVersion'])
+        require(witness() == original, 'Data container changed on install')
         self.check_opt_outs('installed over ' + build)
         self.xcode('read-' + build, {SEED})
+        require(witness() == original, 'Data container changed on launch')
+        self.report['sameContainer'] = True
         self.check_opt_outs('reopened ' + build)
         if build in JOURNEY_UPDATES:
             self.report.setdefault('journeyUpdates', {})[build] = JOURNEY_UPDATES[build]
@@ -384,6 +407,32 @@ class Review:
             self.report.setdefault('directUpdates', {})[build] = SOURCE_40 if build == '40' else DIRECT[build]
         print('Verified photo, movie, document, deleted item, personal code and archives from', build, flush=True)
         shutil.rmtree(old[1] / 'DerivedData')
+
+    def preserve_partial(self, name, result):
+        # Keep only explicitly named, guarded synthetic captures completed before
+        # a subsequent failure. Never classify an incomplete group as a pass.
+        approved = set()
+        if re.fullmatch(r'[AB]-(light|dark)(-reboot)?', name):
+            approved = SCREEN_NAMES | {'review-scientific', 'review-scientific-wide'}
+        elif name == 'testHiddenPreviewConsentEndsAtLock':
+            approved = {'review-concealed', 'review-consent'}
+        elif name == 'journey':
+            approved = {'review-delete', 'review-protected', 'review-permanent', 'review-lock'}
+        elif re.fullmatch(r'(palette|reference)-(light|dark)', name):
+            approved = {'review-' + state for state in PALETTE}
+        if not approved:
+            return
+        folder = self.path / (name + '-partial')
+        group = 'partial-' + name
+        try:
+            subprocess.run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', result,
+                            '--output-path', folder], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+            hashes = export_screens(folder, OUT / 'screens' / group, approved)
+        except (ValueError, OSError, subprocess.CalledProcessError):
+            shutil.rmtree(OUT / 'screens' / group, ignore_errors=True)
+            return
+        self.report.setdefault('partialScreens', {})[group] = hashes
+        print('Incomplete group', name, len(hashes), 'approved captures before failure')
 
     def record_extra(self, name, result, allow):
         folder = self.path / (name + '-raw')
@@ -673,13 +722,32 @@ def validate_candidate_phase(data, phase):
     if phase in ('upgrade30', 'upgrade40'):
         build = phase[-2:]
         name, commit = ('directUpdates', SOURCE_40) if build == '40' else ('journeyUpdates', SOURCE_30)
-        require(data.get(name) == {build: commit} and data['runs'] == {'seed-' + build: 1, 'read-' + build: 1}
+        require(data.get('sameContainer') is True and data.get(name) == {build: commit} and data['runs'] == {'seed-' + build: 1, 'read-' + build: 1}
                 and data['passed'] == [SEED], 'Missing independent upgrade assertions')
         require(data['installed'] == dict(name='Calc84', build=json.loads((ROOT / 'Brand.json').read_text())['build']),
                 'Incorrect installed update')
     if phase == 'palettes':
         for mode in ('light', 'dark'):
             require(set(data['extraScreens']['palette-' + mode]) == {'review-' + name for name in PALETTE}, 'Incomplete palette evidence')
+
+
+def verify_screens(folder, result):
+    """Reject stale, missing and unreported PNGs, including all auxiliary groups."""
+    files = {}
+    for key in ('captures', 'extraScreens'):
+        for group, captures in result.get(key, {}).items():
+            require(re.fullmatch('[A-Za-z0-9-]+', group), 'Unsafe review directory')
+            for label, digest in captures.items():
+                require(re.fullmatch('review-[a-z-]+', label), 'Unsafe capture name')
+                path = folder / group / (label + '.png')
+                require(path not in files and path.is_file() and path.resolve().is_relative_to(folder.resolve()),
+                        'Missing or duplicate image ' + group + '/' + label)
+                data = path.read_bytes()
+                require(data.startswith(b'\x89PNG\r\n\x1a\n') and hashlib.sha256(data).hexdigest() == digest,
+                        'Image failed validation ' + group + '/' + label)
+                files[path] = digest
+    require(files and set(folder.rglob('*.png')) == set(files), 'Unexpected or empty capture set')
+    return len(files)
 
 
 def collect(folder):
@@ -694,6 +762,9 @@ def collect(folder):
                 and data['source'] == result['source'], 'Stale or failed ' + phase)
         if split:
             validate_candidate_phase(data, phase)
+            result.setdefault('environments', {})[phase] = {k: data[k] for k in
+                ('runtime', 'defaultDevice', 'locale', 'xcode', 'display', 'sameContainer', 'activityExtension')
+                if k in data}
         if phase in PHASES:
             result['phases'][phase] = data['runs']
         else:
@@ -709,8 +780,11 @@ def collect(folder):
     require(set(result['extraScreens'].get('safeguards', {})) ==
             {'review-delete', 'review-protected', 'review-permanent', 'review-lock'}, 'Missing protection review')
     check_native(result)
+    if split:
+        count = verify_screens(folder / 'screens', result)
+        print('Rehashed', count, 'reported synthetic captures')
     (OUT / 'native-review.json').write_text(json.dumps(result, indent=2) + '\n')
-    print('Verified', len(result['passed']), 'distinct native XCTest methods across', len(PHASES), 'phases')
+    print('Verified', len(result['passed']), 'distinct native XCTest methods across', len(phases), 'phases')
     print('High bitrate media', result['highBitrate'])
 
 
@@ -719,9 +793,12 @@ if __name__ == '__main__':
     choice = parser.add_mutually_exclusive_group(required=True)
     choice.add_argument('--phase', choices=(*PHASES, 'reference41', 'upgrade', 'denial', 'focused', 'palettes', 'details', 'upgrade30', 'upgrade40'))
     choice.add_argument('--collect', type=Path)
+    choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
-    if args.collect:
+    if args.compile_only:
+        Review('compile').xcode('build')
+    elif args.collect:
         collect(args.collect)
     else:
         Review(args.phase).run()

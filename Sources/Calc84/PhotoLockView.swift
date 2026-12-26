@@ -24,6 +24,7 @@ struct PhotoLockToggle: View {
                           action: { _ in "Unlock" }, message: { _ in unlockSummary }) { id in
             Task { await vault.setDeletionProtection([id], enabled: false) }
         }
+        if item.supportsConcealment { HidePreviewToggle(item: item) }
         Text(lockSummary).font(.footnote).foregroundStyle(Calc84Palette.color(.muted))
     }
 }

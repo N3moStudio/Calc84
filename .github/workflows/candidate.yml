@@ -14,14 +14,16 @@ env:
   HOMEBREW_NO_AUTO_UPDATE: '1'
 jobs:
   simulator:
-    if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && github.event.head_commit.message == 'QA targeted simulator regressions'
+    if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && github.event.head_commit.message == 'QA focused verification'
     name: iOS · ${{ matrix.phase }}
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 3
       matrix:
-        phase: [focused, details]
-    runs-on: macos-26
+        phase: [focused, details, reference41]
+    runs-on: macos-15
+    outputs:
+      acquired: ${{ steps.platform.outputs.acquired }}
     timeout-minutes: 100
     env:
       DEVELOPER_DIR: ${{ matrix.phase == 'devices' && '/Applications/Xcode_26.5.app/Contents/Developer' || '/Applications/Xcode_26.2.app/Contents/Developer' }}
@@ -31,6 +33,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - id: platform
+        run: |
+          test "$(uname -m)" = arm64
+          echo "acquired=yes" >> "$GITHUB_OUTPUT"
       - name: Prepare pinned SDK and a clean Calc84Simulator project
         run: |
           xcodebuild -version
@@ -52,3 +58,23 @@ jobs:
           include-hidden-files: true
           overwrite: true
           retention-days: 2
+  compiler:
+    needs: simulator
+    if: always() && !cancelled() && needs.simulator.result != 'success' && needs.simulator.outputs.acquired != 'yes' && github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && github.event.head_commit.message == 'QA focused verification'
+    name: Unsigned arm64 simulator compile if no Arm host started
+    runs-on: macos-26-intel
+    timeout-minutes: 55
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+      CALC84_SIMULATOR_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-2
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Cross-compile the app, widget and tests without installing or signing
+        run: |
+          xcodebuild -version
+          brew install xcodegen
+          python3 Scripts/prepare_mega.py --simulator --simulator-arch arm64
+          python3 Scripts/prepare_simulator.py --build-only
+          python3 -u Scripts/review_native.py --compile-only

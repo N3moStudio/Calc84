@@ -129,15 +129,35 @@ class ReviewTests(unittest.TestCase):
         from review_native import validate_candidate_phase, SOURCE_40
         from review_gates import SEED
         for build, field, commit in [('30', 'journeyUpdates', SOURCE_30), ('40', 'directUpdates', SOURCE_40)]:
-            data = dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-2', activityExtension=True,
+            data = dict(sameContainer=True, runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-2', activityExtension=True,
                         installed=dict(name='Calc84', build=json.loads((ROOT / 'Brand.json').read_text())['build']),
                         passed=[SEED], runs={'seed-' + build: 1, 'read-' + build: 1})
             data[field] = {build: commit}
             validate_candidate_phase(data, 'upgrade' + build)
             for key, value in [('passed', []), ('runs', {'seed-' + build: 1}), (field, {}), ('installed', {}),
-                               ('activityExtension', False), ('runtime', 'other')]:
+                               ('activityExtension', False), ('runtime', 'other'), ('sameContainer', False)]:
                 with self.assertRaises(ValueError):
                     validate_candidate_phase(dict(data, **{key: value}), 'upgrade' + build)
+
+    def test_all_ancillary_images_are_bound_to_the_report(self):
+        import hashlib
+        from review_native import verify_screens
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            group = root / 'palette-light'
+            group.mkdir()
+            photo = group / 'review-history.png'
+            data = b'\x89PNG\r\n\x1a\nfixture'
+            photo.write_bytes(data)
+            result = dict(extraScreens={group.name: {photo.stem: hashlib.sha256(data).hexdigest()}})
+            self.assertEqual(verify_screens(root, result), 1)
+            photo.write_bytes(data + b'changed')
+            with self.assertRaises(ValueError):
+                verify_screens(root, result)
+            photo.write_bytes(data)
+            (group / 'review-unknown.png').write_bytes(data)
+            with self.assertRaises(ValueError):
+                verify_screens(root, result)
 
     def test_current_ios_review_scope(self):
         workflow = (ROOT / '.github/workflows/ipa.yml').read_text()

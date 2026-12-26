@@ -162,13 +162,13 @@ final class MediaPreviewAsset: ObservableObject {
                         try valid(vault, generation, request)
                         companion = pair; livePhoto = photo; keepPair = true
                     } catch {
-                        if !Task.isCancelled, operationID == request {
+                        if (try? valid(vault, generation, request)) != nil {
                             motionError = "Motion preview unavailable. Both originals remain available for export."
                         }
                     }
                 }
             } catch {
-                if !Task.isCancelled, operationID == request, generation == vault.generation { self.error = error.localizedDescription }
+                if (try? valid(vault, generation, request)) != nil { self.error = error.localizedDescription }
             }
         }
     }

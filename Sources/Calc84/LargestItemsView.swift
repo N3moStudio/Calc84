@@ -139,7 +139,7 @@ private struct LargestItemRow: View {
             Toggle(isOn: $selected) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.overviewName).fixedSize(horizontal: false, vertical: true)
-                    if item.isDeletionProtected { Label("Protected", systemImage: "shield.fill").font(.caption) }
+                    if item.isDeletionProtected { Label("Protected", systemImage: "lock.fill").font(.caption) }
                     if !item.isPreviewHidden { Text(size ?? "Measuring size…")
                         .font(.caption).foregroundStyle(Calc84Palette.color(.muted))
                     }

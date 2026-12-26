@@ -44,7 +44,8 @@ struct LivePhotoPreview: UIViewRepresentable {
     let photo: PHLivePhoto
     func makeUIView(context: Context) -> PHLivePhotoView {
         let view = PHLivePhotoView(); view.contentMode = .scaleAspectFit
-        for event in [UIScene.willDeactivateNotification, UIApplication.willResignActiveNotification] {
+        for event in [UIScene.willDeactivateNotification, UIApplication.willResignActiveNotification,
+                      UIApplication.protectedDataWillBecomeUnavailableNotification] {
             NotificationCenter.default.addObserver(view, selector: #selector(PHLivePhotoView.stopPlayback),
                                                    name: event, object: nil)
         }
@@ -56,7 +57,8 @@ struct LivePhotoPreview: UIViewRepresentable {
     }
     func updateUIView(_ view: PHLivePhotoView, context: Context) { view.livePhoto = photo }
     static func dismantleUIView(_ view: PHLivePhotoView, coordinator: ()) {
-        for event in [UIScene.willDeactivateNotification, UIApplication.willResignActiveNotification] {
+        for event in [UIScene.willDeactivateNotification, UIApplication.willResignActiveNotification,
+                      UIApplication.protectedDataWillBecomeUnavailableNotification] {
             NotificationCenter.default.removeObserver(view, name: event, object: nil)
         }
         view.stopPlayback()

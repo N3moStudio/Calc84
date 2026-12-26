@@ -26,7 +26,8 @@ final class PrivacyDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         TemporaryFiles.clean()
         for name in [UIScene.willDeactivateNotification, UIApplication.willResignActiveNotification,
-                     UIApplication.protectedDataWillBecomeUnavailableNotification, UIScene.didEnterBackgroundNotification] {
+                     UIApplication.protectedDataWillBecomeUnavailableNotification,
+                     UIScene.didEnterBackgroundNotification, UIApplication.didEnterBackgroundNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(cover), name: name, object: nil)
         }
         for name in [UIScene.didActivateNotification, UIApplication.didBecomeActiveNotification] {

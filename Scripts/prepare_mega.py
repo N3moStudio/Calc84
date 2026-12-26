@@ -13,7 +13,11 @@ import platform
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--simulator', action='store_true', help='Select the pinned XCFramework simulator slice for an isolated simulator build.')
+parser.add_argument('--simulator-arch', choices=['arm64'], help='Target architecture for a compile-only simulator check.')
 options = parser.parse_args()
+if options.simulator_arch and not options.simulator:
+    parser.error('Only simulator builds accept a target architecture')
+architecture = options.simulator_arch or platform.machine().lower()
 
 root = Path(__file__).resolve().parents[1]
 cache = root.parent / "tmp" / "mega-research"
@@ -38,9 +42,9 @@ for filename, url, expected in inputs:
             info = plistlib.loads(archive.read('libmega.xcframework/Info.plist'))
             candidates = [item for item in info['AvailableLibraries']
                           if item.get('SupportedPlatform') == 'ios' and item.get('SupportedPlatformVariant') == 'simulator'
-                          and platform.machine().lower() in item['SupportedArchitectures']]
+                          and architecture in item['SupportedArchitectures']]
             if len(candidates) != 1:
-                raise SystemExit('No matching simulator slice for ' + platform.machine() + ': ' + str(info['AvailableLibraries']))
+                raise SystemExit('No matching simulator slice for ' + architecture + ': ' + str(info['AvailableLibraries']))
             prefix = 'libmega.xcframework/' + candidates[0]['LibraryIdentifier'] + '/'
         target = root / "Vendor" / ("MEGASDK" if filename == "sdk.zip" else "MEGADependencies")
         for entry in archive.infolist():
