@@ -1,6 +1,44 @@
 import XCTest
 
 extension Calc84UITests {
+    /// Start on the actual Details sheet, even on a taller phone. A fixed
+    /// scroll can return to the medium detent without ever moving its list.
+    func revealDetailsControl(_ control: XCUIElement) {
+        let window = app.windows.firstMatch
+        let bar = app.navigationBars["Details"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 10))
+        func ready() -> Bool {
+            guard bar.exists, control.exists, control.isEnabled, control.isHittable else { return false }
+            return control.frame.minY >= bar.frame.maxY && control.frame.maxY < window.frame.maxY - 34
+        }
+        func measure() {
+            guard bar.exists else { return }
+            let row = control.exists ? Int(control.frame.midY) : -1
+            print("QA_DETAILS bar=\(Int(bar.frame.minY)) row=\(row) ready=\(ready())")
+        }
+        measure()
+        if !ready(), bar.frame.minY > window.frame.height * 0.28 {
+            let grip = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+            let top = window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12))
+            grip.press(forDuration: 0.05, thenDragTo: top, withVelocity: .slow, thenHoldForDuration: 0.2)
+            let expanded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                bar.exists && bar.frame.minY < window.frame.height * 0.28
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [expanded], timeout: 5), .completed)
+            measure()
+        }
+        for _ in 0..<3 where !ready() {
+            XCTAssertTrue(bar.exists)
+            let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.8))
+            let end = window.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+            measure()
+        }
+        XCTAssertTrue(ready(), "Control outside the Details sheet or disabled")
+        let frame = control.frame
+        XCTAssertEqual(control.frame, frame)
+    }
+
     func verifyPreviewReturnsToPhoto(_ photo: XCUIElement) throws {
         let originalLabel = photo.label
         photo.tap()

@@ -585,13 +585,11 @@ final class Calc84UITests: XCTestCase {
         photo.tap()
         tap("Snap Options"); tap("Details")
         let hide = app.switches["media.hidePreview"].firstMatch
-        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.86))
-        for _ in 0..<5 where !hide.exists || !hide.isHittable || hide.frame.maxY > app.frame.maxY - 36 {
-            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -185)),
-                        withVelocity: .slow, thenHoldForDuration: 0.2)
-        }
-        XCTAssertTrue(hide.isHittable)
-        (hide.switches.firstMatch.exists ? hide.switches.firstMatch : hide).tap()
+        revealDetailsControl(hide)
+        try captureCalculator("cover-controls")
+        let toggle = hide.switches.firstMatch.exists ? hide.switches.firstMatch : hide
+        XCTAssertTrue(toggle.isEnabled && toggle.isHittable)
+        toggle.tap()
         let covered = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Hidden photo'")).firstMatch
         func waitForControl(_ control: XCUIElement) {
             let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -798,18 +796,38 @@ final class Calc84UITests: XCTestCase {
         let libraryTab = libraryTabBar.buttons["Library"]
         let albumsTab = libraryTabBar.buttons["Albums"]
         let searchTab = libraryTabBar.buttons["Search"]
-        let photosFilter = app.buttons["Photos"].firstMatch
+        let initial = app.staticTexts["Your memories go here"]
+        let filtered = app.staticTexts["No Photos"]
+        let showAll = app.buttons["Show All Snaps"].firstMatch
+        XCTAssertTrue(initial.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Add Photos or Files"].isHittable)
+        // A prefix match may resolve another action. Find the active tab's
+        // exact button and verify the selected trait separately from the title.
+        let photosFilter = app.buttons.matching(NSPredicate(format: "label == 'Photos'")).firstMatch
         XCTAssertTrue(photosFilter.waitForExistence(timeout: 5))
         XCTAssertGreaterThanOrEqual(photosFilter.frame.height, 44)
         XCTAssertGreaterThanOrEqual(photosFilter.frame.width, 44)
-        tap("Photos")
-        XCTAssertTrue(app.staticTexts["No Photos"].waitForExistence(timeout: 5))
-        XCTAssertTrue(photosFilter.isSelected)
-        tap("Photos")
-        XCTAssertTrue(app.staticTexts["Your memories go here"].waitForExistence(timeout: 5))
-        XCTAssertFalse(photosFilter.isSelected)
-        tap("Photos")
-        XCTAssertTrue(app.staticTexts["No Photos"].waitForExistence(timeout: 5))
+        func pressPhotos(select: Bool, record: Bool = false) throws {
+            XCTAssertTrue(photosFilter.isHittable && photosFilter.isEnabled)
+            XCTAssertNotEqual(photosFilter.isSelected, select)
+            photosFilter.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                photosFilter.exists && photosFilter.isSelected == select
+            }, object: nil)
+            let state = XCTWaiter.wait(for: [changed], timeout: 5)
+            print("QA_FILTER selected=\(photosFilter.isSelected) all=\(initial.exists) photos=\(filtered.exists) reset=\(showAll.exists)")
+            if record && app.buttons["Add to Library"].isHittable {
+                try captureCalculator("filter-photos")
+            }
+            XCTAssertEqual(state, .completed)
+            XCTAssertEqual(photosFilter.isSelected, select)
+            XCTAssertTrue((select ? filtered : initial).waitForExistence(timeout: 5))
+            XCTAssertEqual(showAll.exists, select)
+        }
+        try captureCalculator("filter-all")
+        try pressPhotos(select: true, record: true)
+        try pressPhotos(select: false)
+        try pressPhotos(select: true)
 
         albumsTab.tap()
         assertLibraryTabSelected("Albums")

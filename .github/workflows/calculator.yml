@@ -10,12 +10,20 @@ concurrency:
   cancel-in-progress: false
 jobs:
   focused:
-    if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && (github.event.head_commit.message == 'QA calculator rotation and History' || github.event.head_commit.message == 'QA viewer and consent' || github.event.head_commit.message == 'QA activity marks' || github.event.head_commit.message == 'QA backup and privacy')
-    name: ${{ github.event.head_commit.message == 'QA backup and privacy' && 'Privacy, backup and appearance' || github.event.head_commit.message == 'QA activity marks' && 'Activity marks, consent and backup review' || github.event.head_commit.message == 'QA viewer and consent' && 'Viewer, consent and accessibility' || 'Rotation and History' }}
-    runs-on: macos-15
-    timeout-minutes: 85
+    if: >-
+      github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' &&
+      github.ref == 'refs/heads/codex/calc84-finish-41' &&
+      contains(fromJSON('["QA calculator rotation and History","QA viewer and consent","QA activity marks","QA backup and privacy","QA library journeys"]'), github.event.head_commit.message)
+    strategy:
+      fail-fast: false
+      matrix:
+        phase: ${{ fromJSON(github.event.head_commit.message == 'QA library journeys' && '["journey"]' || github.event.head_commit.message == 'QA backup and privacy' && '["privacy"]' || github.event.head_commit.message == 'QA activity marks' && '["activity"]' || github.event.head_commit.message == 'QA viewer and consent' && '["viewer"]' || '["rotation"]') }}
+    name: iPhone 17 Pro Max · ${{ matrix.phase }}
+    runs-on: ${{ matrix.phase == 'journey' && 'macos-26' || 'macos-15' }}
+    timeout-minutes: 110
     env:
-      CHECKS: ${{ github.event.head_commit.message == 'QA backup and privacy' && 'privacy' || github.event.head_commit.message == 'QA activity marks' && 'activity' || github.event.head_commit.message == 'QA viewer and consent' && 'viewer' || 'rotation' }}
+      CHECKS: ${{ matrix.phase }}
+      CALC84_SPLIT_QA: '1'
       DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
       CALC84_SIMULATOR_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-2
       HOMEBREW_NO_AUTO_UPDATE: '1'
@@ -42,6 +50,9 @@ jobs:
       - name: Check privacy at lock, export cancellation, backup review and appearance
         if: env.CHECKS == 'privacy'
         run: python3 -u Scripts/review_native.py --phase privacy
+      - name: Verify photo filtering, Details, disclosure and interruption handling
+        if: env.CHECKS == 'journey'
+        run: python3 -u Scripts/review_native.py --phase journey
       - name: Save only the focused summary and approved synthetic captures
         if: ${{ !cancelled() && hashFiles('.build/review/*.json') != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

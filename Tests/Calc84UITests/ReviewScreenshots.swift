@@ -105,24 +105,7 @@ extension Calc84UITests {
         XCTAssertTrue(app.navigationBars["Details"].waitForExistence(timeout: 10))
         try recordReview("review-details")
         let editor = app.buttons["media.editMetadata"].firstMatch
-        // A screen-centred swipe may land on the viewer behind the half sheet.
-        // Start below Details and require a fully visible, stationary row.
-        let bar = app.navigationBars["Details"]
-        let window = app.windows.firstMatch
-        func ready() -> Bool {
-            guard bar.exists, editor.exists, editor.isEnabled, editor.isHittable else { return false }
-            let row = editor.frame
-            return row.minY >= bar.frame.maxY && row.maxY < window.frame.maxY - 34
-        }
-        for _ in 0..<4 where !ready() {
-            XCTAssertTrue(bar.exists)
-            let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.86))
-            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -195)),
-                        withVelocity: .slow, thenHoldForDuration: 0.2)
-        }
-        XCTAssertTrue(ready(), "Editor outside the Details sheet or disabled")
-        let row = editor.frame
-        XCTAssertEqual(editor.frame, row)
+        revealDetailsControl(editor)
         editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.navigationBars["Date & Location"].waitForExistence(timeout: 10))
         try recordReview("review-metadata")

@@ -191,6 +191,16 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Incomplete'):
                 validate_candidate_phase(data, phase)
 
+    def test_journey_filters_and_details_evidence(self):
+        from review_native import FILTER_SCREENS, HIDDEN_SCREENS
+        self.assertEqual(FILTER_SCREENS, ['filter-all', 'filter-photos'])
+        self.assertEqual(HIDDEN_SCREENS, ['cover-controls', 'concealed', 'consent'])
+        swift = (ROOT / 'Tests' / UI / 'Calc84UITests.swift').read_text()
+        for state in FILTER_SCREENS + HIDDEN_SCREENS[:1]:
+            self.assertIn('try captureCalculator("' + state + '")', swift)
+        self.assertIn('revealDetailsControl(hide)', swift)
+        self.assertIn('revealDetailsControl(editor)', (ROOT / 'Tests' / UI / 'ReviewScreenshots.swift').read_text())
+
     def test_focus_preserves_privacy_checks_and_adjacent_regressions(self):
         from review_native import privacy_cases
         app, ui = privacy_cases()

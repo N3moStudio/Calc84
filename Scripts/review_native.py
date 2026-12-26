@@ -105,6 +105,8 @@ def device_choices():
             'tablet': ['iPad Pro 13-inch (M5)', 'iPad Pro 13-inch (M4)', 'iPad (A16)']}
 
 
+FILTER_SCREENS = ['filter-all', 'filter-photos']
+HIDDEN_SCREENS = ['cover-controls', 'concealed', 'consent']
 BACKUP_SCREENS = ['bloom-default', 'bloom-manual', 'bloom-end']
 STUDIO_SCREENS = ['size-ultra', 'size-extra-compact', 'size-compact', 'size-small', 'size-standard',
                   'size-large', 'size-largest', 'sand', 'alpine', 'petal']
@@ -225,7 +227,7 @@ class Review:
             process = subprocess.run(command, env=env, stdout=stream, stderr=subprocess.STDOUT)
         log = logfile.read_text(errors='replace')
         for state, width, height, scale in re.findall(r'QA_SCREEN ([a-z-]+) (\d{2,4}) (\d{2,4}) ([123])\b', log):
-            if (state in DIRECTORY_SCREENS or state in WALK_SCREENS or state in PALETTE + DEVICE_SCREENS or 'review-' + state in SCREEN_NAMES or state in {
+            if (state in DIRECTORY_SCREENS + FILTER_SCREENS + HIDDEN_SCREENS or state in WALK_SCREENS or state in PALETTE + DEVICE_SCREENS or 'review-' + state in SCREEN_NAMES or state in {
                     'emergency', 'albums', 'search', 'scientific', 'scientific-wide', 'consent', 'concealed',
                     'delete', 'protected', 'permanent', 'lock', 'icons', 'studio-accessibility', 'size-ultra',
                     'size-extra-compact', 'size-compact', 'size-small', 'size-standard', 'size-large', 'size-largest',
@@ -250,6 +252,9 @@ class Review:
         if motion and 'QA_OPAQUE_' in log:
             self.report['reduceTransparency'] = ('enabled' if 'QA_OPAQUE_ACTIVE' in log else
                                                  'disabled' if 'QA_OPAQUE_INACTIVE' in log else 'unverified')
+        for measure in re.findall(r'QA_DETAILS bar=\d{1,4} row=-?\d{1,4} ready=(?:true|false)|'
+                                  r'QA_FILTER selected=(?:true|false) all=(?:true|false) photos=(?:true|false) reset=(?:true|false)', log):
+            print(measure, flush=True)
         for marker in ('QA_RETURN_LOCKED', 'QA_RETURN_REVIEW', 'QA_PICKER_LOCKED',
                        'QA_PICKER_NO_TILE', 'QA_PICKER_NOT_PRESENTED', 'QA_PICKER_REAUTH'):
             if marker in log:
@@ -367,9 +372,9 @@ class Review:
         elif name == 'testDoubleEqualsBlocksAcrossLaunchAndNeverAuthenticates':
             approved = {'review-emergency'}
         elif name == 'testHiddenPreviewConsentEndsAtLock':
-            approved = {'review-concealed', 'review-consent'}
+            approved = {'review-' + state for state in HIDDEN_SCREENS}
         elif name == 'journey':
-            approved = {'review-delete', 'review-protected', 'review-permanent', 'review-lock'}
+            approved = {'review-delete', 'review-protected', 'review-permanent', 'review-lock'} | {'review-' + s for s in FILTER_SCREENS}
         elif re.fullmatch(r'palette-(light|dark)', name):
             approved = {'review-' + state for state in PALETTE}
         if not approved:
@@ -458,6 +463,7 @@ class Review:
         failed = []
         try:
             result = self.xcode('journey', {JOURNEY})
+            self.record_extra('filters', result, FILTER_SCREENS)
             self.record_extra('safeguards', result, ['delete', 'protected', 'permanent', 'lock'])
             directory = Path(simctl('get_app_container', self.device, BUNDLE, 'app'))
             info = plistlib.loads((directory / 'Info.plist').read_bytes())
@@ -516,7 +522,7 @@ class Review:
                 if method.endswith('/testDoubleEqualsBlocksAcrossLaunchAndNeverAuthenticates'):
                     self.record_extra('block', result, ['emergency'])
                 if method.endswith('/testHiddenPreviewConsentEndsAtLock'):
-                    self.record_extra('hidden', result, ['concealed', 'consent'])
+                    self.record_extra('hidden', result, HIDDEN_SCREENS)
                 if method.endswith('/testCompactPalettesAndSizing'):
                     self.record_extra('palette', result, PALETTE)
                 if method.endswith('/testStudioIconSelectionAndRelaunch'):
