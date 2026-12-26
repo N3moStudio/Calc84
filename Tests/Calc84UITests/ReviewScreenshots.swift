@@ -211,9 +211,13 @@ extension Calc84UITests {
 
     func captureCalculator(_ state: String) throws {
         let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        guard app.state == .runningForeground, !app.alerts.firstMatch.exists, !system.alerts.firstMatch.exists,
-              !app.keyboards.firstMatch.exists, !app.secureTextFields.firstMatch.exists,
-              !app.staticTexts["setup.newRecoveryKey"].exists else { throw CaptureError.interruption }
+        // Separate lines identify the blocker in sanitized reports without logging content.
+        guard app.state == .runningForeground else { throw CaptureError.interruption }
+        guard !app.alerts.firstMatch.exists else { throw CaptureError.interruption }
+        guard !system.alerts.firstMatch.exists else { throw CaptureError.interruption }
+        guard !app.keyboards.firstMatch.exists else { throw CaptureError.interruption }
+        guard !app.secureTextFields.firstMatch.exists else { throw CaptureError.interruption }
+        guard !app.staticTexts["setup.newRecoveryKey"].exists else { throw CaptureError.interruption }
         if state.hasSuffix("-wide") {
             guard app.buttons["Equals"].firstMatch.isHittable,
                   state == "basic-wide" || app.buttons["sin"].exists else { throw CaptureError.interruption }

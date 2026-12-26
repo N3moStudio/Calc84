@@ -124,15 +124,15 @@ struct CalculatorView: View {
             }.foregroundStyle(ink)
                 .tint(ink)
                 .background { canvas.ignoresSafeArea() }
-                // The modal layer owns every touch while open. Never disable
-                // or reactivate the keypad's gesture recognizers to present it.
+                // Keep focus inside the menu without announcing an alert.
+                // Its backdrop intercepts taps without disabling key gestures.
+                .accessibilityHidden(showingMode)
                 .overlayPreferenceValue(ModeAnchor.self) { anchor in
                     if showingMode, let anchor {
                         GeometryReader { proxy in
                             modeOverlay(source: proxy[anchor], available: proxy.size)
                         }
                         .accessibilityElement(children: .contain)
-                        .accessibilityAddTraits(.isModal)
                         .transition(reduceMotion ? .opacity : .asymmetric(
                             insertion: .scale(scale: 0.16, anchor: .topTrailing).combined(with: .opacity),
                             removal: .opacity
