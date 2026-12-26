@@ -22,6 +22,7 @@ BUNDLE = 'studio.n3mo.calc84'
 PHOTO = UI + '/' + UI + '/testPhotoAccessForRestore'
 MOTION = UI + '/' + UI + '/testNativeTabsWithReduceMotion'
 JOURNEY = UI + '/' + UI + '/testCalculatorSetupLibraryAndBackupJourneys'
+REVIEW_WIDE = UI + '/' + UI + '/testReviewWideScientific'
 
 
 def simctl(*args, check=True):
@@ -173,10 +174,6 @@ def baseline_project(build=None):
     return product, path
 
 
-class SimulatorOrientationError(RuntimeError):
-    """The simulator did not acknowledge a rotation during a comparison capture."""
-
-
 class Review:
     def __init__(self, phase):
         self.phase = phase
@@ -239,8 +236,15 @@ class Review:
             process = subprocess.run(command, env=env, stdout=stream, stderr=subprocess.STDOUT)
         log = logfile.read_text(errors='replace')
         for state, width, height, scale in re.findall(r'QA_SCREEN ([a-z-]+) (\d{2,4}) (\d{2,4}) ([123])\b', log):
-            if state in PALETTE + DEVICE_SCREENS + ['emergency']:
+            if (state in PALETTE + DEVICE_SCREENS or 'review-' + state in SCREEN_NAMES or state in {
+                    'emergency', 'albums', 'search', 'scientific', 'scientific-wide', 'consent', 'concealed',
+                    'delete', 'protected', 'permanent', 'lock', 'icons', 'studio-accessibility', 'size-ultra',
+                    'size-extra-compact', 'size-compact', 'size-small', 'size-standard', 'size-large', 'size-largest',
+                    'sand', 'alpine', 'petal', 'folder', 'reminders', 'help', 'copies', 'access', 'replace', 'about'}):
                 self.report.setdefault('display', {}).setdefault(name, {})[state] = [int(width), int(height), int(scale)]
+        for rotation in re.findall(r'QA_ROTATION \d{2,4}x\d{2,4} layout=(?:true|false) equals=(?:true|false)', log):
+            self.report.setdefault('rotation', {}).setdefault(name, []).append(rotation)
+            print(rotation, flush=True)
         if motion:
             self.report['reduceTransparency'] = ('enabled' if 'QA_OPAQUE_ACTIVE' in log else
                                                  'disabled' if 'QA_OPAQUE_INACTIVE' in log else 'unverified')
@@ -257,11 +261,6 @@ class Review:
                     method for method in methods if method.split('/', 1)[1] in observed)
             if not building and result.is_dir():
                 self.preserve_partial(name, result)
-            if name.startswith(('original-', 'A-', 'B-')) and 'testReviewScreenshots' in log and any(
-                    marker in log for marker in ('Landscape calculator did not settle', 'Portrait calculator did not settle',
-                                                 'The simulator did not produce a full landscape screenshot',
-                                                 'Unable to rotate device')):
-                raise SimulatorOrientationError(name)
             if name == 'calculator':
                 for issue in ('Multiple matching elements', 'No matches found', 'not hittable',
                               'Failed to synthesize event', 'matching elements found', 'Failed to find'):
@@ -427,6 +426,8 @@ class Review:
         approved = set()
         if re.fullmatch(r'[AB]-(light|dark)(-reboot)?', name):
             approved = SCREEN_NAMES | {'review-scientific', 'review-scientific-wide'}
+        elif name in ('compact', 'large', 'tablet'):
+            approved = {'review-' + state for state in DEVICE_SCREENS}
         elif name == 'testDoubleEqualsBlocksAcrossLaunchAndNeverAuthenticates':
             approved = {'review-emergency'}
         elif name == 'testHiddenPreviewConsentEndsAtLock':
@@ -462,24 +463,19 @@ class Review:
     def capture(self, variant, modes=('light', 'dark')):
         for mode in modes:
             name = variant + '-' + mode
-            # Reboot after changing the system appearance. A rotation timeout gets
-            # one fresh simulator with a separate result bundle and all assertions.
-            for attempt in range(2):
-                try:
-                    with self.fresh():
-                        simctl('ui', self.device, 'appearance', mode)
-                        simctl('shutdown', self.device)
-                        boot(self.device)
-                        time.sleep(5)
-                        simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
-                        run = name if not attempt else name + '-reboot'
-                        result = self.xcode(run, {REVIEW.replace(UI, self.product + 'UITests')})
-                except SimulatorOrientationError:
-                    if attempt:
-                        raise
-                    self.report.setdefault('rotationRetries', []).append(name)
-                    print('::warning::Rotation timed out, repeating all captures on a fresh device for', name, flush=True)
-                    continue
+            try:
+                with self.fresh():
+                    simctl('ui', self.device, 'appearance', mode)
+                    simctl('shutdown', self.device)
+                    boot(self.device)
+                    time.sleep(5)
+                    simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
+                    methods = {REVIEW.replace(UI, self.product + 'UITests')}
+                    if variant in ('A', 'B'):
+                        methods.add(REVIEW_WIDE)
+                    # Run each method once. XCTest can still reach Details when
+                    # its independent rotation test fails, and vice versa.
+                    result = self.xcode(name, methods)
                 folder = self.path / (name + '-raw')
                 subprocess.run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', result,
                                 '--output-path', folder], stdout=subprocess.DEVNULL, check=True)
@@ -490,7 +486,11 @@ class Review:
                 if variant in ('A', 'B', 'original'):
                     self.record_extra('calculator-' + name, result, ['scientific', 'scientific-wide'])
                 print('Recorded', name, len(hashes), 'approved PNGs', flush=True)
-                break
+            except SystemExit:
+                if variant not in ('A', 'B'):
+                    raise
+                self.report.setdefault('failedDesigns', []).append(name)
+                print('Failed independent design check', name, flush=True)
 
     def check_opt_outs(self, stage):
         container = Path(simctl('get_app_container', self.device, BUNDLE, 'data'))
@@ -538,6 +538,7 @@ class Review:
 
     def details(self):
         self.capture('A', ('dark', 'light'))
+        require(not self.report.get('failedDesigns'), 'Incomplete detail comparisons')
 
     def upgrade30(self):
         self.direct_update('30')
@@ -552,6 +553,7 @@ class Review:
         self.path = ROOT / '.build/simulator-B'
         self.xcode('build-B')
         self.capture('B')
+        require(not self.report.get('failedDesigns'), 'Incomplete design comparisons')
 
     def reference41(self):
         self.product, self.path = baseline_project('41')
@@ -560,12 +562,17 @@ class Review:
         self.palettes()
 
     def palettes(self):
+        failed = []
         for mode in ('light', 'dark'):
             with self.fresh():
                 simctl('ui', self.device, 'appearance', mode)
                 name = ('reference-' if self.phase == 'reference41' else 'palette-') + mode
-                result = self.xcode(name, {UI + '/' + UI + '/testCompactPalettesAndSizing'})
-                self.record_extra(name, result, PALETTE)
+                try:
+                    result = self.xcode(name, {UI + '/' + UI + '/testCompactPalettesAndSizing'})
+                    self.record_extra(name, result, PALETTE)
+                except SystemExit:
+                    failed.append(name)
+        require(not failed, 'Failed palette checks ' + ', '.join(failed))
 
     def denial(self):
         simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
@@ -611,7 +618,7 @@ class Review:
                 self.direct_update(build)
 
     def setup(self):
-        remaining = expected(UI) - {REVIEW, JOURNEY, PHOTO, MOTION}
+        remaining = expected(UI) - {REVIEW, REVIEW_WIDE, JOURNEY, PHOTO, MOTION}
         if os.getenv('CALC84_SPLIT_QA') == '1':
             remaining.remove(UI + '/' + UI + '/testCompactPalettesAndSizing')
         # Calculator methods launch a new locked process per test. They don't set up a
@@ -711,6 +718,7 @@ class Review:
         choices = {'compact': ['iPhone SE (3rd generation)', 'iPhone 13 mini', 'iPhone 16e'],
                    'large': ['iPhone 17 Pro Max', 'iPhone 16 Pro Max'],
                    'tablet': ['iPad Pro 13-inch (M5)', 'iPad Pro 13-inch (M4)', 'iPad (A16)']}
+        failed = []
         for label, candidates in choices.items():
             device = next((name for name in candidates if name in types), None)
             require(device, 'Missing simulator type for ' + label)
@@ -719,11 +727,18 @@ class Review:
                 test = UI + '/' + UI + '/testCalculatorAcceptsOffCenterAndRapidKeypadTaps'
                 rotation = UI + '/' + UI + '/testCalculatorChainsAcrossRotation'
                 sizing = UI + '/' + UI + '/testCalculatorBasicAndScientificKeySizes'
-                result = self.xcode(label, {test, rotation, sizing, UI + '/' + UI + '/testCalculatorScientificFunctionsAndLandscape'})
-                self.record_extra('calculator-' + label, result, DEVICE_SCREENS)
-                result = self.xcode(label + '-studio', {UI + '/' + UI + '/testStudioAccessibilityLayout'})
-                self.record_extra('studio-' + label, result, ['studio-accessibility'])
                 self.report['devices'][label] = device
+                try:
+                    result = self.xcode(label, {test, rotation, sizing, UI + '/' + UI + '/testCalculatorScientificFunctionsAndLandscape'})
+                    self.record_extra('calculator-' + label, result, DEVICE_SCREENS)
+                except SystemExit:
+                    failed.append(label)
+                try:
+                    result = self.xcode(label + '-studio', {UI + '/' + UI + '/testStudioAccessibilityLayout'})
+                    self.record_extra('studio-' + label, result, ['studio-accessibility'])
+                except SystemExit:
+                    failed.append(label + '-studio')
+        require(not failed, 'Failed device checks ' + ', '.join(failed))
 
     def run(self):
         try:

@@ -1,7 +1,7 @@
 import XCTest
 
 extension Calc84UITests {
-    func testReviewScreenshots() throws {
+    private func launchReviewCalculator() {
         #if CALC84_REVIEW_B || CALC84_BASELINE
         app.launchArguments += ["-arithen.theme.v1", "glacier"]
         #else
@@ -11,8 +11,13 @@ extension Calc84UITests {
         app.launch()
         XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 20))
         enter("128"); tap("Add"); tap("3"); tap("6"); tap("Equals")
-        try recordReview("review-calculator")
-        #if !CALC84_BASELINE
+    }
+
+    #if !CALC84_BASELINE
+    // Keep the full rotation assertion independent of the library and editor.
+    func testReviewWideScientific() throws {
+        defer { XCUIDevice.shared.orientation = .portrait }
+        launchReviewCalculator()
         // Scientific comparison begins
         tap("Calculator mode"); tap("Scientific Calculator")
         XCTAssertTrue(app.buttons["sin"].waitForExistence(timeout: 8))
@@ -23,7 +28,12 @@ extension Calc84UITests {
         tap("Calculator mode"); tap("Basic Calculator")
         XCTAssertTrue(app.buttons["sin"].waitForNonExistence(timeout: 8))
         // Scientific comparison ends
-        #endif
+    }
+    #endif
+
+    func testReviewScreenshots() throws {
+        launchReviewCalculator()
+        try recordReview("review-calculator")
         enter("1234567890123"); try recordReview("review-long")
         enter("1"); tap("Divide"); tap("0"); tap("Equals")
         try recordReview("review-error")
@@ -127,6 +137,13 @@ extension Calc84UITests {
               !app.secureTextFields["New calculator code"].exists,
               !app.secureTextFields["Confirm calculator code"].exists else {
             throw ReviewCaptureError.unexpectedState
+        }
+        // The restore form is captured before any file or recovery key is supplied.
+        for field in app.secureTextFields.allElementsBoundByIndex {
+            let value = field.value as? String ?? ""
+            guard value.isEmpty || value == field.placeholderValue else {
+                throw ReviewCaptureError.unexpectedState
+            }
         }
         capture(name)
     }

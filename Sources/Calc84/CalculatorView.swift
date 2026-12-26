@@ -117,7 +117,8 @@ struct CalculatorView: View {
         }
             .background {
                 if !access && !showingSettings && !showingHistory {
-                    Button("Equals") { press("=") }.keyboardShortcut("=", modifiers: [])
+                    Button(action: { press("=") }) { Color.clear }
+                        .keyboardShortcut("=", modifiers: [])
                         .frame(width: 0, height: 0).clipped().opacity(0).accessibilityHidden(true)
                 }
             }
@@ -253,7 +254,7 @@ struct CalculatorView: View {
             calculatorToolbar.frame(width: toolbarWidth).padding(.top, compact ? 2 : 6)
             Spacer(minLength: compact ? 2 : 8)
             calculatorDisplay(width: width, compact: compact, landscape: false)
-                .padding(.bottom, compact ? 5 : 10)
+                .padding(.bottom, compact ? 5 : (scientific ? 10 : 19))
             if scientific {
                 scientificKeys(width: width, height: height, spacing: spacing).padding(.bottom, spacing)
             }

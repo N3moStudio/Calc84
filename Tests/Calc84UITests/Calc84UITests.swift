@@ -12,7 +12,15 @@ final class Calc84UITests: XCTestCase {
     }
 
     func capture(_ name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+        let picture = app.screenshot()
+        if name.hasPrefix("review-"), let pixels = picture.image.cgImage {
+            let size = app.frame.size
+            let scale = CGFloat(pixels.width) / size.width
+            XCTAssertEqual(scale, scale.rounded(), accuracy: 0.01)
+            XCTAssertEqual(CGFloat(pixels.height) / size.height, scale, accuracy: 0.01)
+            print("QA_SCREEN \(name.dropFirst(7)) \(Int(size.width)) \(Int(size.height)) \(Int(scale.rounded()))")
+        }
+        let attachment = XCTAttachment(screenshot: picture)
         attachment.name = name; attachment.lifetime = .keepAlways; add(attachment)
     }
     func reveal(_ element: XCUIElement) {

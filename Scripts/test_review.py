@@ -8,7 +8,7 @@ import unittest
 
 from review_gates import (APP, SOURCE_30, UI, ROOT, HEAVY, SEED, PROBE, REVIEW, PHASES, SCREEN_NAMES, SCIENTIFIC_NAMES,
                           check_summary, diagnostics, expected, passed_cases, verify_methods)
-from review_native import JOURNEY_UPDATES, PHOTO, MOTION, JOURNEY, export_screens
+from review_native import JOURNEY_UPDATES, PHOTO, MOTION, JOURNEY, REVIEW_WIDE, export_screens
 
 
 class ReviewTests(unittest.TestCase):
@@ -38,7 +38,7 @@ class ReviewTests(unittest.TestCase):
         self.assertTrue(expected('CalcCoreTests'))
         self.assertTrue({HEAVY, SEED, PROBE} <= app)
         self.assertFalse(any(s.endswith('/testWriteSeed') for s in app))
-        self.assertTrue({REVIEW, PHOTO, MOTION, JOURNEY} <= ui)
+        self.assertTrue({REVIEW, REVIEW_WIDE, PHOTO, MOTION, JOURNEY} <= ui)
         for target, methods in ((APP, app), (UI, ui)):
             self.assertTrue(all(s.startswith(target + '/') and s.count('/') == 2 for s in methods))
             print(target, len(methods), 'methods', len({s.split('/')[1] for s in methods}), 'suites')

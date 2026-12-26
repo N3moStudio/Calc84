@@ -26,6 +26,14 @@ extension Calc84UITests {
             }
             let capture = screen.screenshot()
             if capture.image.size.width > capture.image.size.height {
+                let size = app.windows.firstMatch.frame.size
+                guard let pixels = capture.image.cgImage, size.width > size.height else {
+                    XCTFail("Unexpected landscape window geometry"); return
+                }
+                let scale = CGFloat(pixels.width) / size.width
+                XCTAssertEqual(scale, scale.rounded(), accuracy: 0.01)
+                XCTAssertEqual(CGFloat(pixels.height) / size.height, scale, accuracy: 0.01)
+                print("QA_SCREEN scientific-wide \(Int(size.width)) \(Int(size.height)) \(Int(scale.rounded()))")
                 let evidence = XCTAttachment(screenshot: capture)
                 evidence.name = "review-scientific-wide"
                 evidence.lifetime = .keepAlways
@@ -37,34 +45,38 @@ extension Calc84UITests {
         XCTFail("The simulator did not produce a full landscape screenshot")
     }
 
-    /// A fresh CoreSimulator can ignore the first orientation message during a menu
-    /// transition. Verify the app frame and key positions, then wait for rotation to finish.
+    /// Use the keypad itself as the layout witness. The toolbar and the
+    /// accessibility frame of a toolbar button can move independently of it.
     func rotateCalculator(wide: Bool, file: StaticString = #filePath, line: UInt = #line) {
         let device = XCUIDevice.shared
-        for attempt in 0..<3 {
-            if attempt > 0 {
-                device.orientation = wide ? .portrait : .landscapeRight
-                Thread.sleep(forTimeInterval: 0.8)
+        let scientific = app.buttons["sin"].firstMatch.exists
+        let first = app.buttons["1"].firstMatch
+        let equals = app.buttons["Equals"].firstMatch
+        let readout = app.descendants(matching: .any).matching(identifier: "Calculator display").firstMatch
+        let left = scientific ? app.buttons["("].firstMatch : readout
+        let right = scientific ? app.buttons["Clear all"].firstMatch : first
+        XCTAssertTrue(left.waitForExistence(timeout: 5), file: file, line: line)
+        XCTAssertTrue(right.isHittable && equals.isHittable, file: file, line: line)
+        device.orientation = wide ? .landscapeLeft : .portrait
+        let deadline = ProcessInfo.processInfo.systemUptime + 12
+        var observed = ""
+        repeat {
+            let window = app.windows.firstMatch.frame
+            let a = left.frame
+            let b = right.frame
+            let arranged = wide ? (a.maxX < b.minX && (!scientific || abs(a.minY - b.minY) <= 1))
+                                : a.maxY < b.minY
+            let bounds = wide ? window.width > window.height : window.width < window.height
+            let ready = equals.isHittable
+            let code = "QA_ROTATION \(Int(window.width))x\(Int(window.height)) layout=\(arranged) equals=\(ready)"
+            if code != observed { print(code); observed = code }
+            if bounds && arranged && ready {
+                Thread.sleep(forTimeInterval: 0.4)
+                if app.windows.firstMatch.frame == window && left.frame == a && right.frame == b &&
+                    equals.isHittable { return }
             }
-            if wide {
-                device.orientation = attempt == 1 ? .landscapeRight : .landscapeLeft
-            } else {
-                device.orientation = .portrait
-            }
-            let deadline = Date().addingTimeInterval(12)
-            while Date() < deadline {
-                let frame = app.frame
-                let window = app.windows.firstMatch.frame
-                let horizontal = app.buttons["1"].firstMatch.frame.minX > app.buttons["History"].firstMatch.frame.maxX + 80
-                if (wide ? max(frame.width - frame.height, window.width - window.height) > 0
-                         : min(frame.width - frame.height, window.width - window.height) < 0),
-                   horizontal == wide, app.buttons["Equals"].firstMatch.isHittable {
-                    Thread.sleep(forTimeInterval: 0.8)
-                    if app.frame == frame && app.windows.firstMatch.frame == window { return }
-                }
-                Thread.sleep(forTimeInterval: 0.25)
-            }
-        }
+            Thread.sleep(forTimeInterval: 0.25)
+        } while ProcessInfo.processInfo.systemUptime < deadline
         XCTFail(wide ? "Landscape calculator did not settle" : "Portrait calculator did not settle", file: file, line: line)
     }
 }
