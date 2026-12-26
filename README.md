@@ -18,7 +18,7 @@ Keep the same app identity and data container when updating. Do not uninstall Ca
 | Change the look | On the calculator, tap **Settings → Appearance**. Choose one of ten themes. Bloom is the default. |
 | Organize your library | Select items to add albums and tags. Browse Smart Albums or jump to a month and year. |
 | Correct a capture date | Open item details and choose **Edit Date & Location**. Save to Photos uses the saved date when available. The original file keeps its embedded tags. |
-| Bring in files | In Library, tap **+ → Import from Files → Import**, review the selection and tap **Add to Library**. |
+| Bring in files | In Library, tap **+ → Import from Files → Choose Files**, review the selection and tap **Add to Library**. |
 | Check an archive | Open **Settings → Backups → Check a Backup**. Use the key originally saved for that archive. |
 | Review protection | **Backups → Backup Status** shows checked, pending, failed and unprotected items. Enable the optional cloud check before deleting imported Photos originals here. |
 | Restore selected items | Under **Cloud Copies**, choose the provider, then **Restore Items or Test Recovery**. Choose a snapshot and verify its key. |

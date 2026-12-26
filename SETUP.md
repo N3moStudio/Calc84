@@ -22,7 +22,7 @@ Every earlier backup still needs its original key. Replacement changes the key p
 
 ## Add photos, videos and files
 
-For photos and videos, open **+ → Photos & Videos**. For a document, open **+ → Import from Files → Import**, select it in Files, review its name and tap **Add to Library**. If the document is online, first download it to a folder you can open in Files.
+For photos and videos, open **+ → Photos & Videos**. For a document, open **+ → Import from Files → Choose Files**, select it in Files, review its name and tap **Add to Library**. If the document is online, first download it to a folder you can open in Files.
 
 After successful import, keeping originals is always an option. Removing an original requires verification.
 
@@ -43,7 +43,7 @@ The indexed archive stores encrypted resources with two authenticated recovery c
 
 ## Import another backup
 
-Open **Settings → Backups → Import Backup** or **+ → From a Backup**. Choose one or several files. For each, enter its own key and tap **Review Backup**. The backup count menu lets you add another file. A cancelled picker or wrong key leaves earlier verified selections in place. Closing the review, locking Calc84 or leaving the app clears the temporary review. Your source files stay in Files.
+Open **Settings → Backups → Import Backup** or **+ → From a Backup**. Tap **Choose Backup Files** and select one or more backups. For each, enter its own key and tap **Review Backup**. The backup count menu lets you add another file. A cancelled picker or wrong key leaves earlier verified selections in place. Closing the review, locking Calc84 or leaving the app clears the temporary review. Your source files stay in Files.
 
 Review all active items by date. Photos, Videos and Favs only change what is visible. The import count includes selected items outside the current filter. **Skip exact duplicates** keeps the existing local copy or one copy across the selected backups. The local copy never counts as a new import. A match in Recently Deleted stays there. To choose extra copies, turn off skipping and tap the specific thumbnails. Turning off the switch alone adds nothing.
 

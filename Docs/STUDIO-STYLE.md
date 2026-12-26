@@ -62,6 +62,8 @@ The source is the Calc84 Elsepin Style package, adapted to build 37 at 6e432d283
 
 ## Backup and recovery language
 
+Use “Choose Files” and “Choose Backup Files” when the next step is a picker. Keep “Choose Backup File” singular for checking one file. Align the native separator below a centered picker button with the instructions. Keep import and confirmation separate.
+
 Use “Files backup” for the section, even on a fresh library. Use “saved” for an exported backup whose bytes were read back. Keep Never Upload, Photo Lock and unselected counts distinct. Count an item with both restrictions once under Never Upload, which continues after removing Photo Lock. Reserve a successful recovery check for an exact archive opened with its recovery key. A write committed at lock must mark the old copy out of date without restoring a private screen. Hide item-level tags and album membership summaries in covered selections. The recovery picker lists concealed items with neutral numbered labels and no source-derived search terms. These protections never change the stored album or tag data. In Exact Copies, cover the whole matching group when one copy is hidden. Show copy numbers and lock status, omit revealing sizes, and require consent before displaying a match. Preserve the underlying individual flags and the last-copy safeguard. Use the same pre-confirmation wording for a covered still and Live Photo. In dated lists and the month picker, show dates and counts for visible items only. Retain the actual order of all items, including covered ones. A manual Pause Indexing lasts through tab changes for the current unlocked session. An unreadable photo waits for Index New Photos or the next session. New imports remain eligible.
 
 ## Live Activity sizing

@@ -130,12 +130,12 @@ extension Calc84UITests {
         let originalPhoto = app.descendants(matching: .any).matching(
             NSPredicate(format: "label == %@", seededPhoto.label)).firstMatch
         tap("Add to Library"); tap("From a Backup")
-        tap("Import")
+        tap("Choose Backup Files")
         let cancel = app.buttons["Cancel"].firstMatch
         XCTAssertTrue(cancel.waitForExistence(timeout: 15))
         cancel.tap()
         XCTAssertTrue(app.staticTexts["No file selected."].waitForExistence(timeout: 10))
-        tap("Import")
+        tap("Choose Backup Files")
         let invalid = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Couldn’t prepare this backup")).firstMatch
         selectSample("Invalid-sample.calc84backup", until: invalid)
         XCTAssertFalse(app.buttons["Review Backup"].isEnabled)
@@ -143,10 +143,10 @@ extension Calc84UITests {
         XCTAssertTrue(app.buttons["1 Snap"].waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(originalPhoto.waitForExistence(timeout: 10) && originalPhoto.isHittable, app.debugDescription)
 
-        tap("Add to Library"); tap("From a Backup"); tap("Import")
+        tap("Add to Library"); tap("From a Backup"); tap("Choose Backup Files")
         selectSample("Invalid-sample.calc84backup", until: invalid)
         XCTAssertFalse(app.buttons["Review Backup"].isEnabled)
-        tap("Import")
+        tap("Choose Backup Files")
         selectSample("Orchard-sample.calc84backup", until: app.staticTexts["Orchard-sample.calc84backup"])
         func authenticate() {
             let key = app.secureTextFields["Backup recovery key"]
@@ -162,14 +162,14 @@ extension Calc84UITests {
 
         // The ordinary Files entrance must also recognize an archive that a
         // provider presents as generic binary data.
-        tap("Add to Library"); tap("Import from Files"); tap("Import")
+        tap("Add to Library"); tap("Import from Files"); tap("Choose Files")
         selectSample("Generic-sample.bin", until: app.staticTexts["Generic-sample.bin"])
         authenticate()
         app.buttons["backup.apply"].tap()
         XCTAssertTrue(app.buttons["View Library"].waitForExistence(timeout: 30), app.debugDescription)
         tap("View Library")
         XCTAssertTrue(app.buttons["2 Snaps"].waitForExistence(timeout: 10), app.debugDescription)
-        tap("Add to Library"); tap("Import from Files"); tap("Import")
+        tap("Add to Library"); tap("Import from Files"); tap("Choose Files")
         selectSample("River-reading-52.txt", until: app.staticTexts["River-reading-52.txt"])
         app.buttons["files.apply"].tap()
         XCTAssertTrue(app.staticTexts["1 file imported"].waitForExistence(timeout: 30), app.debugDescription)

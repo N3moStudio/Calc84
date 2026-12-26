@@ -140,10 +140,11 @@ struct BackupImportView: View {
                         }
                     }
                     Section("Backup File") {
-                        Button("Import", systemImage: "doc") {
+                        Button("Choose Backup Files", systemImage: "doc") {
                             input.choose(.file)
                         }.buttonStyle(ImportButtonStyle())
-                            .accessibilityHint("Choose an encrypted backup from Files.")
+                            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                            .accessibilityHint("Select one or more encrypted backups to review before importing.")
                             .disabled(input.working || review.working || review.recoveryReport != nil || vault.busy)
                         if let backup = input.backup {
                             Label(backup.displayName, systemImage: "doc.badge.checkmark").font(.subheadline)

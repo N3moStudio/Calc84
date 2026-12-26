@@ -70,7 +70,7 @@ struct SharedBackupGuide: View {
     var body: some View {
         ThemedList {
             Section("Choose a backup") {
-                Text("Open Import Backup and tap Import, or open Check a Backup and tap Choose Backup File. Select the downloaded backup in Files.")
+                Text("In Import Backup, tap Choose Backup Files to review one or more backups. To check a single backup without importing, open Check a Backup and tap Choose Backup File.")
                 Text("Enter each backup’s original key. Use the backup count menu to add another file. Turning off Skip exact duplicates lets you choose extra copies. Your originals stay in Files.")
             }
             Section("If the picker cannot open the file") {

@@ -225,12 +225,13 @@ struct SharedFilesImportView: View {
     var body: some View {
         ThemedForm {
             Section("Files") {
-                Button("Import", systemImage: "folder") {
+                Button("Choose Files", systemImage: "folder") {
                     pickerError = nil
                     pickerDismissed = false
                     choosing = true
                 }
                 .buttonStyle(ImportButtonStyle())
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                 .accessibilityHint("Opens Files to choose documents or a backup.")
                 .disabled(inspection != nil || shared.working || vault.busy)
                 if shared.entries.isEmpty && inspection == nil && !shared.working && shared.importedCount == nil {
