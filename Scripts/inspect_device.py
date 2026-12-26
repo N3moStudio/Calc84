@@ -175,7 +175,8 @@ def inspect(path):
                                 b'Original capture date unavailable.', b'Create Library from Backups',
                                 b'Move Selected to Recently Deleted')), 'Missing expected app features')
                     require(not any(text in data for text in (b'Receive Backup from Files',
-                                b'Receive without the Picker', b'Or share from Files')), 'Retired share UI remains')
+                                b'Receive without the Picker', b'Or share from Files',
+                                b'Sharing from Files is also available.')), 'Retired share UI remains')
                 else:
                     require(b'nooo come back and do sum mathhh' in data, 'Missing activity display')
             elif name.endswith('/Info.plist'):

@@ -760,6 +760,8 @@ final class Calc84UITests: XCTestCase {
         XCTAssertTrue(app.buttons["Choose Backup File"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Receive Backup from Files"].exists)
         XCTAssertFalse(app.staticTexts["Receive without the Picker"].exists)
+        XCTAssertFalse(app.staticTexts["Sharing from Files is also available."].exists)
+        XCTAssertTrue(app.staticTexts["Choose a backup in Files. Your original stays in Files."].exists)
         capture("backup-check-files-picker-only")
         checkFilesPickerAndCancel()
         back()

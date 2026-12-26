@@ -104,6 +104,12 @@ class InspectionTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), original)
         self.assertEqual(list(path.parent.iterdir()), [path])
 
+    def test_backup_picker_does_not_offer_retired_share_routes(self):
+        for message in (b'Receive Backup from Files', b'Receive without the Picker',
+                        b'Or share from Files', b'Sharing from Files is also available.'):
+            with self.subTest(message=message), self.assertRaisesRegex(InvalidPackage, 'Retired share UI'):
+                inspect(self.package({EXECUTABLES[0]: binary() + message}))
+
     def test_no_extra_payload_even_when_disguised(self):
         for name in ['other.app/Info.plist', '../data', 'embedded.mobileprovision', 'recipient.pem',
                      'qa-video.mp4', 'profile.der', 'Folders/credentials', 'plugIns/Other.appex/Info.plist',

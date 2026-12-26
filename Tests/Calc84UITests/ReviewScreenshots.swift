@@ -68,6 +68,7 @@ extension Calc84UITests {
         tap("Close")
         tap("Check a Backup")
         XCTAssertTrue(app.buttons["Choose Backup File"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Sharing from Files is also available."].exists)
         try recordReview("review-verify")
         back(); back(); tap("Done")
         tap("Add to Library"); tap("Import from Files")

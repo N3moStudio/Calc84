@@ -150,7 +150,7 @@ struct BackupInputSection: View {
             if let backup = input.backup {
                 Label(backup.displayName, systemImage: "doc.badge.checkmark")
                     .font(.subheadline).textSelection(.enabled)
-                Text("Backup selected. Enter its original recovery key below.")
+                Text("Enter this backup’s recovery key or original password below.")
                     .font(.footnote).foregroundStyle(Calc84Palette.color(.muted))
                 StorageEstimateView(bytes: Int64((try? backup.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0))
             }
@@ -158,10 +158,7 @@ struct BackupInputSection: View {
             if let error = input.error { Text(error).foregroundStyle(Calc84Palette.color(.muted)).accessibilityIdentifier("backup.error") }
             if let notice = input.notice { Text(notice).font(.footnote).foregroundStyle(Calc84Palette.color(.muted)).accessibilityIdentifier("backup.pickerNotice") }
         } header: { Text("Encrypted Backup") } footer: {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Choose a backup file from Files.")
-                Text("Sharing from Files is also available.")
-            }
+            Text("Choose a backup in Files. Your original stays in Files.")
         }.disabled(input.working || !enabled)
     }
 }

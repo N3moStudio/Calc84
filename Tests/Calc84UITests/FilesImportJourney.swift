@@ -197,6 +197,7 @@ extension Calc84UITests {
         func choose(_ name: String) {
             let choose = app.buttons["backup.chooseFile"]
             revealSetup(choose, earlier: true)
+            XCTAssertFalse(app.staticTexts["Sharing from Files is also available."].exists)
             choose.tap()
             let file = name + "-sample.calc84backup"
             selectSample(file, until: app.staticTexts[file].firstMatch)
