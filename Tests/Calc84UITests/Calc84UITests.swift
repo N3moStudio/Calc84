@@ -574,12 +574,27 @@ final class Calc84UITests: XCTestCase {
         XCTAssertTrue(hide.isHittable)
         (hide.switches.firstMatch.exists ? hide.switches.firstMatch : hide).tap()
         let covered = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Hidden photo'")).firstMatch
-        XCTAssertTrue(covered.waitForExistence(timeout: 10))
-        XCTAssertTrue(covered.isHittable)
+        func waitForControl(_ control: XCUIElement) {
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                control.exists && control.isHittable && control.isEnabled
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+        }
+        func resumeAfterLock() {
+            waitForControl(app.buttons["Equals"])
+            let display = app.descendants(matching: .any).matching(identifier: "Calculator display").firstMatch
+            XCTAssertEqual(display.value as? String, "0")
+            XCTAssertFalse(app.buttons["Snap Options"].exists)
+            XCTAssertFalse(covered.exists)
+            enter("963852"); holdEquals()
+            waitForControl(covered)
+        }
+        waitForControl(covered)
         capture("review-concealed")
         let question = app.staticTexts["View hidden photo?"]
         let checkbox = app.buttons["Don’t ask again for this session"]
         func ask() {
+            waitForControl(covered)
             covered.tap()
             XCTAssertTrue(question.waitForExistence(timeout: 8))
             XCTAssertEqual(checkbox.value as? String, "Unchecked")
@@ -592,15 +607,23 @@ final class Calc84UITests: XCTestCase {
         tap("Close")
         ask(); checkbox.tap(); tap("Yes")
         tap("Close")
-        XCTAssertTrue(covered.isHittable)
+        waitForControl(covered)
         covered.tap()
-        XCTAssertTrue(app.buttons["Snap Options"].waitForExistence(timeout: 8))
+        waitForControl(app.buttons["Snap Options"])
         XCTAssertFalse(question.exists)
         tap("Lock & Return to Calculator")
-        XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 10))
-        enter("963852"); holdEquals()
-        XCTAssertTrue(covered.waitForExistence(timeout: 15))
+        resumeAfterLock()
+        ask(); checkbox.tap()
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        resumeAfterLock()
+        ask(); checkbox.tap(); tap("Yes")
+        waitForControl(app.buttons["Snap Options"])
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        resumeAfterLock()
         ask(); tap("No")
+        waitForControl(covered)
     }
 
     func testOriginalDeletionDenial() throws {
@@ -627,10 +650,11 @@ final class Calc84UITests: XCTestCase {
         let keep = app.buttons["Keep Originals"]
         let equals = app.buttons["Equals"]
         let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            (keep.exists && keep.isHittable) || (equals.exists && equals.isHittable)
+            (keep.exists && keep.isHittable && keep.isEnabled) ||
+                (!keep.exists && self.app.state == .runningForeground && equals.exists && equals.isHittable)
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 10), .completed)
-        if equals.exists && equals.isHittable {
+        if !keep.exists && equals.exists && equals.isHittable {
             print("QA_RETURN_LOCKED")
             XCTAssertFalse(keep.exists)
             let display = app.descendants(matching: .any).matching(identifier: "Calculator display").firstMatch
@@ -641,8 +665,10 @@ final class Calc84UITests: XCTestCase {
         } else {
             print("QA_RETURN_REVIEW")
         }
-        XCTAssertTrue(keep.waitForExistence(timeout: 10))
-        XCTAssertTrue(keep.isEnabled)
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            keep.exists && keep.isHittable && keep.isEnabled
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
         keep.tap()
     }
 

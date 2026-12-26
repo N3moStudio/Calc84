@@ -14,6 +14,8 @@ final class ActivityPrivacyTests: XCTestCase {
         }
         XCTAssertNil(calculation("128+36", "164", share: false))
         XCTAssertNil(calculation("123456", "123456"))
+        XCTAssertNil(calculation("(-42)", "-42"))
+        XCTAssertNil(calculation("((+42))", "42"))
         XCTAssertNil(calculation("123456−123455", "1"))
         XCTAssertNil(calculation("1+", "1"))
         XCTAssertNil(calculation("128+36", "42"))

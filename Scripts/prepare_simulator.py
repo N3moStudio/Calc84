@@ -16,8 +16,30 @@ root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--variant', choices=['A', 'B'], default='A')
 parser.add_argument('--build-only', action='store_true', help='Generate a second project without creating another simulator')
+parser.add_argument('--device-only', action='store_true', help='Use another disposable simulator with this generated project.')
 options = parser.parse_args()
 output = root / ('.build/simulator-B' if options.variant == 'B' else '.build/simulator')
+
+
+def create_device():
+    inventory = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', '--json']))
+    runtime = os.environ['CALC84_SIMULATOR_RUNTIME']
+    assert any(r['identifier'] == runtime and r.get('isAvailable') for r in inventory['runtimes']), 'Required iOS simulator runtime unavailable'
+    # Use a disposable device, not a runner-image device with stale migration state.
+    device_type = next(d for d in inventory['devicetypes'] if d['name'] == 'iPhone 17 Pro')
+    udid = subprocess.check_output(['xcrun', 'simctl', 'create', 'Calc84 CI', device_type['identifier'], runtime], text=True).strip()
+    device = {'name': 'Calc84 CI (iPhone 17 Pro)', 'udid': udid, 'deviceTypeIdentifier': device_type['identifier']}
+    (output / 'device.json').write_text(json.dumps({'runtime': runtime, **device}, indent=2))
+    (output / 'device-id.txt').write_text(device['udid'])
+    print('Simulator:', device['name'], runtime)
+
+
+if options.device_only:
+    assert not options.build_only and options.variant == 'A'
+    assert (output / 'Calc84Simulator.xcodeproj').is_dir()
+    create_device()
+    raise SystemExit(0)
+
 engine = output / 'Engine'
 engine.mkdir(parents=True, exist_ok=True)
 for directory in ('Sources', 'Vendor', 'Tests'):
@@ -130,13 +152,4 @@ for fixture in sorted((root / '.build/media').glob('qa-*.mp4')):
 subprocess.run(['xcodegen', 'generate', '--spec', str(output / 'project.json'), '--project', str(output)], check=True)
 if options.build_only:
     raise SystemExit(0)
-inventory = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', '--json']))
-runtime = os.environ['CALC84_SIMULATOR_RUNTIME']
-assert any(r['identifier'] == runtime and r.get('isAvailable') for r in inventory['runtimes']), 'Required iOS simulator runtime unavailable'
-# Use a disposable device, not a runner-image device with stale migration state.
-device_type = next(d for d in inventory['devicetypes'] if d['name'] == 'iPhone 17 Pro')
-udid = subprocess.check_output(['xcrun', 'simctl', 'create', 'Calc84 CI', device_type['identifier'], runtime], text=True).strip()
-device = {'name': 'Calc84 CI (iPhone 17 Pro)', 'udid': udid, 'deviceTypeIdentifier': device_type['identifier']}
-(output / 'device.json').write_text(json.dumps({'runtime': runtime, **device}, indent=2))
-(output / 'device-id.txt').write_text(device['udid'])
-print('Simulator:', device['name'], runtime)
+create_device()

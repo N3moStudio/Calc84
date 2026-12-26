@@ -16,15 +16,26 @@ final class CalculatorPrivacyTests: XCTestCase {
     }
 
     func testPrivateInputNeverBecomesEligibleMath() {
-        for value in ["", "7", "123456", "-125", "9.1", "0.0003", "(123456)"] {
+        for value in ["", "7", "123456", "-125", "9.1", "0.0003", "(123456)", "(-42)",
+                      "((+42))", "-(2)", "--1", "1E-3", "(1e+3)", "(π)"] {
             XCTAssertFalse(CompletedMath.isOperation(value))
             XCTAssertFalse(CompletedMath.eligible(value, answer: "1"))
         }
+        XCTAssertFalse(CompletedMath.eligible("(-42)", answer: "-42"))
+        XCTAssertFalse(CompletedMath.eligible("((+42))", answer: "42"))
+        XCTAssertFalse(CompletedMath.eligible("123456−123455", answer: "1"))
         for value in ["1+", "123456+1", "12×345678", "sin(1)", "a+2", "1 + 2"] {
             XCTAssertFalse(CompletedMath.eligible(value, answer: "1"))
         }
         XCTAssertFalse(CompletedMath.eligible("12345×11", answer: "135795"))
         XCTAssertTrue(CompletedMath.eligible("128+36", answer: "164"))
         XCTAssertTrue(CompletedMath.eligible("1−3", answer: "-2"))
+    }
+
+    func testScientificOperationsRemainInHistory() throws {
+        for expression in ["3²", "4³", "5!", "sin(30)", "e−1", "π+1", "(1e-3)−1", "(-42)+1"] {
+            XCTAssertNoThrow(try Calculator.evaluate(expression))
+            XCTAssertTrue(CompletedMath.isOperation(expression), expression)
+        }
     }
 }

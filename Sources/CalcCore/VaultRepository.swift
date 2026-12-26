@@ -848,6 +848,35 @@ public final class VaultRepository {
         return Data(SHA256.hash(data: bytes))
     }
 
+    /// Every exact copy contributes restrictions, even if only one is shown
+    /// or imported. A backup can never grant permission to upload an item.
+    private struct ImportRestrictions {
+        var concealed = false
+        var locked = false
+        var blocked = Set<CloudProvider>()
+
+        mutating func include(_ item: VaultItem, blocked providers: Set<CloudProvider>) {
+            concealed = concealed || item.isPreviewHidden
+            locked = locked || item.isDeletionProtected
+            blocked.formUnion(providers)
+        }
+
+        func apply(to item: inout VaultItem) {
+            if concealed { item.previewHidden = true }
+            if locked { item.deletionProtected = true }
+        }
+
+        func applyExclusions(to id: UUID, in manifest: inout VaultManifest) {
+            guard !blocked.isEmpty else { return }
+            var policy = manifest.cloudPreferences ?? .init()
+            for provider in blocked {
+                policy[provider].blocked.insert(id)
+                policy[provider].selected.remove(id)
+            }
+            manifest.cloudPreferences = policy
+        }
+    }
+
     func review(_ sources: [ReviewSource]) throws -> ImportReview {
         guard let header, key != nil else { throw VaultError.locked }
         guard !sources.isEmpty, sources.count <= 32, Set(sources.map(\.id)).count == sources.count else {
@@ -878,12 +907,17 @@ public final class VaultRepository {
             try Task.checkCancellation()
             let signature = try importSignature(item)
             guard var copies = matches[signature] else { continue }
+            var representative = item
+            var restrictions = ImportRestrictions()
+            restrictions.include(item, blocked: Set(CloudProvider.allCases.filter { local[$0].blocked.contains(item.id) }))
             if let current = copies.first, current.local {
-                guard current.item.deletedAt != nil && item.deletedAt == nil else { continue }
+                if current.item.deletedAt == nil || item.deletedAt != nil { representative = current.item }
+                restrictions.include(current.item, blocked: current.blocked)
                 copies.removeFirst()
             }
-            copies.insert(ReviewCopy(id: ReviewItemID(source: nil, item: item.id), item: item,
-                blocked: Set(CloudProvider.allCases.filter { local[$0].blocked.contains(item.id) })), at: 0)
+            restrictions.apply(to: &representative)
+            copies.insert(ReviewCopy(id: ReviewItemID(source: nil, item: representative.id),
+                item: representative, blocked: restrictions.blocked), at: 0)
             matches[signature] = copies
         }
         let sorted = matches.map { ReviewMatch(id: $0.key, copies: $0.value) }
@@ -948,16 +982,15 @@ public final class VaultRepository {
         var committed = false
         defer { if !committed { for url in moved { try? fm.removeItem(at: url) } } }
         let candidates = Dictionary(grouping: next.items.filter(\.visible), by: \.byteCount)
+        let deleted = Set(next.items.lazy.filter { $0.deletedAt != nil }.map(\.id))
         var known: [String: UUID] = [:]
         var scanned = Set<String>()
         var added = 0, skipped = 0
-        var concealed = Set<String>()
-        var protectedCopies = [String: Set<CloudProvider>]()
+        var restrictions = [String: ImportRestrictions]()
         if let review {
             for match in review.matches {
-                if match.copies.contains(where: { $0.item.isPreviewHidden }) { concealed.insert(match.id) }
-                for copy in match.copies where !copy.blocked.isEmpty {
-                    protectedCopies[match.id, default: []].formUnion(copy.blocked)
+                for copy in match.copies {
+                    restrictions[match.id, default: .init()].include(copy.item, blocked: copy.blocked)
                 }
             }
         }
@@ -982,9 +1015,14 @@ public final class VaultRepository {
                 if scanned.insert(group).inserted {
                     for candidate in candidates[item.byteCount] ?? [] where candidate.contentType == item.contentType && (candidate.companionID == nil) == (item.companionID == nil) {
                         let candidateSignature = try importSignature(candidate) + (includingDeleted && candidate.deletedAt != nil ? "|deleted" : "")
-                        if known[candidateSignature] == nil || candidate.deletedAt == nil {
-                            known[candidateSignature] = candidate.id
+                        if review == nil {
+                            let policy = next.cloudPreferences ?? .init()
+                            let blocked = Set(CloudProvider.allCases.filter { policy[$0].blocked.contains(candidate.id) })
+                            restrictions[candidateSignature, default: .init()].include(candidate, blocked: blocked)
                         }
+                        // Match review's first active copy, falling back to the first deleted one.
+                        if let current = known[candidateSignature], !deleted.contains(current) || candidate.deletedAt != nil { continue }
+                        known[candidateSignature] = candidate.id
                     }
                 }
                 if part.mergeOnly && known[signature] == nil { throw VaultError.changed }
@@ -1001,7 +1039,9 @@ public final class VaultRepository {
                         if next.items[index].captured == nil { next.items[index].captured = item.captured }
                         if next.items[index].isScreenshot == nil { next.items[index].isScreenshot = item.isScreenshot }
                         if item.isDeletionProtected { next.items[index].deletionProtected = true }
-                        if item.isPreviewHidden || concealed.contains(signature) { next.items[index].previewHidden = true }
+                        if item.isPreviewHidden { next.items[index].previewHidden = true }
+                        restrictions[signature]?.apply(to: &next.items[index])
+                        restrictions[signature]?.applyExclusions(to: existing, in: &next)
                         if let sourceID = item.companionID,
                            let date = resources.first(where: { $0.id == sourceID })?.captured,
                            let localID = next.items[index].companionID,
@@ -1029,7 +1069,8 @@ public final class VaultRepository {
                     copy.captured = resource.captured; copy.duration = resource.duration
                     copy.isScreenshot = resource.isScreenshot
                     copy.deletionProtected = resource.deletionProtected
-                    copy.previewHidden = resource.id == item.id && concealed.contains(signature) ? true : resource.previewHidden
+                    copy.previewHidden = resource.previewHidden
+                    if resource.id == item.id { restrictions[signature]?.apply(to: &copy) }
                     copy.latitude = resource.latitude; copy.longitude = resource.longitude
                     copy.favorite = resource.favorite; copy.album = resource.album; copy.storageVersion = 2
                     copy.albums = resource.albums; copy.tags = resource.tags
@@ -1041,14 +1082,7 @@ public final class VaultRepository {
                 }
                 mapping[item.id] = ids[item.id]!
                 // Respect exclusions even when the user deliberately adds another copy.
-                if let blocked = protectedCopies[signature] {
-                    var policy = next.cloudPreferences ?? .init()
-                    for provider in blocked {
-                        policy[provider].blocked.insert(ids[item.id]!)
-                        policy[provider].selected.remove(ids[item.id]!)
-                    }
-                    next.cloudPreferences = policy
-                }
+                restrictions[signature]?.applyExclusions(to: ids[item.id]!, in: &next)
                 known[signature] = ids[item.id]!
                 added += 1
             }

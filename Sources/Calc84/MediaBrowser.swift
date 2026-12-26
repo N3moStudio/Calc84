@@ -18,7 +18,7 @@ struct MediaBrowser: View {
     let close: () -> Void
     let didShow: (UUID) -> Void
     @State private var navigation: MediaPagingState
-    @State private var visit: UUID?
+    @State private var visit: RevealVisit?
     @State private var sheet: MediaSheet?
     @State private var deletion: LibraryDeletion?
     @State private var detailsPull: CGFloat = 0
@@ -43,7 +43,7 @@ struct MediaBrowser: View {
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
             if let current, vault.unlocked {
-                if current.isPreviewHidden && visit != current.id {
+                if current.isPreviewHidden && visit != RevealVisit(itemID: current.id, generation: vault.generation) {
                     RevealPrompt(video: current.isVideoPreview, accept: approval(for: current, ticket: vault.generation),
                                  cancel: dismissViewer)
                         .id(current.id)
@@ -99,8 +99,9 @@ struct MediaBrowser: View {
             focus(index)
         }
         .onChange(of: vault.items) { old, updated in
-            guard let id = current?.id,
-                  old.first(where: { $0.id == id })?.isPreviewHidden !=
+            guard items.indices.contains(position) else { return }
+            let id = items[position].id
+            guard old.first(where: { $0.id == id })?.isPreviewHidden !=
                   updated.first(where: { $0.id == id })?.isPreviewHidden else { return }
             sheet = nil
             previews.clear()
@@ -144,7 +145,7 @@ struct MediaBrowser: View {
             guard vault.unlocked, vault.generation == ticket, current?.id == item.id,
                   current?.isPreviewHidden == true else { return }
             if remember { vault.rememberReveal(generation: ticket) }
-            visit = item.id
+            visit = RevealVisit(itemID: item.id, generation: ticket)
             focus(position)
         }
     }
@@ -156,8 +157,9 @@ struct MediaBrowser: View {
         // Preserve the current image's zoom and prepared resources.
         guard let current, current.id == items[index].id else { previews.clear(); return }
         if current.isPreviewHidden {
-            guard visit == current.id || vault.revealForSession else { previews.clear(); return }
-            visit = current.id
+            let permission = RevealVisit(itemID: current.id, generation: vault.generation)
+            guard visit == permission || vault.revealForSession else { previews.clear(); return }
+            visit = permission
         }
         if previews.activeID != current.id {
             previews.focus(index, items: liveItems, vault: vault, approved: visit)
@@ -316,7 +318,6 @@ private struct MediaPage: View {
     let item: VaultItem
     @ObservedObject var asset: MediaPreviewAsset
     @ObservedObject var previews: MediaPreviewStore
-    @State private var player: AVPlayer?
     @State private var zoomed = false
     private var movie: Bool { UTType(item.contentType)?.conforms(to: .movie) == true }
     private var pdf: Bool { UTType(item.contentType)?.conforms(to: .pdf) == true }
@@ -326,9 +327,9 @@ private struct MediaPage: View {
             if item.isPreviewHidden && (!asset.revealed || previews.activeID != item.id) {
                 HiddenCover().accessibilityHidden(true)
             } else if let error = asset.error { ContentUnavailableView("Couldn’t Open", systemImage: "exclamationmark.triangle", description: Text(error)) }
-            else if let player { VideoPlayer(player: player) }
+            else if previews.activeID == item.id, let player = asset.player { VideoPlayer(player: player) }
             else if let url = asset.url, pdf { PDFPreview(url: url) }
-            else if let photo = asset.livePhoto { LivePhotoPreview(photo: photo) }
+            else if previews.activeID == item.id, let photo = asset.livePhoto { LivePhotoPreview(photo: photo) }
             else if let image = asset.image {
                 if movie { Image(uiImage: image).resizable().scaledToFit() }
                 else {
@@ -348,33 +349,31 @@ private struct MediaPage: View {
         .foregroundStyle(.white)
         .onAppear { updatePlayer() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
-            stopPlayer()
+            asset.stopPlayer()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIScene.willDeactivateNotification)) { _ in
-            stopPlayer()
+            asset.stopPlayer()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
-            stopPlayer()
+            asset.stopPlayer()
         }
         .onChange(of: previews.activeID) { _, _ in updatePlayer() }
         .onChange(of: asset.url) { _, _ in updatePlayer() }
         .onDisappear {
             // Pause covered content, but keep playback position during a cancelled
             // transition. Committed page changes/owner cleanup release the player.
-            player?.pause()
+            asset.player?.pause()
             if previews.activeID != item.id {
-                stopPlayer()
+                asset.stopPlayer()
                 if previews.zoomedID == item.id { previews.zoomedID = nil }
             }
         }
     }
     private func updatePlayer() {
-        guard movie, previews.activeID == item.id, !item.isPreviewHidden || asset.revealed,
-              UIApplication.shared.applicationState == .active,
-              let url = asset.url else { stopPlayer(); return }
-        if player == nil { player = AVPlayer(url: url) }
+        guard movie, previews.activeID == item.id, UIApplication.shared.applicationState == .active
+        else { asset.stopPlayer(); return }
+        asset.preparePlayer()
     }
-    private func stopPlayer() { player?.pause(); player?.replaceCurrentItem(with: nil); player = nil }
 }
 
 private struct MediaDetailsView: View {

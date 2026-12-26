@@ -20,6 +20,7 @@ struct WallpaperEditor: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var edit: WallpaperEdit
     @State private var source: URL?
+    @State private var sourceGeneration: UUID?
     @State private var duration = 0.0
     @State private var poster: UIImage?
     @State private var error: String?
@@ -37,12 +38,17 @@ struct WallpaperEditor: View {
         self.area = area; self.request = request; _edit = State(initialValue: request.edit)
     }
     private var previewAllowed: Bool { scene == .active && !lowPower && !reduceMotion && thermal != .serious && thermal != .critical }
+    private var canUseSource: Bool {
+        guard area == .library else { return true }
+        guard let sourceGeneration, let id = request.libraryID else { return false }
+        return vault.wallpaperItem(id, generation: sourceGeneration) != nil
+    }
     private var imageIdentity: String { "\(edit.start)|\(edit.still)|\(source?.path ?? "")" }
     var body: some View {
         NavigationStack {
             ThemedForm {
                 Section {
-                    if let poster {
+                    if canUseSource, let poster {
                         CroppedWallpaper(image: poster, player: previewing && previewAllowed ? playback.player : nil, edit: edit)
                             .aspectRatio(9.0 / 19.5, contentMode: .fit).frame(maxHeight: 310)
                             .clipShape(RoundedRectangle(cornerRadius: 22)).frame(maxWidth: .infinity)
@@ -76,12 +82,12 @@ struct WallpaperEditor: View {
         }
         .task { await load() }
         .task(id: imageIdentity) {
-            guard let source, duration > 0 else { return }
+            guard canUseSource, let source, duration > 0 else { return }
             do {
                 try await Task.sleep(nanoseconds: 120_000_000)
                 let image = try await WallpaperVideo.poster(source, seconds: edit.start + edit.still)
                 try Task.checkCancellation()
-                if active { poster = image }
+                if active, canUseSource { poster = image }
             } catch { if active, !Task.isCancelled { self.error = error.localizedDescription } }
         }
         .onChange(of: edit) { _, value in
@@ -92,7 +98,8 @@ struct WallpaperEditor: View {
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange).receive(on: RunLoop.main)) { _ in lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled }
         .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification).receive(on: RunLoop.main)) { _ in thermal = ProcessInfo.processInfo.thermalState }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in previewTask?.cancel(); playback.clear(); previewing = false }
-        .onChange(of: vault.unlocked) { _, unlocked in if area == .library && !unlocked { operation?.cancel(); dismiss() } }
+        .onReceive(vault.privacyInterruption) { _ in if area == .library { revokeSource() } }
+        .onChange(of: canUseSource) { _, allowed in if !allowed { revokeSource() } }
         .onDisappear {
             active = false; operation?.cancel(); previewTask?.cancel(); playback.clear(); poster = nil
             let pending = operation, preview = previewTask
@@ -103,6 +110,13 @@ struct WallpaperEditor: View {
                 if owned, let file { try? FileManager.default.removeItem(at: file) }
             }
         }
+    }
+    private func revokeSource() {
+        guard active else { return }
+        active = false
+        operation?.cancel(); previewTask?.cancel()
+        playback.clear(); poster = nil; previewing = false
+        dismiss()
     }
     private func labeledSlider(_ name: String, value: Binding<Double>, range: ClosedRange<Double>, suffix: String = "") -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -122,41 +136,41 @@ struct WallpaperEditor: View {
         do {
             let file: URL
             if area == .library {
-                guard vault.unlocked, let id = request.libraryID,
-                      let item = vault.items.first(where: { $0.id == id && $0.visible && !$0.isPreviewHidden && $0.deletedAt == nil }),
+                guard let id = request.libraryID,
+                      let item = vault.wallpaperItem(id, generation: generation),
                       item.byteCount <= WallpaperPolicy.maximumSourceBytes else { throw WallpaperError.invalid }
+                sourceGeneration = generation
                 try StoragePreflight.require(bytes: Int64(item.byteCount) + 80 * 1024 * 1024)
                 file = try TemporaryFiles.fresh(extension: "mov"); temporary = file
                 try await vault.engine.materialize(id: id, to: file)
-                guard vault.unlocked, generation == vault.generation else { throw VaultError.locked }
+                guard active, canUseSource else { throw VaultError.locked }
             } else if let input = request.source { file = input }
             else { throw WallpaperError.invalid }
             let seconds = try await AVURLAsset(url: file).load(.duration).seconds
             guard let valid = edit.normalized(sourceDuration: seconds) else { throw WallpaperError.invalid }
             let image = try await WallpaperVideo.poster(file, seconds: valid.start + valid.still)
             try Task.checkCancellation()
-            guard active, area != .library || (vault.unlocked && generation == vault.generation) else { return }
+            guard active, canUseSource else { return }
             duration = seconds; edit = valid; source = file; poster = image; keep = true
         } catch { if active, !Task.isCancelled { self.error = error.localizedDescription } }
     }
     private func previewLoop() {
         if previewing { previewTask?.cancel(); playback.clear(); previewing = false; return }
-        guard let source, !preparingPreview else { return }
+        guard active, canUseSource, let source, !preparingPreview else { return }
         preparingPreview = true; let chosen = edit
         previewTask = Task {
             defer { preparingPreview = false }
             do {
                 try await playback.preview(source, edit: chosen)
                 try Task.checkCancellation()
-                guard active, chosen == edit else { playback.clear(); return }
+                guard active, canUseSource, chosen == edit else { playback.clear(); return }
                 previewing = true; playback.playback(previewAllowed)
             } catch { if active, !Task.isCancelled { self.error = error.localizedDescription } }
         }
     }
     private func save() {
-        guard let source, let chosen = edit.normalized(sourceDuration: duration), !saving else { return }
+        guard active, canUseSource, let source, let chosen = edit.normalized(sourceDuration: duration), !saving else { return }
         saving = true; error = nil; previewTask?.cancel(); playback.clear(); previewing = false
-        let generation = vault.generation
         operation = Task {
             defer { saving = false }
             var newID: String?
@@ -186,10 +200,9 @@ struct WallpaperEditor: View {
                     try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
                     selectedID = id
                 } else {
-                    guard vault.unlocked, vault.generation == generation, let id = request.libraryID,
-                          vault.items.contains(where: { $0.id == id && !$0.isPreviewHidden && $0.deletedAt == nil }) else { throw VaultError.locked }
+                    guard canUseSource, let id = request.libraryID else { throw VaultError.locked }
                     loopURL = try await WallpaperVideo.prepare(source, edit: chosen)
-                    guard vault.unlocked, vault.generation == generation else { throw VaultError.locked }
+                    guard canUseSource else { throw VaultError.locked }
                     selectedID = id.uuidString
                 }
                 try Task.checkCancellation(); guard active else { return }

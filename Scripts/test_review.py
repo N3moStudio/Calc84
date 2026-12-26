@@ -151,6 +151,13 @@ class ReviewTests(unittest.TestCase):
             photo.write_bytes(data)
             result = dict(extraScreens={group.name: {photo.stem: hashlib.sha256(data).hexdigest()}})
             self.assertEqual(verify_screens(root, result), 1)
+            with self.assertRaises(ValueError):
+                verify_screens(root, dict(result, partialScreens=result['extraScreens']))
+            partial = root / 'partial-A-dark'
+            partial.mkdir()
+            (partial / photo.name).write_bytes(data)
+            result['partialScreens'] = {partial.name: {photo.stem: hashlib.sha256(data).hexdigest()}}
+            self.assertEqual(verify_screens(root, result), 2)
             photo.write_bytes(data + b'changed')
             with self.assertRaises(ValueError):
                 verify_screens(root, result)

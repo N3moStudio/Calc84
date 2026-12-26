@@ -66,14 +66,15 @@ final class CalculatorActivity {
         updates = Task {
             await preceding?.value
             let blocked = EmergencyAccess.blocked
-            let state = CalculatorAttributes.ContentState(mark: HomeIconSelection.shared.selected.rawValue,
-                calculation: EmergencyAccess.share && blocked ? last : nil)
-            let content = ActivityContent(state: state, staleDate: nil)
             let existing = Current.activities
             for activity in existing.dropFirst(blocked ? 1 : 0) {
                 await activity.end(nil, dismissalPolicy: .immediate)
             }
             guard blocked, EmergencyAccess.blocked else { return }
+            // Ending duplicates can suspend while permission is revoked or history is cleared.
+            let state = CalculatorAttributes.ContentState(mark: HomeIconSelection.shared.selected.rawValue,
+                calculation: EmergencyAccess.share ? last : nil)
+            let content = ActivityContent(state: state, staleDate: nil)
             if let first = existing.first {
                 await first.update(content)
             } else if start && ActivityAuthorizationInfo().areActivitiesEnabled {

@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import Combine
 import UIKit
 import ImageIO
 import UniformTypeIdentifiers
@@ -73,7 +74,9 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     deinit { NotificationCenter.default.removeObserver(self) }
     override func viewDidLoad() {
         super.viewDidLoad()
-        for name in [UIScene.willDeactivateNotification, UIApplication.willResignActiveNotification] {
+        for name in [UIScene.willDeactivateNotification, UIApplication.willResignActiveNotification,
+                     UIApplication.protectedDataWillBecomeUnavailableNotification,
+                     UIScene.didEnterBackgroundNotification, UIApplication.didEnterBackgroundNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(coverPrivateContent), name: name, object: nil)
         }
         NotificationCenter.default.addObserver(self, selector: #selector(resumeVisibleContent), name: UIApplication.didBecomeActiveNotification, object: nil)
@@ -522,12 +525,13 @@ final class MemoryCell: UICollectionViewCell {
     private let transfer = UIActivityIndicatorView(style: .medium)
     private var task: Task<Void, Never>?
     private var hasThumbnail = false
+    private var visibility: AnyCancellable?
     private(set) var itemID: UUID?
     private let cover = HiddenCoverView(frame: .zero)
     private var revision = UUID()
     var transitionView: UIView { cover.isHidden ? photo : cover }
     func prepareTransition(_ image: UIImage?) {
-        if cover.isHidden, !hasThumbnail, let image { photo.image = image; placeholder.isHidden = true }
+        if itemID != nil, cover.isHidden, !hasThumbnail, let image { photo.image = image; placeholder.isHidden = true }
     }
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -591,10 +595,19 @@ final class MemoryCell: UICollectionViewCell {
             return vault?.permitsOverview(item.id, generation: session) == true
         }
         guard !item.isPreviewHidden, allowed() else {
-            cache.removeObject(forKey: item.id as NSUUID)
-            cover.isHidden = false
-            accessibilityLabel = item.isVideoPreview ? "Hidden video" : "Hidden photo"
+            conceal(item, cache: cache)
             return
+        }
+        // Retire even cached transition sources synchronously. Details can
+        // dismiss the viewer before the next grouped library snapshot arrives.
+        visibility = vault?.$items.dropFirst().sink { [weak self] updated in
+            guard let self, self.revision == token, self.itemID == item.id else { return }
+            guard let next = updated.first(where: { $0.id == item.id && $0.visible }) else {
+                cache.removeObject(forKey: item.id as NSUUID)
+                self.clear()
+                return
+            }
+            if next.isPreviewHidden { self.conceal(next, cache: cache) }
         }
         favorite.isHidden = item.favorite != true
         protectionLock.isHidden = !item.isDeletionProtected
@@ -639,6 +652,13 @@ final class MemoryCell: UICollectionViewCell {
             self.previewStatus = nil; self.updateAccessibility()
         }
     }
+    private func conceal(_ item: VaultItem, cache: NSCache<NSUUID, UIImage>) {
+        clear()
+        cache.removeObject(forKey: item.id as NSUUID)
+        itemID = item.id
+        cover.isHidden = false
+        accessibilityLabel = item.isVideoPreview ? "Hidden video" : "Hidden photo"
+    }
     private func showPreviewUnavailable() {
         placeholder.image = UIImage(systemName: "exclamationmark.triangle")
         previewStatus = "Preview unavailable"; updateAccessibility()
@@ -672,13 +692,14 @@ final class MemoryCell: UICollectionViewCell {
         accessibilityHint = selecting ? (selected ? "Double-tap to deselect." : "Double-tap to select.") : "Double-tap to open."
     }
     func clear() {
+        visibility = nil
         revision = UUID(); cover.isHidden = true
         previewStatus = nil; protectionLock.isHidden = true
         showBackup(.none)
         task?.cancel(); task = nil; photo.image = nil; itemID = nil; hasThumbnail = false
         placeholder.image = nil; placeholder.isHidden = true; accessibilityValue = nil
         duration.text = nil; favorite.isHidden = true; check.isHidden = true
-        accessibilityLabel = nil; accessibilityHint = nil
+        accessibilityLabel = nil; accessibilityHint = nil; accessibilityCustomActions = nil
     }
     override func prepareForReuse() { super.prepareForReuse(); clear() }
 }

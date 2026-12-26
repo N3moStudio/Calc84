@@ -109,7 +109,9 @@ extension Calc84UITests {
         enter("123456")
         let display = app.descendants(matching: .any).matching(identifier: "Calculator display").firstMatch
         XCTAssertTrue(display.waitForExistence(timeout: 5))
-        XCTAssertEqual(display.value as? String, "123456")
+        // Password-length direct entries are redacted, but selection and replacement still work.
+        XCTAssertEqual(display.value as? String, "Number entered")
+        XCTAssertFalse(display.label.contains("123456"))
         func requireValue(_ value: String, on element: XCUIElement, line: UInt = #line) {
             let state = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: element)
             XCTAssertEqual(XCTWaiter.wait(for: [state], timeout: 5), .completed, file: #filePath, line: line)

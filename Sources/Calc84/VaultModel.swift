@@ -175,13 +175,17 @@ final class VaultModel: ObservableObject {
         let ticket = generation
         await lockTask?.value
         guard ticket == generation else { return false }
-        exists = await engine.exists()
+        let hasLibrary = await engine.exists()
+        guard ticket == generation, !interrupted, !EmergencyAccess.blocked else { return false }
+        exists = hasLibrary
         // An empty hold presents setup or authenticated recovery. It never unlocks a library.
         if code.isEmpty { return true }
         guard exists, VaultCode.valid(code) else { return false }
         do {
             let id = try await engine.identifier()
-            guard let credential = try await deviceAccess.unlock(code: code, id: id), ticket == generation else { return false }
+            guard ticket == generation, !interrupted, !EmergencyAccess.blocked else { return false }
+            guard let credential = try await deviceAccess.unlock(code: code, id: id),
+                  ticket == generation, !interrupted, !EmergencyAccess.blocked else { return false }
             let result = try await engine.unlock(credential: credential)
             guard ticket == generation else { await engine.lock(); return false }
             let preferences = try await engine.cloudPreferences()

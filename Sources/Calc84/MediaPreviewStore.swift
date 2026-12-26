@@ -1,9 +1,16 @@
 #if os(iOS)
 import SwiftUI
+import AVFoundation
+import Combine
 import Photos
 import ImageIO
 import UniformTypeIdentifiers
 import CalcCore
+
+struct RevealVisit: Equatable {
+    let itemID: UUID
+    let generation: UUID
+}
 
 /// Only the current page and its immediate neighbors may retain decoded media.
 @MainActor
@@ -12,6 +19,8 @@ final class MediaPreviewStore: ObservableObject {
     @Published var zoomedID: UUID?
     private var assets: [UUID: MediaPreviewAsset] = [:]
     private var prefetch: Task<Void, Never>?
+    private var unlocked: AnyCancellable?
+    private var visibility: AnyCancellable?
 
     var isRevealing: Bool { activeID.flatMap { assets[$0] }?.revealed == true }
 
@@ -27,10 +36,25 @@ final class MediaPreviewStore: ObservableObject {
         }
         let value = MediaPreviewAsset(item: item); assets[item.id] = value; return value
     }
-    func focus(_ position: Int, items: [VaultItem], vault: VaultModel, approved: UUID? = nil) {
+    func focus(_ position: Int, items: [VaultItem], vault: VaultModel, approved: RevealVisit? = nil) {
         guard items.indices.contains(position), vault.unlocked,
-              let selected = vault.items.first(where: { $0.id == items[position].id }),
-              !selected.isPreviewHidden || approved == selected.id else { clear(); return }
+              let selected = vault.items.first(where: { $0.id == items[position].id && $0.visible }),
+              !selected.isPreviewHidden || approved == RevealVisit(itemID: selected.id, generation: vault.generation)
+        else { clear(); return }
+        // SwiftUI sheets do not have the grid's UIKit presentation controller.
+        // Tear down their media on the same turn as a lock or a visibility edit.
+        unlocked = vault.$unlocked.dropFirst().sink { [weak self] allowed in
+            if !allowed { self?.clear() }
+        }
+        visibility = vault.$items.dropFirst().sink { [weak self] updated in
+            guard let self else { return }
+            for (id, asset) in self.assets {
+                let next = updated.first { $0.id == id && $0.visible }
+                guard next?.isPreviewHidden != asset.item.isPreviewHidden else { continue }
+                if id == self.activeID { self.clear(); return }
+                asset.dispose()
+            }
+        }
         prefetch?.cancel(); zoomedID = nil; activeID = items[position].id
         let generation = vault.generation
         let indices = [position, position + 1, position - 1].filter { items.indices.contains($0) }
@@ -39,7 +63,7 @@ final class MediaPreviewStore: ObservableObject {
             if !keep.contains(id) { assets.removeValue(forKey: id)?.dispose() }
             else if id != activeID {
                 if let asset = assets[id], asset.item.isPreviewHidden || asset.item.byteCount > 32 * 1024 * 1024 { asset.dispose() }
-                else { assets[id]?.cancelLoading() }
+                else { assets[id]?.stopPlayer(); assets[id]?.cancelLoading() }
             }
         }
         let current = asset(for: selected)
@@ -63,13 +87,15 @@ final class MediaPreviewStore: ObservableObject {
                 // large/video originals are prepared only when they become current.
                 guard !item.isPreviewHidden, item.byteCount <= 16 * 1024 * 1024, item.companionID == nil,
                       UTType(item.contentType)?.conforms(to: .image) == true else { continue }
-                guard !Task.isCancelled, generation == vault.generation, self.activeID == items[position].id else { return }
+                guard !Task.isCancelled, vault.permitsOverview(item.id, generation: generation),
+                      self.activeID == items[position].id else { return }
                 let asset = self.asset(for: item); asset.load(vault: vault, full: true)
                 await asset.operation?.value
             }
         }
     }
     func clear() {
+        unlocked = nil; visibility = nil
         prefetch?.cancel(); prefetch = nil; activeID = nil; zoomedID = nil
         for asset in assets.values { asset.dispose() }; assets.removeAll()
     }
@@ -86,6 +112,7 @@ final class MediaPreviewAsset: ObservableObject {
     @Published private(set) var image: UIImage?
     private(set) var thumbnailImage: UIImage?
     @Published private(set) var livePhoto: PHLivePhoto?
+    @Published private(set) var player: AVPlayer?
     @Published private(set) var url: URL?
     @Published private(set) var error: String?
     @Published private(set) var motionError: String?
@@ -95,17 +122,29 @@ final class MediaPreviewAsset: ObservableObject {
     private var companion: URL?
     init(item: VaultItem) { self.item = item }
 
+    func preparePlayer() {
+        guard player == nil, let url, item.isVideoPreview, !item.isPreviewHidden || revealed else { return }
+        let prepared = AVPlayer(url: url)
+        if item.isPreviewHidden { prepared.allowsExternalPlayback = false }
+        player = prepared
+    }
+    func stopPlayer() {
+        guard let player else { return }
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        self.player = nil
+    }
     func cancelLoading() {
         operationID = UUID(); operation?.cancel(); operation = nil; loadingFull = false
     }
     func dispose() {
-        cancelLoading(); revealed = false; image = nil; thumbnailImage = nil; livePhoto = nil; error = nil; motionError = nil
+        stopPlayer(); cancelLoading(); revealed = false; image = nil; thumbnailImage = nil; livePhoto = nil; error = nil; motionError = nil
         if let url { try? FileManager.default.removeItem(at: url) }; url = nil
         if let companion { try? FileManager.default.removeItem(at: companion) }; companion = nil
     }
     func load(vault: VaultModel, full: Bool, revealed: Bool = false) {
         guard vault.unlocked, !item.isPreviewHidden || revealed,
-              vault.items.contains(where: { $0.id == item.id && $0.isPreviewHidden == item.isPreviewHidden }) else { return }
+              vault.items.contains(where: { $0.id == item.id && $0.visible && $0.isPreviewHidden == item.isPreviewHidden }) else { return }
         self.revealed = revealed
         let needsMotion = item.companionID != nil && livePhoto == nil && motionError == nil
         guard full ? (url == nil || needsMotion) : image == nil else { return }
@@ -176,7 +215,7 @@ final class MediaPreviewAsset: ObservableObject {
         try Task.checkCancellation()
         guard vault.unlocked, generation == vault.generation, operationID == request,
               !item.isPreviewHidden || revealed,
-              vault.items.contains(where: { $0.id == item.id && $0.isPreviewHidden == item.isPreviewHidden }) else { throw CancellationError() }
+              vault.items.contains(where: { $0.id == item.id && $0.visible && $0.isPreviewHidden == item.isPreviewHidden }) else { throw CancellationError() }
     }
 }
 #endif

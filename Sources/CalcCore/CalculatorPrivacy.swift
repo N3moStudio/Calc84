@@ -23,8 +23,21 @@ public struct EqualsPair {
 /// subset than private, session-only history, including no code-length digit runs.
 public enum CompletedMath {
     public static func isOperation(_ expression: String) -> Bool {
-        expression.dropFirst().contains(where: { "+−-×÷*/^!%".contains($0) })
-            || (expression.contains("(") && expression.contains(where: { $0.isLetter }))
+        // Only classify successfully evaluated expressions. A sign can belong
+        // to a grouped number or its exponent, e.g. (-42) or 1E-3.
+        var previous: Character?
+        var beforePrevious: Character?
+        for symbol in expression where !symbol.isWhitespace {
+            if "×÷*/^!%²³".contains(symbol) { return true }
+            if symbol == "(", previous?.isLetter == true { return true }
+            if "+−-".contains(symbol), let previous {
+                if previous.isNumber || ".)π".contains(previous) { return true }
+                if previous == "e", beforePrevious?.isNumber != true, beforePrevious != "." { return true }
+            }
+            beforePrevious = previous
+            previous = symbol
+        }
+        return false
     }
 
     public static func eligible(_ expression: String, answer: String) -> Bool {

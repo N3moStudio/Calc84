@@ -185,9 +185,21 @@ extension Calc84UITests {
         guard app.state == .runningForeground, !app.alerts.firstMatch.exists, !system.alerts.firstMatch.exists,
               !app.keyboards.firstMatch.exists, !app.secureTextFields.firstMatch.exists,
               !app.staticTexts["setup.newRecoveryKey"].exists else { throw CaptureError.interruption }
-        let picture = app.screenshot()
+        // The application crop can remain portrait after UI rotation. Check the
+        // full display against the settled window before attaching a wide frame.
+        let wide = state.hasSuffix("-wide")
+        var picture = wide ? XCUIScreen.main.screenshot() : app.screenshot()
+        if wide {
+            for _ in 0..<4 where picture.image.size.width <= picture.image.size.height {
+                Thread.sleep(forTimeInterval: 0.4)
+                picture = XCUIScreen.main.screenshot()
+            }
+            guard picture.image.size.width > picture.image.size.height, app.state == .runningForeground,
+                  !app.alerts.firstMatch.exists, !system.alerts.firstMatch.exists,
+                  app.buttons["Equals"].firstMatch.isHittable else { throw CaptureError.interruption }
+        }
         let pixels = try XCTUnwrap(picture.image.cgImage)
-        let size = app.frame.size
+        let size = wide ? app.windows.firstMatch.frame.size : app.frame.size
         let scale = CGFloat(pixels.width) / size.width
         XCTAssertEqual(scale, scale.rounded(), accuracy: 0.01)
         XCTAssertEqual(CGFloat(pixels.height) / size.height, scale, accuracy: 0.01)

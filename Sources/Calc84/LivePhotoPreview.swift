@@ -51,7 +51,8 @@ struct LivePhotoPreview: UIViewRepresentable {
         }
         view.isAccessibilityElement = true; view.accessibilityLabel = "Live Photo"
         view.accessibilityCustomActions = [UIAccessibilityCustomAction(name: "Play Live Photo", actionHandler: { [weak view] _ in
-            view?.startPlayback(with: .full); return true
+            guard let view, view.livePhoto != nil, view.window?.windowScene?.activationState == .foregroundActive else { return false }
+            view.startPlayback(with: .full); return true
         })]
         return view
     }
@@ -62,6 +63,7 @@ struct LivePhotoPreview: UIViewRepresentable {
             NotificationCenter.default.removeObserver(view, name: event, object: nil)
         }
         view.stopPlayback()
+        view.accessibilityCustomActions = nil
         view.livePhoto = nil
     }
 }

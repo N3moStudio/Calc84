@@ -13,7 +13,7 @@ import sys
 import time
 
 from review_gates import (APP, SOURCE_30, BASE, ORIGINAL, HEAVY, PHASES, PROBE, REVIEW, ROOT, SCREEN_NAMES, SEED, UI,
-                          check_native, check_summary, diagnostics, expected, require, revision,
+                          check_native, check_summary, diagnostics, expected, passed_cases, require, revision,
                           source_digest, verify_methods)
 
 OUT = ROOT / '.build/review'
@@ -239,13 +239,19 @@ class Review:
             process = subprocess.run(command, env=env, stdout=stream, stderr=subprocess.STDOUT)
         log = logfile.read_text(errors='replace')
         for state, width, height, scale in re.findall(r'QA_SCREEN ([a-z-]+) (\d{2,4}) (\d{2,4}) ([123])\b', log):
-            if state in PALETTE + DEVICE_SCREENS:
+            if state in PALETTE + DEVICE_SCREENS + ['emergency']:
                 self.report.setdefault('display', {}).setdefault(name, {})[state] = [int(width), int(height), int(scale)]
         for marker in ('QA_RETURN_LOCKED', 'QA_RETURN_REVIEW'):
             if marker in log:
                 print(marker, flush=True)
         if process.returncode:
             diagnostics(log)
+            if methods:
+                # Keep the first failure, including independent neighbors that
+                # completed. These never contribute to the passing phase gate.
+                observed = passed_cases(log)
+                self.report.setdefault('partialMethods', {})[name] = sorted(
+                    method for method in methods if method.split('/', 1)[1] in observed)
             if not building and result.is_dir():
                 self.preserve_partial(name, result)
             if name.startswith(('original-', 'A-', 'B-')) and 'testReviewScreenshots' in log and any(
@@ -270,6 +276,10 @@ class Review:
                     if 'Missing button: ' + label in log:
                         print('Missing calculator control', label, flush=True)
             if building:
+                if name == 'build' and os.getenv('CALC84_SPLIT_QA') == '1':
+                    # Independent phases share the same generated candidate project.
+                    # Stop before a second compile if the first build itself failed.
+                    (SIM / 'compile-failed').write_text('failed')
                 for msg in re.findall(r'([\w.-]+\.swift:\d+:\d+: error: [^\n]{1,200})', log)[:20]:
                     print(msg, flush=True)
             raise SystemExit('Xcode failed during ' + name)
@@ -414,6 +424,8 @@ class Review:
         approved = set()
         if re.fullmatch(r'[AB]-(light|dark)(-reboot)?', name):
             approved = SCREEN_NAMES | {'review-scientific', 'review-scientific-wide'}
+        elif name == 'testDoubleEqualsBlocksAcrossLaunchAndNeverAuthenticates':
+            approved = {'review-emergency'}
         elif name == 'testHiddenPreviewConsentEndsAtLock':
             approved = {'review-concealed', 'review-consent'}
         elif name == 'journey':
@@ -629,6 +641,8 @@ class Review:
                     simctl('launch', self.device, 'com.apple.DocumentsApp')
                     time.sleep(5)
                 result = self.xcode(method.rsplit('/', 1)[1], {method})
+                if method.endswith('/testDoubleEqualsBlocksAcrossLaunchAndNeverAuthenticates'):
+                    self.record_extra('block', result, ['emergency'])
                 if method.endswith('/testHiddenPreviewConsentEndsAtLock'):
                     self.record_extra('hidden', result, ['concealed', 'consent'])
                 if method.endswith('/testCompactPalettesAndSizing'):
@@ -717,6 +731,14 @@ class Review:
 
 def validate_candidate_phase(data, phase):
     runtime = '26-5' if phase == 'devices' else '26-2'
+    if phase == 'reference41':
+        require(data.get('reference') == SOURCE_41 and data.get('referenceSource') == DIGEST_41
+                and data['runtime'] == 'com.apple.CoreSimulator.SimRuntime.iOS-26-2'
+                and data['runs'] == {'reference-light': 1, 'reference-dark': 1}, 'Invalid baseline comparison')
+        for mode in ('light', 'dark'):
+            require(set(data['extraScreens']['reference-' + mode]) == {'review-' + name for name in PALETTE},
+                    'Missing comparison images')
+        return
     require(data['runtime'] == 'com.apple.CoreSimulator.SimRuntime.iOS-' + runtime and
             data.get('activityExtension') is True and data['runs'], 'Wrong runtime, missing widget or empty phase')
     if phase in ('upgrade30', 'upgrade40'):
@@ -734,7 +756,7 @@ def validate_candidate_phase(data, phase):
 def verify_screens(folder, result):
     """Reject stale, missing and unreported PNGs, including all auxiliary groups."""
     files = {}
-    for key in ('captures', 'extraScreens'):
+    for key in ('captures', 'extraScreens', 'partialScreens'):
         for group, captures in result.get(key, {}).items():
             require(re.fullmatch('[A-Za-z0-9-]+', group), 'Unsafe review directory')
             for label, digest in captures.items():
@@ -754,6 +776,8 @@ def collect(folder):
     result = dict(sha=revision(), source=source_digest(), phases={}, captures={}, passed=[])
     split = os.getenv('CALC84_SPLIT_QA') == '1'
     phases = (*PHASES, 'palettes', 'upgrade30', 'upgrade40') if split else PHASES
+    if split and os.getenv('CALC84_REFERENCE_QA') == '1':
+        phases = (*phases, 'reference41')
     for phase in phases:
         paths = list(folder.rglob(phase + '.json'))
         require(len(paths) == 1, 'Missing or duplicate phase ' + phase)
@@ -769,9 +793,14 @@ def collect(folder):
             result['phases'][phase] = data['runs']
         else:
             result.setdefault('additionalPhases', {})[phase] = data['runs']
-        result['passed'].extend(data['passed'])
+        if phase == 'reference41':
+            result.update(reference=SOURCE_41, referenceSource=DIGEST_41)
+        else:
+            result['passed'].extend(data['passed'])
         result['captures'].update(data['captures'])
         result.setdefault('extraScreens', {}).update(data.get('extraScreens', {}))
+        if data.get('partialScreens'):
+            result.setdefault('partialScreens', {}).update(data['partialScreens'])
         for name in ('installed', 'baseline', 'directUpdates', 'journeyUpdates', 'upgraded', 'loopback', 'highBitrate', 'devices', 'iconResult'):
             if data.get(name):
                 result[name] = data[name]

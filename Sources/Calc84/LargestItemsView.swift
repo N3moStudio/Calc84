@@ -162,8 +162,19 @@ struct LargestItemPreview: View {
     @StateObject private var previews = MediaPreviewStore()
 
     var body: some View {
-        MediaBrowser(items: items, initial: initial, previews: previews, close: { dismiss() }, didShow: { _ in })
+        MediaBrowser(items: items, initial: initial, previews: previews, close: close, didShow: { _ in })
+            .interactiveDismissDisabled(previews.isRevealing)
             .onDisappear { previews.clear() }
+    }
+
+    private func close() {
+        guard previews.isRevealing else { dismiss(); return }
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            previews.clear()
+            dismiss()
+        }
     }
 }
 #endif

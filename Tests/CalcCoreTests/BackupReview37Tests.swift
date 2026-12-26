@@ -237,6 +237,7 @@ final class BackupReview37Tests: XCTestCase {
         try a.update(id: first.id, album: "Sea")
         try b.update(id: other.id, album: "Sky")
         try b.setPreviewHidden(ids: [other.id], enabled: true)
+        try b.setDeletionProtection(ids: [other.id], enabled: true)
         try b.setCloudPolicy(.init(blocked: [other.id]), provider: .mega)
         for skip in [true, false] {
             let db = try library(String(skip))
@@ -245,10 +246,68 @@ final class BackupReview37Tests: XCTestCase {
             XCTAssertEqual(result.added, 1)
             let merged = try XCTUnwrap(db.items.first)
             XCTAssertTrue(merged.isPreviewHidden)
+            XCTAssertTrue(merged.isDeletionProtected)
             XCTAssertEqual(Set(merged.albumNames), skip ? ["Sea", "Sky"] : ["Sea"])
             XCTAssertEqual(try db.cloudPreferences().mega.blocked, [merged.id])
             XCTAssertTrue(try db.cloudPreferences().mega.selected.isEmpty)
         }
+    }
+
+    func testRepeatedLocalCopiesShareReviewRestrictionsAndUseTheReviewedMergeTarget() throws {
+        let input = try library("incoming")
+        let match = try add(4, to: input)
+        try input.update(id: match.id, album: "Incoming")
+        try add(9, to: input)
+        let incoming = try source(input)
+        for skip in [true, false] {
+            let db = try library(String(skip))
+            let restricted = try add(4, to: db)
+            let shown = try add(4, to: db)
+            try db.setPreviewHidden(ids: [restricted.id], enabled: true)
+            try db.setDeletionProtection(ids: [restricted.id], enabled: true)
+            try db.setCloudPolicy(.init(mode: .automatic, blocked: [restricted.id]), provider: .mega)
+            let koofr = CloudBackupPolicy(selected: [shown.id])
+            try db.setCloudPolicy(koofr, provider: .koofr)
+
+            let plan = try db.review([incoming])
+            let group = try XCTUnwrap(plan.matches.first(where: \.hasLocal))
+            XCTAssertEqual(group.copies.filter(\.local).map(\.item.id), [shown.id])
+            XCTAssertTrue(group.copies.contains { $0.item.isPreviewHidden })
+            let selected = skip ? plan.suggested : plan.incoming
+            _ = try db.applyReview(plan, selected: selected, skipDuplicates: skip)
+            let credential = try db.credential()
+            db.lock()
+            try db.unlock(credential: credential)
+            let result = try XCTUnwrap(db.items.first { $0.albumNames.contains("Incoming") })
+            if skip { XCTAssertEqual(result.id, shown.id) }
+            else { XCTAssertFalse([restricted.id, shown.id].contains(result.id)) }
+            XCTAssertTrue(result.isPreviewHidden)
+            XCTAssertTrue(result.isDeletionProtected)
+            XCTAssertTrue(try XCTUnwrap(db.items.first { $0.id == restricted.id }).isPreviewHidden)
+            XCTAssertEqual(try db.cloudPreferences().koofr, koofr)
+            XCTAssertEqual(try db.cloudPreferences().mega, .init(mode: .automatic, blocked: [restricted.id, result.id]))
+            try db.setDeletionProtection(ids: [result.id], enabled: false)
+            XCTAssertFalse(try db.cloudPlan(provider: .mega).itemIDs.contains(result.id))
+        }
+    }
+
+    func testDirectImportPrefersActiveMatchWithoutDroppingDeletedCopyRestrictions() throws {
+        let db = try library("live"), input = try library("backup")
+        let active = try add(6, to: db), deleted = try add(6, to: db)
+        try db.setPreviewHidden(ids: [deleted.id], enabled: true)
+        try db.setCloudPolicy(.init(blocked: [deleted.id]), provider: .koofr)
+        try db.update(id: deleted.id, deleted: true)
+        let incoming = try add(6, to: input)
+        let plan = try db.review([source(input)])
+        let shown = try XCTUnwrap(plan.matches.first?.copies.first)
+        XCTAssertEqual(shown.item.id, active.id)
+        XCTAssertTrue(shown.item.isPreviewHidden)
+        let result = try db.importBackup(input, selected: [incoming.id])
+        XCTAssertEqual(result.skipped, 1)
+        XCTAssertTrue(result.items.allSatisfy(\.isPreviewHidden))
+        XCTAssertEqual(result.items.filter { $0.deletedAt == nil }.map(\.id), [active.id])
+        XCTAssertEqual(try db.cloudPreferences().koofr.blocked, [active.id, deleted.id])
+        XCTAssertEqual(try db.cloudPreferences().mega, .init())
     }
 
     func testFailureInSecondBackupCannotPublishPartialFirstBackup() throws {

@@ -22,8 +22,12 @@ struct LibraryView: View {
                 if let review = vault.photoImportReview {
                     ZStack {
                         Color.black.opacity(0.35).ignoresSafeArea().onTapGesture { }
-                        ScrollView { PhotoImportReviewView(review: review) { vault.photoImportReview = nil }
-                            .frame(maxWidth: .infinity).padding(24) }
+                        ScrollView {
+                            PhotoImportReviewView(review: review) {
+                                if vault.photoImportReview?.id == review.id { vault.photoImportReview = nil }
+                            }
+                            .frame(maxWidth: .infinity).padding(24)
+                        }
                             .scrollBounceBehavior(.basedOnSize).defaultScrollAnchor(.center)
                     }
                 }
@@ -114,8 +118,14 @@ private struct LibraryPane: View {
         photoIndexingEnabled ? "Search names, albums, tags or text" : "Search names, albums or tags"
     }
     private var isActive: Bool { navigation.selected == pageTab }
+    private enum AddDestination { case photos, files, backup }
+    private struct AddRequest: Equatable {
+        let id = UUID()
+        let generation: UUID
+    }
     @State private var adding = false
-    @State private var pendingAdd: String?
+    @State private var addRequest: AddRequest?
+    @State private var pendingAdd: AddDestination?
     @State private var photoPicker = false
     @State private var addingBackup = false
     @State private var removeReceived = false
@@ -191,11 +201,17 @@ private struct LibraryPane: View {
         }
         .sheet(isPresented: $albumSheet) { albumEditor }
         .sheet(isPresented: $files) { NavigationStack { SharedFilesImportView() } }
-        .sheet(item: Binding(get: { isActive ? vault.fileImportReview : nil }, set: { if isActive { vault.fileImportReview = $0 } })) {
+        .sheet(item: fileReview) {
             FileImportReviewView(review: $0).environmentObject(vault)
         }
-        .photosPicker(isPresented: $photoPicker, selection: $photos, maxSelectionCount: 250, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current, photoLibrary: .shared())
-        .onChange(of: photos) { _, value in if !value.isEmpty { vault.importPhotos(value); photos = [] } }
+        .photosPicker(isPresented: $photoPicker, selection: pickerSelection, maxSelectionCount: 250, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current, photoLibrary: .shared())
+        .onChange(of: photos) { [request = addRequest] _, value in
+            guard !value.isEmpty, let request, request == addRequest else { return }
+            photos = []
+            addRequest = nil
+            guard request.generation == vault.generation, vault.unlocked else { return }
+            vault.importPhotos(value)
+        }
         .onChange(of: selection) { _, value in if value.isEmpty { selecting = false } }
         .onChange(of: search) { _, _ in selection = [] }
         .onChange(of: isActive) { _, active in if !active { searchFocused = false } }
@@ -230,7 +246,8 @@ private struct LibraryPane: View {
             await vault.refreshLibraryExtras()
         }
         .libraryDeletionAlert($deletion) { selection = []; selecting = false }
-        .onChange(of: vault.unlocked) { _, unlocked in if !unlocked { photos = []; selection = []; search = "" } }
+        .onReceive(vault.privacyInterruption) { _ in cancelAdd() }
+        .onChange(of: vault.unlocked) { _, unlocked in if !unlocked { cancelAdd(); selection = []; search = "" } }
         .confirmationDialog("Remove the received copy?", isPresented: $removeReceived, titleVisibility: .visible) {
             Button("Remove Received Copy", role: .destructive) { shared.discard() }
         } message: { Text("The original backup in Files stays where it is. You can choose it again with the Files picker.") }
@@ -370,7 +387,7 @@ private struct LibraryPane: View {
                     .accessibilityHint("Clears the current library filter.")
             }
             else if pageTab == .library && filter == "All" && !selecting && !vault.busy {
-                Button { adding = true } label: {
+                Button(action: beginAdd) {
                     Label("Add Photos or Files", systemImage: "plus")
                         .foregroundStyle(Calc84Palette.color(.onAccent, theme: theme))
                 }
@@ -418,7 +435,7 @@ private struct LibraryPane: View {
             .frame(width: 44, height: 44).contentShape(Rectangle())
     }
     @ViewBuilder private var headerActions: some View {
-        let add = Button { adding = true } label: { librarySymbol("plus") }
+        let add = Button(action: beginAdd) { librarySymbol("plus") }
             .accessibilityLabel("Add to Library").disabled(vault.busy)
         let settingsButton = Button { settings = true } label: { librarySymbol("gearshape") }
             .accessibilityLabel("Settings")
@@ -588,27 +605,66 @@ private struct LibraryPane: View {
             }
         }
     }
+    private func beginAdd() {
+        guard vault.unlocked, isActive, !vault.busy else { return }
+        addRequest = AddRequest(generation: vault.generation)
+        pendingAdd = nil
+        photos = []
+        adding = true
+    }
+
+    private func cancelAdd() {
+        addRequest = nil
+        pendingAdd = nil
+        photos = []
+        adding = false
+        photoPicker = false
+        files = false
+        addingBackup = false
+        backupCenter = false
+    }
+
+    private var pickerSelection: Binding<[PhotosPickerItem]> {
+        // Photos can finish delivering after its presentation flag has cleared.
+        // Accept the binding from this request only, even after a quick re-login.
+        let request = addRequest
+        return Binding(get: { request == addRequest ? photos : [] }, set: { value in
+            guard let request, request == addRequest,
+                  request.generation == vault.generation, vault.unlocked else { return }
+            photos = value
+        })
+    }
+
+    private var fileReview: Binding<FileImportReview?> {
+        let id = vault.fileImportReview?.id
+        return Binding(get: { isActive ? vault.fileImportReview : nil }, set: { value in
+            // A late dismissal must not clear a newer review.
+            guard isActive, let id, vault.fileImportReview?.id == id, value == nil else { return }
+            vault.fileImportReview = nil
+        })
+    }
+
     private var addSheet: some View {
         NavigationStack {
             ThemedList {
-                Button { pendingAdd = "photos"; adding = false } label: {
+                Button { pendingAdd = .photos; adding = false } label: {
                     Label("Photos & Videos", systemImage: "photo.on.rectangle").frame(minHeight: 44)
                 }
-                Button { pendingAdd = "files"; adding = false } label: { Label("Import from Files", systemImage: "folder").frame(minHeight: 44) }
-                Button { pendingAdd = "backup"; adding = false } label: { Label("From a Backup", systemImage: "externaldrive.badge.plus").frame(minHeight: 44) }
+                Button { pendingAdd = .files; adding = false } label: { Label("Import from Files", systemImage: "folder").frame(minHeight: 44) }
+                Button { pendingAdd = .backup; adding = false } label: { Label("From a Backup", systemImage: "externaldrive.badge.plus").frame(minHeight: 44) }
             }.navigationTitle("Add to Library").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { adding = false } } }
         }.presentationDetents([.medium, .large])
     }
     private func routeAdd() {
-        guard vault.unlocked else { pendingAdd = nil; return }
-        switch pendingAdd {
-        case "photos": photoPicker = true
-        case "files": files = true
-        case "backup": addingBackup = true
-        default: break
+        defer { pendingAdd = nil }
+        guard let request = addRequest, request.generation == vault.generation, vault.unlocked,
+              isActive, let destination = pendingAdd else { addRequest = nil; return }
+        switch destination {
+        case .photos: photoPicker = true
+        case .files: addRequest = nil; files = true
+        case .backup: addRequest = nil; addingBackup = true
         }
-        pendingAdd = nil
     }
     private var actionBar: some View {
         let canDelete = selectedItems.contains { !$0.isDeletionProtected }

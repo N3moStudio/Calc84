@@ -5,7 +5,7 @@ extension Calc84UITests {
         app.descendants(matching: .any).matching(identifier: "Calculator display").firstMatch
     }
 
-    func testDoubleEqualsBlocksAcrossLaunchAndNeverAuthenticates() {
+    func testDoubleEqualsBlocksAcrossLaunchAndNeverAuthenticates() throws {
         openDisposableLibrary()
         tap("Settings"); tap("Privacy & Access")
         let option = app.switches["privacy.doubleEquals"].firstMatch
@@ -18,6 +18,8 @@ extension Calc84UITests {
         enter("128"); tap("Add"); tap("3"); tap("6")
         app.buttons["Equals"].doubleTap()
         XCTAssertEqual(calculatorReadout.value as? String, "0")
+        XCTAssertTrue(app.buttons["Equals"].isHittable)
+        try captureCalculator("emergency")
         app.terminate(); app.launch()
         XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 10))
         for _ in 0..<5 { enter("963852"); holdEquals() }
@@ -148,6 +150,7 @@ extension Calc84UITests {
         XCTAssertTrue(equals.firstMatch.isHittable)
         enter("160160")
         tap("Equals")
+        XCTAssertEqual(calculatorReadout.value as? String, "Number entered")
         holdEquals()
         XCTAssertFalse(app.staticTexts["A space of your own."].exists)
         enter("160160")
