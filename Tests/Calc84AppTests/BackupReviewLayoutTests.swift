@@ -30,7 +30,7 @@ final class BackupReviewLayoutTests: XCTestCase {
         }
     }
 
-    private func thumbnailsRendered(in image: UIImage) -> Bool {
+    private func loadedSample(in image: UIImage) -> Data? {
         // Sample every four points anywhere in the window. Each fixture has
         // a yellow sun, including the dimmed copies in duplicate groups.
         let width = Int(image.size.width / 4), height = Int(image.size.height / 4)
@@ -38,10 +38,10 @@ final class BackupReviewLayoutTests: XCTestCase {
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                   bytesPerRow: width * 4, space: space,
                   bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue)
-        else { return false }
+        else { return nil }
         context.draw(bitmap, in: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
         return withExtendedLifetime(context) {
-            guard let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return false }
+            guard let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
             var yellow = 0
             for x in 0..<width {
                 var blank = 0
@@ -52,11 +52,18 @@ final class BackupReviewLayoutTests: XCTestCase {
                     // An unloaded Bloom tile leaves a near-white strip much
                     // taller than a toolbar button. Reject partial loads too.
                     blank = min(r, g, b) > 242 ? blank + 1 : 0
-                    if blank >= 16 { return false }
+                    if blank >= 16 { return nil }
                 }
             }
-            return yellow > width * height / 200
+            guard yellow > width * height / 200 else { return nil }
+            return Data(bytes: pixels, count: width * height * 4)
         }
+    }
+
+    private func settled(_ sample: Data?, after previous: Data?) -> Bool {
+        guard let sample, let previous, sample.count == previous.count else { return false }
+        // Native glass can vary by a few channel levels while still.
+        return zip(sample, previous).allSatisfy { abs(Int($0.0) - Int($0.1)) <= 4 }
     }
 
     func testReviewWithRealEncryptedThumbnailsAndDuplicateSelection() async throws {
@@ -139,19 +146,25 @@ final class BackupReviewLayoutTests: XCTestCase {
             let deadline = ContinuousClock.now.advanced(by: .seconds(5))
             var image: UIImage
             var ready: Bool
+            var previousSample: Data?
             repeat {
                 try await Task.sleep(for: .milliseconds(100))
                 host.view.layoutIfNeeded()
                 image = renderer.image { _ in
                     XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true))
                 }
-                ready = thumbnailsRendered(in: image)
+                // The native switch may still be sliding after the photos
+                // arrive. Require two matching, fully loaded frames. Only
+                // the original full-resolution capture leaves this test.
+                let sample = loadedSample(in: image)
+                ready = settled(sample, after: previousSample)
+                previousSample = sample
             } while !ready && ContinuousClock.now < deadline
             let attachment = XCTAttachment(image: image)
             attachment.name = "review-bloom-" + mode
             attachment.lifetime = .keepAlways
             add(attachment)
-            XCTAssertTrue(ready, "Synthetic thumbnails did not finish rendering in \(mode)")
+            XCTAssertTrue(ready, "Backup grid and controls did not settle in \(mode)")
         }
     }
 }
