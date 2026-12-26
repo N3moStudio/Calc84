@@ -30,7 +30,7 @@ jobs:
             "QA calculator rotation and History": ["rotation"]
           }')[github.event.head_commit.message] }}
     name: iPhone 17 Pro Max · ${{ matrix.phase }}
-    runs-on: ${{ contains(fromJSON('["journey","privacy","devices","setup","readout"]'), matrix.phase) && 'macos-26' || 'macos-15' }}
+    runs-on: ${{ contains(fromJSON('["journey","privacy","devices","setup"]'), matrix.phase) && 'macos-26' || 'macos-15' }}
     timeout-minutes: 110
     env:
       CHECKS: ${{ matrix.phase }}
