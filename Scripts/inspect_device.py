@@ -20,6 +20,18 @@ SOURCE = ROOT / 'Sources/Calc84'
 SDK = '26.2'
 MINIMUM = '17.0'
 EXECUTABLES = (APP + 'Calc84', WIDGET + 'CalculatorActivity')
+# Use production copy long enough to survive Swift's small-string optimization.
+# The date editor explains a missing date while Details shows just "Unknown".
+APP_PROMPTS = (
+    b'Before updating or removing Calc84, save a backup outside the app.',
+    b'Choose Backup File',
+    b'The original has no date. Choose when it was taken.',
+    b'Create Library from Backups',
+    b'Move Selected to Recently Deleted',
+    b'Backup key or file password',
+    b'Block new uploads to MEGA and Koofr',
+    b'Separate tags with commas and find them in Search.',
+)
 ICON_PNG = re.compile(re.escape(APP) + '(?:' + '|'.join((PRIMARY, *ALTERNATES)) +
                       r')\d+x\d+(?:@[123]x)?(?:~ipad|~iphone)?\.png')
 FORBIDDEN = re.compile(
@@ -171,9 +183,7 @@ def inspect(path):
             elif name in EXECUTABLES:
                 signing[Path(name).name] = check_binary(data)
                 if name == EXECUTABLES[0]:
-                    require(all(text in data for text in (b'Before updating Calc84', b'Choose Backup File',
-                                b'Original capture date unavailable.', b'Create Library from Backups',
-                                b'Move Selected to Recently Deleted')), 'Missing expected app features')
+                    require(all(text in data for text in APP_PROMPTS), 'Missing expected app features')
                     require(not any(text in data for text in (b'Receive Backup from Files',
                                 b'Receive without the Picker', b'Or share from Files',
                                 b'Sharing from Files is also available.')), 'Retired share UI remains')

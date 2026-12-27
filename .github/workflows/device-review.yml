@@ -26,7 +26,7 @@ jobs:
           test "$(uname -m)" = x86_64
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test -z "$(git status --porcelain)"
-          test "$(git ls-tree HEAD -- Activity Sources Tests Icons AppIcon.png Brand.json Package.swift Scripts | shasum -a 256 | cut -d" " -f1)" = "cffbe4cbbffeba8955d6d9df21ee1e00c986544aa9cb0d1f67682fa84f56ef3e"
+          test "$(git ls-tree HEAD -- Activity Sources Tests Icons AppIcon.png Brand.json Package.swift Scripts | shasum -a 256 | cut -d" " -f1)" = "2664e763b41e00a6e13d7e7556f5366b2999abed492c53d6ec4c9c5921dc40a3"
           xcodebuild -version
           python3 Scripts/check_brand.py
           python3 Scripts/create_icon.py --check

@@ -9,6 +9,7 @@ import struct
 import zipfile
 from review_gates import check_native
 from home_icons import ALTERNATES, validate as validate_icons
+from inspect_device import APP_PROMPTS
 from verify_release import ROOT, source_manifest, sha
 
 def packed_version(value):
@@ -81,17 +82,16 @@ def main():
         # Swift can encode short enum labels as instruction immediates rather
         # than contiguous strings. Layout availability/defaults have core tests;
         # inspect longer UI literals here and bind their source to the report.
-        for prompt in ('Choose Backup File', 'Original capture date unavailable.', 'Use Received Backup', 'Save Your New Recovery Key', 'Add Backup to Setup', 'Create Library from Backups'):
+        for marker in APP_PROMPTS:
+            assert marker in binary, 'Missing expected app features'
+        for prompt in ('Use Received Backup', 'Save Your New Recovery Key', 'Add Backup to Setup'):
             assert prompt.encode() in binary, 'Missing expected recovery/viewer UI: '+prompt
         for prompt in ('Importing Backup',):
             assert prompt.encode() in binary, 'Missing expected motion/progress UI: '+prompt
         for prompt in ('Reset Appearance', 'Import from Files'):
             assert prompt.encode() in binary, 'Missing expected appearance UI: '+prompt
-        # Largest Items' short title is exercised by simulator UI tests. Its
-        # longer accessibility label survives optimized small-string encoding.
         for prompt in ('Your backup copies', 'No recovery check recorded for this backup',
-                       'Index New Photos', 'Move Selected to Recently Deleted',
-                       'Tags, separated by commas'):
+                       'Index New Photos'):
             assert prompt.encode() in binary, 'Missing expected library UI: '+prompt
         for prompt in ('Receive Backup from Files', 'Receive without the Picker', 'Or share from Files'):
             assert prompt.encode() not in binary, 'Retired incoming-share UI remains: '+prompt

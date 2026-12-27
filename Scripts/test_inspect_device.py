@@ -9,15 +9,14 @@ import unittest
 import warnings
 import zipfile
 
-from inspect_device import (APP, WIDGET, EXECUTABLES, RESOURCES, SOURCE, ALTERNATES,
+from inspect_device import (APP, APP_PROMPTS, WIDGET, EXECUTABLES, RESOURCES, SOURCE, ALTERNATES,
                             InvalidPackage, inspect, source_resources)
 
 
 def binary(platform=2, sdk=0x1a0200, minimum=0x110000, cpu=0x0100000c, signature=b''):
     load = struct.pack('<6I', 0x32, 24, platform, minimum, sdk, 0)
     load += struct.pack('<II16s48x', 0x19, 72, b'__TEXT') + struct.pack('<IIQQ', 0x80000028, 24, 152, 0)
-    text = (b'Before updating Calc84\0Choose Backup File\0Original capture date unavailable.\0'
-            b'Create Library from Backups\0Move Selected to Recently Deleted\0nooo come back and do sum mathhh')
+    text = b'\0'.join((*APP_PROMPTS, b'nooo come back and do sum mathhh'))
     if signature:
         load += struct.pack('<4I', 0x1d, 16, 32 + len(load) + 16 + len(text), len(signature))
     header = struct.pack('<8I', 0xfeedfacf, cpu, 0, 2, 3 + bool(signature), len(load), 0, 0)
@@ -103,6 +102,15 @@ class InspectionTests(unittest.TestCase):
         self.assertEqual(report['signingState'], {'Calc84': 'unsigned', 'CalculatorActivity': 'unsigned'})
         self.assertEqual(path.read_bytes(), original)
         self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def test_required_prompts_exist_in_the_app_and_cannot_be_omitted(self):
+        source = b'\n'.join(p.read_bytes() for p in SOURCE.rglob('*.swift'))
+        for prompt in APP_PROMPTS:
+            with self.subTest(prompt=prompt):
+                self.assertIn(prompt, source)
+                incomplete = binary().replace(prompt, b'')
+                with self.assertRaisesRegex(InvalidPackage, 'Missing expected app features'):
+                    inspect(self.package({EXECUTABLES[0]: incomplete}))
 
     def test_backup_picker_does_not_offer_retired_share_routes(self):
         for message in (b'Receive Backup from Files', b'Receive without the Picker',
