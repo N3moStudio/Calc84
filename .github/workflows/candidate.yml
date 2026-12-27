@@ -76,8 +76,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Check simulator architecture
-        run: test "$(uname -m)" = arm64
+      - name: Check simulator architecture and exact candidate revision
+        run: |
+          test "$(uname -m)" = arm64
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Prepare pinned SDK and a clean Calc84Simulator project
         run: |
           xcodebuild -version
