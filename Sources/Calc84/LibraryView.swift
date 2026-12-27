@@ -597,8 +597,9 @@ private struct LibraryPane: View {
                     HStack(spacing: 8) {
                         snapCount.fixedSize(horizontal: true, vertical: false)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        filterButtons
-                        hiddenShortcut
+                        // Measure the complete labels before deciding to stack.
+                        filterButtons.fixedSize(horizontal: true, vertical: false)
+                        hiddenShortcut.fixedSize(horizontal: true, vertical: false)
                         sortMenu
                     }
                     stackedFilters
@@ -723,12 +724,13 @@ private struct LibraryPane: View {
     }
     private var filterButtons: some View {
         let values = pageTab == .library ? ["All", "Photos", "Videos", "Favorites"] : ["Photos", "Videos", "Favorites"]
-        return HStack(spacing: 8) {
+        return HStack(spacing: 0) {
             ForEach(values, id: \.self) { value in
                 let selected = filter == value
                 Button { setFilter(selected ? "All" : value) } label: {
                     filterLabel(value)
-                        .padding(.horizontal, 4).frame(minWidth: 44, minHeight: 32)
+                        .padding(.horizontal, 8).frame(minWidth: 44, minHeight: 32)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(Calc84Palette.color(selected ? .onAccent : .text, theme: theme))
                         .background(selected ? Calc84Palette.color(.accent, theme: theme) : Color.clear, in: Capsule())
                         .frame(minWidth: 44, minHeight: 44)

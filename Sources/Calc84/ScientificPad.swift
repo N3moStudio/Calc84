@@ -11,6 +11,7 @@ struct ScientificPad: View {
     let hasMemory: Bool
     let ink: Color
     let fill: Color
+    let menuOpen: Bool
     let action: (String) -> Void
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -84,6 +85,7 @@ struct ScientificPad: View {
         .accessibilityIdentifier(value)
         .accessibilityLabel(Self.spoken[value] ?? value)
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityHidden(menuOpen)
     }
 }
 #endif

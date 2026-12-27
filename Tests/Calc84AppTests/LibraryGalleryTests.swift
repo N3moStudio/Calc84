@@ -91,6 +91,11 @@ final class LibraryGalleryTests: XCTestCase {
                 .environment(\.dynamicTypeSize, size)
             let host = UIHostingController(rootView: content)
             let window = UIWindow(windowScene: scene)
+            // TabView, NavigationStack and the collection view cross UIKit
+            // hosting boundaries. Give those roots the same original category
+            // as SwiftUI before the first layout, without changing the device.
+            window.traitOverrides.preferredContentSizeCategory = size.nativeCategory
+            host.traitOverrides.preferredContentSizeCategory = size.nativeCategory
             window.rootViewController = host
             window.isHidden = false
             defer { window.isHidden = true; window.rootViewController = nil }
@@ -104,45 +109,88 @@ final class LibraryGalleryTests: XCTestCase {
                 }
                 return nil
             }
-            func loaded() -> Bool {
-                guard let grid = gallery(in: host.view) else { return false }
+            // The filtered report preserves source lines. Keep each cause distinct.
+            func issue() -> (reason: String, line: UInt)? {
+                guard vault.unlocked, !vault.busy, vault.items.filter(\.visible) == originals else {
+                    return ("Gallery library changed", #line)
+                }
+                guard vault.message == nil, vault.photoImportReview == nil, vault.fileImportReview == nil,
+                      vault.pendingBackup == nil, host.presentedViewController == nil else {
+                    return ("Unexpected modal state", #line)
+                }
+                guard shared.entry == nil, shared.error == nil, !shared.working, !sharedFiles.hasPending else {
+                    return ("Unexpected incoming items", #line)
+                }
+                guard window.bounds.height > window.bounds.width, host.view.window === window else {
+                    return ("Detached or nonportrait window", #line)
+                }
+                guard window.traitCollection.preferredContentSizeCategory == size.nativeCategory else {
+                    return ("Wrong window text category", #line)
+                }
+                guard host.traitCollection.preferredContentSizeCategory == size.nativeCategory else {
+                    return ("Wrong hosting controller text category", #line)
+                }
+                guard let grid = gallery(in: host.view) else { return ("No visible gallery", #line) }
+                if size.isAccessibilitySize && grid.traitCollection.preferredContentSizeCategory != size.nativeCategory {
+                    return ("Grid did not inherit accessibility XXXL", #line)
+                }
                 let cells = grid.visibleCells.compactMap { $0 as? MemoryCell }
-                guard cells.count >= (size.isAccessibilitySize ? 2 : originals.count),
-                      let top = cells.map({ $0.frame.minY }).min(),
-                      cells.filter({ abs($0.frame.minY - top) < 1 }).count == (size.isAccessibilitySize ? 2 : 3),
-                      cells.contains(where: { $0.itemID == hiddenID }) else { return false }
-                return cells.allSatisfy { cell in
-                    guard let id = cell.itemID, ids.values.contains(id), !cell.transitionView.isHidden,
-                          !cell.transitionView.bounds.isEmpty else { return false }
+                guard let top = cells.map({ $0.frame.minY }).min() else { return ("No visible cells", #line) }
+                guard cells.count >= (size.isAccessibilitySize ? 2 : originals.count) else {
+                    return ("Too few gallery cells", #line)
+                }
+                let columns = cells.filter { abs($0.frame.minY - top) < 1 }.count
+                guard columns == (size.isAccessibilitySize ? 2 : 3) else {
+                    return ("Wrong gallery column count", #line)
+                }
+                guard cells.contains(where: { $0.itemID == hiddenID }) else { return ("Hidden item offscreen", #line) }
+                guard cells.filter({ $0.transitionView is HiddenCoverView }).count == 1 else {
+                    return ("Unexpected cover count", #line)
+                }
+                for cell in cells {
+                    guard let id = cell.itemID, ids.values.contains(id) else { return ("Unexpected cell", #line) }
+                    guard !cell.transitionView.isHidden, !cell.transitionView.bounds.isEmpty else {
+                        return ("Missing transition surface", #line)
+                    }
                     if id == hiddenID {
                         guard let cover = cell.transitionView as? HiddenCoverView, cover.isOpaque,
-                              cell.accessibilityLabel == "Hidden photo" else { return false }
+                              cell.accessibilityLabel == "Hidden photo" else { return ("Invalid cover", #line) }
                         let traits = cover.traitCollection
-                        return cover.backgroundColor?.resolvedColor(with: traits) ==
-                            Calc84Palette.ui(.surface, theme: theme).resolvedColor(with: traits)
+                        guard cover.backgroundColor?.resolvedColor(with: traits) ==
+                                Calc84Palette.ui(.surface, theme: theme).resolvedColor(with: traits) else {
+                            return ("Wrong cover palette", #line)
+                        }
+                    } else if (cell.transitionView as? UIImageView)?.image == nil {
+                        return ("Unloaded gallery thumbnail", #line)
                     }
-                    return (cell.transitionView as? UIImageView)?.image != nil
                 }
+                return nil
             }
             let deadline = ContinuousClock.now.advanced(by: .seconds(12))
             var consecutive = 0
+            var lastIssue: (reason: String, line: UInt)?
             repeat {
                 try await Task.sleep(for: .milliseconds(125))
+                window.layoutIfNeeded()
                 host.view.layoutIfNeeded()
-                consecutive = loaded() ? consecutive + 1 : 0
+                if let problem = issue() {
+                    lastIssue = problem
+                    consecutive = 0
+                } else { consecutive += 1 }
             } while consecutive < 4 && ContinuousClock.now < deadline
-            guard consecutive == 4, vault.unlocked, vault.message == nil, !vault.busy,
-                  shared.entry == nil, shared.error == nil, !shared.working, !sharedFiles.hasPending,
-                  host.presentedViewController == nil, window.bounds.height > window.bounds.width else {
-                return XCTFail("No settled synthetic gallery for \(name)")
+            guard consecutive == 4 else {
+                if let lastIssue { return XCTFail("\(name) \(lastIssue.reason)", line: lastIssue.line) }
+                return XCTFail("Gallery did not settle")
             }
 
             // Draw only this test's window. Never capture the host app or system UI.
+            if let problem = issue() { return XCTFail(problem.reason, line: problem.line) }
             var drawn = false
             let png = UIGraphicsImageRenderer(bounds: window.bounds).pngData { _ in
                 drawn = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
             }
-            guard drawn, loaded(), let raster = UIImage(data: png)?.cgImage,
+            if let problem = issue() { return XCTFail(problem.reason, line: problem.line) }
+            guard drawn, let raster = UIImage(data: png)?.cgImage,
                   CGFloat(raster.width) == window.bounds.width * window.screen.scale,
                   CGFloat(raster.height) == window.bounds.height * window.screen.scale else {
                 return XCTFail("Incomplete gallery window for \(name)")

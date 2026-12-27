@@ -124,10 +124,8 @@ struct CalculatorView: View {
             }.foregroundStyle(ink)
                 .tint(ink)
                 .background { canvas.ignoresSafeArea() }
-                // Group the entire calculator first. Hiding a transparent Group
-                // alone leaves individual keys in the accessibility hierarchy.
-                // Keep the overlay outside this group and its key gestures live.
-                .accessibilityElement(children: showingMode ? .ignore : .contain)
+                // Keep the menu outside the underlying calculator's focus group.
+                .accessibilityElement(children: .contain)
                 .accessibilityHidden(showingMode)
                 .overlayPreferenceValue(ModeAnchor.self) { anchor in
                     if showingMode, let anchor {
@@ -255,6 +253,7 @@ struct CalculatorView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Calculator mode")
                 .accessibilityValue(scientific ? "Scientific" : "Basic")
+                .accessibilityHidden(showingMode)
                 .opacity(showingMode ? 0 : 1)
                 .frame(width: showingMode ? expandedWidth : 44, alignment: .trailing)
             }.font(.system(size: 20, weight: .regular))
@@ -329,7 +328,8 @@ struct CalculatorView: View {
 
     private func scientificKeys(width: CGFloat, height: CGFloat, spacing: CGFloat) -> some View {
         ScientificPad(width: width, height: height, spacing: spacing, degrees: degrees,
-                      second: second, hasMemory: memory != nil, ink: ink, fill: functionFill, action: press)
+                      second: second, hasMemory: memory != nil, ink: ink, fill: functionFill,
+                      menuOpen: showingMode, action: press)
     }
 
     private func numberPad(width: CGFloat, height: CGFloat, spacing: CGFloat) -> some View {
@@ -577,7 +577,7 @@ struct CalculatorView: View {
                         .foregroundStyle(contrast == .increased ? ink : Calc84Palette.color(.muted, theme: theme))
                         .frame(minWidth: width, alignment: .trailing)
                 }.defaultScrollAnchor(.trailing).fixedSize(horizontal: false, vertical: true)
-                    .accessibilityHidden(concealReadout)
+                    .accessibilityHidden(concealReadout || showingMode)
             }
             primaryDisplay(width: width, displaySize: readout, smallSize: small)
         }.frame(width: width, alignment: .trailing)
@@ -620,6 +620,7 @@ struct CalculatorView: View {
                     Button("Move caret right") { moveCaret(forward: true) }
                 }
             }
+            .accessibilityHidden(showingMode)
     }
 
     private func entryFont(size: CGFloat) -> UIFont {
@@ -662,9 +663,10 @@ struct CalculatorView: View {
                 .dynamicTypeSize(.xSmall ... .xxxLarge)
         }.accessibilityLabel(title)
             .modifier(CalculatorToolbarSurface(ink: ink, fill: functionFill))
+            .accessibilityHidden(showingMode)
     }
     @ViewBuilder private func key(_ value: String, side: CGFloat, height: CGFloat) -> some View {
-        if value == "=" {
+        if value == "=" && !showingMode {
             if #available(iOS 26.0, *), !doubleEquals, !EmergencyAccess.blocked {
                 modernEquals(side: side, height: height)
             } else {
@@ -717,14 +719,21 @@ struct CalculatorView: View {
         .contentShape(Rectangle())
     }
 
-    private func keyFace(_ value: String, side: CGFloat, height: CGFloat) -> some View {
+    @ViewBuilder private func keyFace(_ value: String, side: CGFloat, height: CGFloat) -> some View {
         let operation = ["÷", "×", "−", "+", "="].contains(value)
-        return Button { press(value) } label: {
-            keyLabel(value, side: side, height: height)
-                .foregroundStyle(operation ? operatorInk : ink)
-                .background(keyFill(value), in: Capsule())
-        }.accessibilityLabel(value == "⌫" && entrySelection != nil ? "Delete at caret" : label(for: value))
-            .accessibilityValue(value == "⌫" && selection.length > 0 ? "\(selection.length) characters selected" : "")
+        let face = keyLabel(value, side: side, height: height)
+            .foregroundStyle(operation ? operatorInk : ink)
+            .background(keyFill(value), in: Capsule())
+        // The keypad remains visible beneath the menu. Removing its actions
+        // also removes the hold gesture and UIKit Equals from focus traversal.
+        if showingMode {
+            face.accessibilityHidden(true).transition(.identity)
+        } else {
+            Button { press(value) } label: { face }
+                .accessibilityLabel(value == "⌫" && entrySelection != nil ? "Delete at caret" : label(for: value))
+                .accessibilityValue(value == "⌫" && selection.length > 0 ? "\(selection.length) characters selected" : "")
+                .transition(.identity)
+        }
     }
 
     private func finishPair(discard: Bool = false) {

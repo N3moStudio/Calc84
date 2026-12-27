@@ -35,22 +35,45 @@ extension Calc84UITests {
         app.launch()
         XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 15))
         startReviewLibrary()
-        let library = app.tabBars.firstMatch.buttons["Library"]
-        let filters = ["All", "Photos", "Videos", "Favs"].map { title in
-            app.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
+        var library: XCUIElement { app.tabBars.firstMatch.buttons["Library"] }
+        var filters: [XCUIElement] {
+            ["All", "Photos", "Videos", "Favs"].map { title in
+                app.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
+            }
         }
-        let all = filters[0], photos = filters[1], videos = filters[2]
+        var all: XCUIElement { filters[0] }
+        var photos: XCUIElement { filters[1] }
+        var videos: XCUIElement { filters[2] }
         let noVideos = app.staticTexts["No Videos"]
         let entries = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Photo, '"))
         let photo = entries.firstMatch
 
         func selected(_ filter: XCUIElement, line: UInt = #line) {
+            // The tab bar and the filter row can return in different frames
+            // after a full-screen viewer. Require both in the same poll.
+            let tab = library, controls = filters
             let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                filter.exists && filter.isSelected && filter.isHittable
+                tab.exists && tab.isSelected && tab.isHittable &&
+                filter.exists && filter.isSelected && filter.isHittable &&
+                controls.allSatisfy { $0.exists } && controls.filter { $0.isSelected }.count == 1
             }, object: nil)
-            XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 6), .completed, line: line)
-            XCTAssertTrue(library.isSelected && library.isHittable, line: line)
-            XCTAssertEqual(filters.filter { $0.isSelected }.count, 1, line: line)
+            let result = XCTWaiter.wait(for: [settled], timeout: 10)
+            if result != .completed {
+                // Only source lines and control states survive review log sanitization.
+                for target in [tab, filter] {
+                    let exists = target.exists
+                    print("QA_TARGET line=\(line) exists=\(exists) enabled=\(exists && target.isEnabled) hit=\(exists && target.isHittable)")
+                }
+                XCTAssertTrue(tab.exists, "Missing Library tab")
+                XCTAssertTrue(tab.isSelected, "Library tab lost selection")
+                XCTAssertTrue(tab.isHittable, "Library tab obstructed")
+                XCTAssertTrue(filter.exists, "Missing expected filter")
+                XCTAssertTrue(filter.isSelected, "Wrong filter selected")
+                XCTAssertTrue(filter.isHittable, "Expected filter obstructed")
+                XCTAssertTrue(controls.allSatisfy { $0.exists }, "Incomplete filter row")
+                XCTAssertEqual(controls.filter { $0.isSelected }.count, 1, "Expected a single selected filter")
+            }
+            XCTAssertEqual(result, .completed, line: line)
         }
         func checkPhoto(line: UInt = #line) {
             XCTAssertTrue(app.buttons["1 Snap"].waitForExistence(timeout: 8), line: line)
@@ -70,6 +93,11 @@ extension Calc84UITests {
             XCTAssertTrue(filter.isHittable && filter.isEnabled)
             XCTAssertGreaterThanOrEqual(min(filter.frame.width, filter.frame.height), 43.9)
         }
+        // At this phone's default English size, 44 pt clipped both long
+        // labels at the edge of the selected capsule.
+        XCTAssertGreaterThanOrEqual(photos.frame.width, 56)
+        XCTAssertGreaterThanOrEqual(videos.frame.width, 56)
+        XCTAssertLessThanOrEqual(photos.frame.maxX, videos.frame.minX + 0.5)
         XCTAssertEqual(entries.count, 0)
         try recordReview("review-library-all")
 
@@ -148,8 +176,11 @@ extension Calc84UITests {
         XCTAssertTrue(info.isHittable && close.isHittable)
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
-        selected(all)
+        XCTAssertTrue(info.waitForNonExistence(timeout: 5))
+        // Closing the viewer starts UIKit's zoom back to the source thumbnail.
+        // Wait for the grid to be usable without tapping anything to reset it.
         checkPhoto()
+        selected(all)
         XCTAssertTrue(photo.label == originalLabel)
     }
     #endif
