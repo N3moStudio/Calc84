@@ -109,7 +109,7 @@ class ReviewTests(unittest.TestCase):
         from review_native import LIBRARY_FILTERS, GALLERY_SCREENS, capture_geometry
         self.assertIn(APP + '/LibraryGalleryTests/testLibraryGallery', expected(APP))
         self.assertIn(UI + '/' + UI + '/testLibraryFiltersAndViewer', expected(UI))
-        self.assertEqual(set(GALLERY_SCREENS), {'gallery-bloom', 'gallery-afterhours', 'gallery-accessibility'})
+        self.assertEqual(set(GALLERY_SCREENS), {'gallery-bloom', 'gallery-afterhours', 'gallery-accessibility', 'gallery-month'})
         self.assertEqual(len(set(LIBRARY_FILTERS)), 5)
         fake = ' '.join('QA_SCREEN ' + label + ' 440 956 3' for label in LIBRARY_FILTERS + ['private', 'failure-screen'])
         self.assertEqual(capture_geometry(fake), {k: [440, 956, 3] for k in LIBRARY_FILTERS})

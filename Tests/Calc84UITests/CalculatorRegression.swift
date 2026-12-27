@@ -7,6 +7,27 @@ extension Calc84UITests {
 
     func testDoubleEqualsBlocksAcrossLaunchAndNeverAuthenticates() throws {
         openDisposableLibrary()
+        let add = app.buttons["Add to Library"].firstMatch
+        let sine = app.buttons["sin"].firstMatch
+        func lockAndChoose(scientific: Bool) {
+            tap("Lock & Return to Calculator")
+            XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 10))
+            tap("Calculator mode")
+            tap(scientific ? "Scientific Calculator" : "Basic Calculator")
+            XCTAssertTrue(scientific ? sine.waitForExistence(timeout: 5) : sine.waitForNonExistence(timeout: 5))
+        }
+        lockAndChoose(scientific: false)
+        enter("963852"); holdEquals()
+        XCTAssertTrue(add.waitForExistence(timeout: 15))
+        lockAndChoose(scientific: true)
+        // A computed result must never authorize access, even for a correct code.
+        enter("963852"); tap("Equals"); holdEquals()
+        XCTAssertEqual(calculatorReadout.value as? String, "Number entered")
+        XCTAssertFalse(add.exists)
+        enter("963852")
+        XCTAssertEqual(calculatorReadout.value as? String, "Number entered")
+        holdEquals()
+        XCTAssertTrue(add.waitForExistence(timeout: 15))
         tap("Settings"); tap("Code & Recovery")
         let option = app.switches["privacy.doubleEquals"].firstMatch
         reveal(option)

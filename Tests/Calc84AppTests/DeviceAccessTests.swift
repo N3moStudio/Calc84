@@ -33,6 +33,61 @@ final class DeviceAccessTests: XCTestCase {
         return try JSONDecoder().decode(VaultCredential.self, from: data)
     }
 
+    private func recordData() throws -> Data {
+        var request = query
+        request[kSecReturnData as String] = true
+        var value: CFTypeRef?
+        XCTAssertEqual(SecItemCopyMatching(request as CFDictionary, &value), errSecSuccess)
+        return try XCTUnwrap(value as? Data)
+    }
+
+    func testCleanUnlockPreservesRecordAndSuccessfulRetryClearsFailureCount() async throws {
+        let key = try credential()
+        try await access.enroll(code: personalCode, credential: key)
+        // Trailing whitespace is valid JSON and disappears on a redundant rewrite.
+        let marked = try recordData() + Data([0x0A])
+        XCTAssertEqual(SecItemUpdate(query as CFDictionary, [kSecValueData as String: marked] as CFDictionary), errSecSuccess)
+        let accepted = try await access.unlock(code: personalCode, id: key.id)
+        XCTAssertEqual(accepted?.key, key.key)
+        XCTAssertTrue(try recordData() == marked)
+
+        struct RetryState: Decodable { let failures: Int; let nextAttempt: Date }
+        let failed = try await access.unlock(code: "666666", id: key.id)
+        XCTAssertNil(failed)
+        XCTAssertEqual(try JSONDecoder().decode(RetryState.self, from: recordData()).failures, 1)
+        let retried = try await DeviceAccess(service: service).unlock(code: personalCode, id: key.id)
+        XCTAssertEqual(retried?.key, key.key)
+        let reset = try JSONDecoder().decode(RetryState.self, from: recordData())
+        XCTAssertEqual(reset.failures, 0)
+        XCTAssertEqual(reset.nextAttempt, .distantPast)
+    }
+
+    func testRepeatedEntryLoadsTheCurrentLibraryAndLockClearsIt() async throws {
+        let engine = VaultEngine(root: root.appendingPathComponent("library"))
+        _ = try await engine.create(password: VaultCode.generateRecovery())
+        var saved: [VaultItem] = []
+        for index in 0..<66 {
+            saved = try await engine.add(data: Data([UInt8(index)]), name: "Fixture-\(index)", contentType: "public.data")
+        }
+        try await access.enroll(code: personalCode, credential: engine.credential())
+        await engine.lock()
+        let model = VaultModel(engine: engine, deviceAccess: access)
+        var durations: [Int] = []
+        for _ in 0..<3 {
+            let start = ProcessInfo.processInfo.systemUptime
+            let entered = await model.enter(code: personalCode)
+            durations.append(Int((ProcessInfo.processInfo.systemUptime - start) * 1000))
+            XCTAssertTrue(entered && model.unlocked)
+            XCTAssertEqual(model.items, saved)
+            model.lock()
+            XCTAssertFalse(model.unlocked)
+            XCTAssertTrue(model.items.isEmpty)
+        }
+        // Measure authentication and manifest loading separately from the
+        // deliberate half-second gesture and XCTest's idle waits.
+        print("QA_ENTRY median_ms=\(durations.sorted()[1])")
+    }
+
     func testLegacyRecordDoesNotSilentlyEnableStarterCode() async throws {
         struct LegacyRecord: Encodable {
             let credential: VaultCredential
@@ -58,11 +113,7 @@ final class DeviceAccessTests: XCTestCase {
     func testEnabledLegacyPreferenceIsIgnoredAcrossMigration() async throws {
         let key = try credential()
         try await access.enroll(code: personalCode, credential: key)
-        var request = query
-        request[kSecReturnData as String] = true
-        var value: CFTypeRef?
-        XCTAssertEqual(SecItemCopyMatching(request as CFDictionary, &value), errSecSuccess)
-        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(value as? Data)) as? [String: Any])
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: recordData()) as? [String: Any])
         legacy["backupCodeEnabled"] = true
         let data = try JSONSerialization.data(withJSONObject: legacy)
         XCTAssertEqual(SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary), errSecSuccess)

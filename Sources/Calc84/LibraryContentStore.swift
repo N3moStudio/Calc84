@@ -19,7 +19,6 @@ struct LibraryQuery: Equatable {
 @MainActor
 final class LibraryContentStore: ObservableObject {
     @Published private(set) var sections: [LibrarySection] = []
-    private(set) var hasHiddenPreviews = false
     private(set) var visible: [VaultItem] = []
     private(set) var albumItems: [VaultItem] = []
     private(set) var smartCounts: [LibrarySmartAlbum: Int] = [:]
@@ -64,7 +63,6 @@ final class LibraryContentStore: ObservableObject {
         if itemsChanged {
             self.items = items
             albumItems = items.filter { $0.visible && $0.deletedAt == nil }
-            hasHiddenPreviews = albumItems.contains(where: \.isPreviewHidden)
         }
         self.query = query
         let smart = LibrarySmartAlbum(route: query.filter)

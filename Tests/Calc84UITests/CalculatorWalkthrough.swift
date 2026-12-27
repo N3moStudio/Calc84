@@ -1,6 +1,43 @@
 import XCTest
+import UIKit
 
 extension Calc84UITests {
+    // The open menu hides the calculator from VoiceOver. Compare the glyph
+    // at the original position without exposing controls behind the menu.
+    private func gearPixels(in frame: CGRect) throws -> [UInt8] {
+        let bounds = app.frame
+        let image = try XCTUnwrap(app.screenshot().image.cgImage)
+        let scale = CGFloat(image.width) / bounds.width
+        let rect = CGRect(x: frame.midX - bounds.minX - 10, y: frame.midY - bounds.minY - 10,
+                          width: 20, height: 20)
+        let glyph = try XCTUnwrap(image.cropping(to: rect.applying(.init(scaleX: scale, y: scale)).integral))
+        var pixels = [UInt8](repeating: 0, count: 20 * 20)
+        try pixels.withUnsafeMutableBytes { buffer in
+            let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: 20, height: 20,
+                bitsPerComponent: 8, bytesPerRow: 20, space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            context.draw(glyph, in: CGRect(x: 0, y: 0, width: 20, height: 20))
+        }
+        return pixels
+    }
+
+    private func openCalculatorDropdown() throws {
+        let gear = app.buttons["Settings"].firstMatch.frame
+        let mode = app.buttons["Calculator mode"].firstMatch.frame
+        let before = try gearPixels(in: gear)
+        tap("Calculator mode")
+        let first = app.buttons["Basic Calculator"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertTrue(first.isHittable)
+        XCTAssertGreaterThan(first.frame.minY, mode.maxY)
+        XCTAssertLessThan(first.frame.minY - mode.maxY, 24)
+        XCTAssertEqual(first.frame.maxX, mode.maxX, accuracy: 2)
+        let after = try gearPixels(in: gear)
+        // Ignore subtle glass reflections while requiring the same line art.
+        let changed = zip(before, after).filter { abs(Int($0.0) - Int($0.1)) > 64 }
+        XCTAssertLessThan(changed.count, before.count / 8, "Settings moved while the menu was open")
+    }
+
     /// A single uninterrupted public calculator session on a fresh simulator.
     /// The pauses represent reading or leaving the app. UI readiness is checked separately.
     func testWalkthroughCalculatorThemeEditingAndReturn() throws {
@@ -114,9 +151,8 @@ extension Calc84UITests {
         let eight = app.buttons["8"].firstMatch
         XCTAssertTrue(eight.isHittable)
         let keyCenter = eight.frame
-        tap("Calculator mode")
+        try openCalculatorDropdown()
         let basic = app.buttons["Basic Calculator"].firstMatch
-        XCTAssertTrue(basic.waitForExistence(timeout: 5))
         XCTAssertTrue(basic.isSelected)
         XCTAssertTrue(app.buttons["Scientific Calculator"].isHittable)
         XCTAssertTrue(app.buttons["Use Radians"].isHittable)
@@ -172,7 +208,8 @@ extension Calc84UITests {
         openSettings()
         XCTAssertTrue(openAppearance().isSelected)
         leaveAppearance()
-        tap("Calculator mode")
+        try openCalculatorDropdown()
+        XCTAssertTrue(app.buttons["Scientific Calculator"].firstMatch.isSelected)
         tap("Basic Calculator")
         XCTAssertTrue(scientific.waitForNonExistence(timeout: 8))
         XCTAssertEqual(display.value as? String, "0")

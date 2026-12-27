@@ -106,13 +106,10 @@ private struct LibraryPane: View {
     @AppStorage("lastEncryptedExport") private var lastExport = 0.0
     @AppStorage("libraryNeedsBackup") private var needsBackup = true
     @State private var today = Calendar.current.startOfDay(for: Date())
-    @State private var choosingMonth = false
-    @State private var monthJump: LibraryMonthJump?
     let close: () -> Void
     @State private var photos: [PhotosPickerItem] = []
     @State private var files = false
     @State private var settings = false
-    @State private var managingHidden = false
     @State private var backupCenter = false
     private var glassTint: GlassTint { .clear }
 
@@ -208,22 +205,6 @@ private struct LibraryPane: View {
                 VaultSettingsView(onViewLibrary: viewLibraryAfterImport($settings)).environmentObject(vault)
             }
         }
-        .sheet(isPresented: $managingHidden) {
-            NavigationStack {
-                PhotoLockView(hiding: true, initiallyHidden: true)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { managingHidden = false }
-                                .accessibilityIdentifier("library.hidden.done")
-                        }
-                    }
-            }
-        }
-        .sheet(isPresented: $choosingMonth) {
-            LibraryMonthPicker(sections: sections, source: LibraryDateSource(rawValue: dateSource) ?? .captured) {
-                monthJump = $0
-            }
-        }
         .sheet(isPresented: $showingPhotoIndexing) {
             NavigationStack {
                 PrivateSearchSettings(search: vault.textSearch)
@@ -308,7 +289,7 @@ private struct LibraryPane: View {
         .onChange(of: vault.unlocked) { _, unlocked in
             if !unlocked {
                 content.update(items: [], query: query, recognizedText: [:])
-                cancelAdd(); protection = nil; managingHidden = false; selection = []; search = ""
+                cancelAdd(); protection = nil; selection = []; search = ""
             }
         }
         .confirmationDialog("Remove the received copy?", isPresented: $removeReceived, titleVisibility: .visible) {
@@ -371,7 +352,7 @@ private struct LibraryPane: View {
                     busy: vault.busy, setSelection: { selection = $0; selecting = !$0.isEmpty },
                     identity: filter + "|" + search + "|" + dateSource + "|" + String(newestFirst), open: open, action: itemAction,
                     viewerVault: vault, documentSession: pageTab == .library ? session : nil,
-                    contentRevision: content.revision, beginSelection: { item in selection = [item.id]; selecting = true }, theme: theme, jump: monthJump, indicators: cloud.indicators(for: vault.cloudPreferences))
+                    contentRevision: content.revision, beginSelection: { item in selection = [item.id]; selecting = true }, theme: theme, indicators: cloud.indicators(for: vault.cloudPreferences))
                     .opacity(visible.isEmpty ? 0 : 1)
                     .overlay {
                         // Keep the presentation owner alive if unfavoriting the
@@ -438,8 +419,8 @@ private struct LibraryPane: View {
                 : !search.isEmpty ? (photoIndexingEnabled ? "Try a different name, album, tag or word inside an indexed photo." : "Try a different name, album or tag. Turn on Photo Indexing to search words in photos.")
                 : filter == "Recently Deleted" ? "Deleted items stay here until you remove them permanently."
                 : filter == "Favorites" ? "Open a snap and use its options menu to add it to Favs."
-                : filter == "Photos" ? "Tap Add to import photos, or clear this filter to see everything."
-                : filter == "Videos" ? "Tap Add to import videos, or clear this filter to see everything."
+                : filter == "Photos" ? "Tap + to import photos, or clear this filter to see everything."
+                : filter == "Videos" ? "Tap + to import videos, or clear this filter to see everything."
                 : filteringUnfiledSnaps ? "Snaps appear here until you add them to an album."
                 : filter.hasPrefix("album:") ? "Select snaps in Library and choose Add to Album."
                 : LibrarySmartAlbum(route: filter)?.detail ?? "Add photos, videos, files or a backup.")
@@ -626,7 +607,6 @@ private struct LibraryPane: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                         // Measure the complete labels before deciding to stack.
                         filterButtons.fixedSize(horizontal: true, vertical: false)
-                        hiddenShortcut.fixedSize(horizontal: true, vertical: false)
                         sortMenu
                     }
                     stackedFilters
@@ -639,7 +619,6 @@ private struct LibraryPane: View {
             HStack(spacing: 8) {
                 snapCount
                 Spacer(minLength: 0)
-                hiddenShortcut
                 sortMenu
             }
             ViewThatFits(in: .horizontal) {
@@ -660,26 +639,10 @@ private struct LibraryPane: View {
             }
         }
     }
-    @ViewBuilder private var hiddenShortcut: some View {
-        if pageTab == .library && !selecting && content.hasHiddenPreviews {
-            Button { managingHidden = true } label: {
-                Text("Hidden").font(.subheadline.weight(.semibold))
-                    .fixedSize().frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .foregroundStyle(Calc84Palette.color(.accent, theme: theme))
-            .accessibilityHint("Manage hidden previews for photos and videos.")
-            .accessibilityIdentifier("library.hidden")
-        }
-    }
     private var countAndSort: some View {
         HStack(spacing: 8) { snapCount; Spacer(minLength: 0); sortMenu }
     }
-    private var canJumpToMonth: Bool { visible.contains { !$0.isPreviewHidden } }
     private var sortHint: Text {
-        if canJumpToMonth {
-            return showingAlbums ? Text("Jump to a month.") : Text("Jump to a month or filter by album membership.")
-        }
         return showingAlbums ? Text("Change the sort order.") : Text("Change the sort order or filter by album membership.")
     }
     private var sortMenu: some View {
@@ -700,9 +663,6 @@ private struct LibraryPane: View {
             ForEach(LibraryDateSource.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
         }
         Toggle("Newest First", isOn: $newestFirst)
-        if canJumpToMonth {
-            Button("Jump to Month", systemImage: "calendar") { choosingMonth = true }
-        }
         if !showingAlbums {
             Section("Filter") {
                 Toggle(LibraryQuery.notInAnAlbum, isOn: Binding(
@@ -740,8 +700,18 @@ private struct LibraryPane: View {
     }
     private var countLabel: some View {
         let count = "\(visible.count.formatted()) \(visible.count == 1 ? "Snap" : "Snaps")"
-        return Text(filteringUnfiledSnaps ? "\(count) Without Albums" : count).font(.subheadline.weight(.semibold)).monospacedDigit()
-            .fixedSize(horizontal: false, vertical: true)
+        return ZStack(alignment: .leading) {
+            // Use the whole library to choose a layout. A count change like
+            // 100 Snaps → 1 Snap must not move the filter buttons.
+            if !showingAlbums {
+                Text("\(content.albumItems.count.formatted()) Unfiled").hidden()
+                    .accessibilityHidden(true)
+            }
+            Text(filteringUnfiledSnaps ? "\(visible.count.formatted()) Unfiled" : count)
+                .accessibilityLabel(filteringUnfiledSnaps ? "\(count) Without Albums" : count)
+        }
+        .font(.subheadline.weight(.semibold)).monospacedDigit()
+        .fixedSize(horizontal: false, vertical: true)
     }
     @ViewBuilder private func filterLabel(_ value: String) -> some View {
         let text = value == "Favorites" ? "Favs" : value
@@ -759,14 +729,16 @@ private struct LibraryPane: View {
         #endif
     }
     private var filterValues: [String] {
-        pageTab == .library && filter != "All"
-            ? ["All", "Photos", "Videos", "Favorites"] : ["Photos", "Videos", "Favorites"]
+        pageTab == .library ? ["All", "Photos", "Videos", "Favorites"] : ["Photos", "Videos", "Favorites"]
     }
     private var filterButtons: some View { filterRow(filterValues) }
     private func filterRow(_ values: [String]) -> some View {
         HStack(spacing: Calc84Layout.filterSpacing) {
             ForEach(values, id: \.self) { value in
                 let selected = filter == value
+                // Reserve the reset slot even when all snaps are already visible.
+                // ViewThatFits always measures the exact same buttons.
+                let hideReset = value == "All" && selected
                 Button { setFilter(selected ? "All" : value) } label: {
                     filterLabel(value)
                         .padding(.horizontal, 9).padding(.vertical, 6)
@@ -778,6 +750,9 @@ private struct LibraryPane: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(CalcKeyStyle())
+                .opacity(hideReset ? 0 : 1)
+                .allowsHitTesting(!hideReset)
+                .accessibilityHidden(hideReset)
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityHint(value == "All" || selected ? Text("Show all snaps.") : Text("Filter the library."))
             }

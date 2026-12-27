@@ -4,7 +4,7 @@
 
 On a fresh installation, tap **AC** to clear the display and hold **= for half a second**. Save the generated recovery key somewhere separate from the app, confirm its last eight characters, and choose your own 6–12 digit calculator code.
 
-For normal access, type your own code and hold **=**. A short press evaluates the number. Holding an already evaluated result cannot unlock the library. Retype the code. The former shared code no longer works, including on installations that once opted in. With a clear display, holding **=** opens recovery for an existing library. Recovery requires its recovery key or legacy password and a new personal code.
+In Basic or Scientific, tap **AC**, enter your code using the number keys and hold **=** for half a second. The digits clear while Calc84 checks your code. A short press evaluates the number. Holding an already evaluated result cannot unlock the library. Retype the code. The former shared code no longer works, including on installations that once opted in. With a clear display, holding **=** opens recovery for an existing library. Recovery requires its recovery key or legacy password and a new personal code.
 
 ## Before updating
 

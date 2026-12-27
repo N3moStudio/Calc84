@@ -26,6 +26,35 @@ struct BackupIndicators: Equatable {
     }
 }
 
+/// Keep section identity and chronological order. Only uncovered items can
+/// supply a date or contribute to a dated overview count.
+struct LibraryOverviewMonth: Identifiable {
+    let id: String
+    let date: Date
+    let count: Int
+    let countLabel: String
+
+    init?(_ section: LibrarySection) {
+        let visible = section.items.reduce(into: 0) { if !$1.isPreviewHidden { $0 += 1 } }
+        guard visible > 0 else { return nil }
+        id = section.id
+        date = section.date
+        count = visible
+        if visible < section.items.count {
+            countLabel = "\(visible.formatted()) visible"
+        } else {
+            countLabel = visible == 1 ? "1 item" : "\(visible.formatted()) items"
+        }
+    }
+
+    // Called while scrolling. Look at just the leading cell, even in a mixed month.
+    static func scrubberLabel(_ section: LibrarySection, item: Int) -> String? {
+        guard section.items.indices.contains(item) else { return nil }
+        if section.items[item].isPreviewHidden { return "Hidden" }
+        return section.date.formatted(.dateTime.month(.wide).year())
+    }
+}
+
 struct MemoryGrid: UIViewControllerRepresentable {
     let sections: [LibrarySection]
     let engine: VaultEngine
@@ -44,7 +73,6 @@ struct MemoryGrid: UIViewControllerRepresentable {
     var contentRevision: UUID? = nil
     var beginSelection: ((VaultItem) -> Void)? = nil
     var theme: Calc84Theme = .bloom
-    var jump: LibraryMonthJump? = nil
     var indicators = BackupIndicators()
     func makeUIViewController(context: Context) -> MemoryGridController { MemoryGridController(self, typeSize: context.environment.dynamicTypeSize) }
     func updateUIViewController(_ controller: MemoryGridController, context: Context) { controller.update(self, typeSize: context.environment.dynamicTypeSize) }
@@ -64,7 +92,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     private var hideMonth: DispatchWorkItem?
     private var lastWidth: CGFloat = 0
     private var currentSection = 0
-    private var measuredMonthText: String?
+    private var measuredMonth: Date?
     private var measuredMonthFont: UIFont?
     private var measuredMonthSize = CGSize.zero
     private var restoredVisibility = true
@@ -91,6 +119,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         grid.register(MemoryCell.self, forCellWithReuseIdentifier: "photo")
         grid.register(MonthHeader.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader, withReuseIdentifier: "month")
         view.addSubview(grid); view.addSubview(scrubber); view.addSubview(month)
+        scrubber.attach(to: grid)
         dragSelection = GridDragSelection(grid: grid) { [weak self] selection in
             guard let self else { return }
             self.refreshSelection(selection)
@@ -98,19 +127,20 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         }
         configureDragSelection()
         grid.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(holdToSelect(_:))))
-        month.textColor = .white; month.backgroundColor = .darkGray
-        month.font = .preferredFont(forTextStyle: .headline)
-        month.adjustsFontForContentSizeCategory = true
-        month.textAlignment = .center; month.layer.cornerRadius = 9; month.clipsToBounds = true
+        applyDateStyle()
+        month.adjustsFontSizeToFitWidth = true; month.minimumScaleFactor = 0.6
+        month.textAlignment = .center; month.clipsToBounds = true
+        month.accessibilityIdentifier = "library.monthBadge"
         month.isUserInteractionEnabled = false; month.isAccessibilityElement = false; month.alpha = 0
         scrubber.changed = { [weak self] fraction in
-            guard let self else { return }
+            guard let self, self.restoredVisibility, !self.scrubber.isHidden else { return }
             let offset = LibraryScrollPosition.offset(fraction: fraction, content: Double(self.grid.contentSize.height), viewport: Double(self.grid.bounds.height))
             self.grid.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
+            self.grid.layoutIfNeeded()
             self.updateDate(show: true)
         }
         scrubber.ended = { [weak self] in self?.scheduleHide() }
-        scrubber.step = { [weak self] delta in self?.jumpSection(delta) }
+        scrubber.step = { [weak self] delta in self?.stepMonth(delta) }
     }
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
@@ -126,21 +156,19 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     }
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        if !restoredVisibility { restoredVisibility = true; grid.reloadData() }
+        if !restoredVisibility { restoredVisibility = true; grid.reloadData(); view.setNeedsLayout() }
     }
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         dragSelection?.cancel()
         // The native zoom needs its source thumbnail while the viewer is open.
         // Privacy/lock and teardown still purge synchronously.
-        if mediaHost == nil { clearImages(); restoredVisibility = false }
+        if mediaHost == nil { clearImages() }
     }
-    @objc private func coverPrivateContent() {
-        clearImages(); restoredVisibility = false
-    }
+    @objc private func coverPrivateContent() { clearImages() }
     @objc private func resumeVisibleContent() {
         guard viewIfLoaded?.window != nil, model.viewerVault?.unlocked != false else { return }
-        if !restoredVisibility { restoredVisibility = true; grid.reloadData() }
+        if !restoredVisibility { restoredVisibility = true; grid.reloadData(); view.setNeedsLayout() }
     }
     @objc private func releaseCache() { images.removeAllObjects() }
     func tearDown() {
@@ -151,15 +179,17 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         NotificationCenter.default.removeObserver(self)
     }
     func clearImages() {
+        restoredVisibility = false
         dragSelection?.cancel()
-        hideMonth?.cancel(); month.alpha = 0
-        month.text = nil; scrubber.accessibilityValue = nil
+        clearDate()
+        for header in grid.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionHeader) {
+            (header as? MonthHeader)?.clear()
+        }
         grid.layer.removeAllAnimations(); grid.alpha = 1
         images.removeAllObjects()
         for cell in grid.visibleCells.compactMap({ $0 as? MemoryCell }) { cell.clear() }
     }
     func update(_ next: MemoryGrid, typeSize: DynamicTypeSize) {
-        let jump = next.jump?.id != model.jump?.id ? next.jump : nil
         let typeChanged = self.typeSize != typeSize; self.typeSize = typeSize
         let newContent: Bool
         if let previous = model.contentRevision, let revision = next.contentRevision { newContent = previous != revision }
@@ -174,13 +204,14 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         let anchorPath = (newContent || newLayout) ? grid.indexPathsForVisibleItems.sorted().first : nil
         let anchor = anchorPath.flatMap { item(at: $0)?.id }
         let relativeTop = anchorPath.flatMap { layout.layoutAttributesForItem(at: $0)?.frame.minY }.map { $0 - grid.contentOffset.y }
-        if newContent || newLayout || reset { dragSelection?.cancel() }
+        if newContent || newLayout || reset { dragSelection?.cancel(); clearDate() }
         // Establish the old collection counts before changing the data source.
         if insertions != nil, isViewLoaded { grid.layoutIfNeeded() }
         model = next
         guard isViewLoaded else { return }
         let bottom: CGFloat = model.grouping == "Snaps" ? 0 : model.style == .clearGlass && !model.selecting ? 88 : 8
         if grid.contentInset.bottom != bottom { grid.contentInset.bottom = bottom }
+        if themeChanged || typeChanged { applyDateStyle() }
         if newContent {
             for section in model.sections {
                 for item in section.items where item.isPreviewHidden { images.removeObject(forKey: item.id as NSUUID) }
@@ -200,11 +231,6 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
                     self.grid.reloadData()
                 }
                 self.layout.invalidateLayout(); self.grid.layoutIfNeeded()
-                for path in self.grid.indexPathsForVisibleSupplementaryElements(ofKind: UICollectionView.elementKindSectionHeader) {
-                    if let header = self.grid.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader, at: path) as? MonthHeader {
-                        self.configureHeader(header, at: path)
-                    }
-                }
                 if reset { self.grid.setContentOffset(.zero, animated: false) }
                 else if let anchor, let relativeTop, let path = self.path(for: anchor),
                         let frame = self.layout.layoutAttributesForItem(at: path)?.frame {
@@ -220,12 +246,14 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         } else if selectionChanged || themeChanged {
             refreshSelection(model.selection)
         }
-        if newContent || newLayout || reset || modeChanged { updateDate(show: false) }
-        if let jump, let index = model.sections.firstIndex(where: { $0.id == jump.sectionID }),
-           model.sections[index].items.contains(where: { !$0.isPreviewHidden }) {
-            grid.layoutIfNeeded()
-            jumpToSection(index)
+        if newContent || newLayout || reset || themeChanged {
+            for path in grid.indexPathsForVisibleSupplementaryElements(ofKind: UICollectionView.elementKindSectionHeader) {
+                if let header = grid.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader, at: path) as? MonthHeader {
+                    configureHeader(header, at: path)
+                }
+            }
         }
+        if newContent || newLayout || reset || modeChanged { updateDate(show: false) }
     }
     private func path(for id: UUID) -> IndexPath? {
         for (section, group) in model.sections.enumerated() {
@@ -258,7 +286,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     }
     private func transitionSource(id: UUID, preview: UIImage?) -> UIView? {
         guard model.viewerVault?.unlocked == true, let path = path(for: id) else { return nil }
-        if !restoredVisibility { restoredVisibility = true; grid.reloadData() }
+        if !restoredVisibility { restoredVisibility = true; grid.reloadData(); view.setNeedsLayout() }
         if grid.cellForItem(at: path) == nil { grid.scrollToItem(at: path, at: .centeredVertically, animated: false) }
         grid.layoutIfNeeded()
         guard let cell = grid.cellForItem(at: path) as? MemoryCell, cell.itemID == id else { return nil }
@@ -339,10 +367,11 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         let section = NSCollectionLayoutSection(group: group)
         section.interGroupSpacing = gap
         section.contentInsets = .init(top: 0, leading: inset, bottom: model.grouping == "Snaps" ? gap : style == .timeline ? 18 : 12, trailing: inset)
-        let height = UIFont.preferredFont(forTextStyle: style == .contactSheet ? .subheadline : .headline).lineHeight + 24
+        let font = MonthHeader.font(style: style, typeSize: typeSize)
+        let height = ceil(font.lineHeight) + (model.grouping == "Snaps" ? 14 : 24)
         let header = NSCollectionLayoutBoundarySupplementaryItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(height)), elementKind: UICollectionView.elementKindSectionHeader, alignment: .top)
         header.pinToVisibleBounds = style == .contactSheet || style == .photoLibrary
-        section.boundarySupplementaryItems = model.grouping == "Snaps" ? [] : [header]
+        section.boundarySupplementaryItems = [header]
         return section
     }
     func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String, at path: IndexPath) -> UICollectionReusableView {
@@ -351,10 +380,16 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         return header
     }
     private func configureHeader(_ header: MonthHeader, at path: IndexPath) {
-        guard model.sections.indices.contains(path.section) else { return }
-        let summary = LibraryOverviewMonth(model.sections[path.section])
+        guard restoredVisibility, model.viewerVault?.unlocked != false, model.sections.indices.contains(path.section) else {
+            header.clear()
+            return
+        }
+        let section = model.sections[path.section]
+        let snaps = model.grouping == "Snaps"
+        let summary = LibraryOverviewMonth(section)
         let format: Date.FormatStyle = model.grouping == "Years" ? .dateTime.year() : model.grouping == "Days" ? .dateTime.month(.wide).day().year() : .dateTime.month(.wide).year()
-        header.configure(summary?.date.formatted(format) ?? "Hidden", count: summary?.countLabel, style: model.style, theme: model.theme)
+        header.configure(summary?.date.formatted(format) ?? "Hidden", count: snaps ? nil : summary?.countLabel,
+                         style: model.style, theme: model.theme, typeSize: typeSize, inset: snaps ? 0 : 16)
     }
     func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         (cell as? MemoryCell)?.clear()
@@ -365,39 +400,71 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         model.beginSelection?(item)
         if model.beginSelection != nil { UISelectionFeedbackGenerator().selectionChanged() }
     }
-    func scrollViewDidScroll(_ scrollView: UIScrollView) { updateDate(show: scrollView.isDragging || scrollView.isDecelerating || scrubber.isDragging) }
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { hideMonth?.cancel(); updateDate(show: true) }
-    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) { if !decelerate { scheduleHide() } }
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { scheduleHide() }
+    private func applyDateStyle() {
+        let traits = UITraitCollection(preferredContentSizeCategory: typeSize.nativeCategory)
+        month.font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(
+            for: .systemFont(ofSize: 15, weight: .semibold), maximumPointSize: 28, compatibleWith: traits)
+        month.backgroundColor = Calc84Palette.ui(.accent, theme: model.theme)
+        month.textColor = Calc84Palette.ui(.onAccent, theme: model.theme)
+        scrubber.tintColor = Calc84Palette.ui(.accent, theme: model.theme)
+    }
+    private func clearDate() {
+        hideMonth?.cancel()
+        month.layer.removeAllAnimations()
+        month.alpha = 0
+        month.text = nil
+        measuredMonth = nil
+        scrubber.accessibilityValue = nil
+        scrubber.isHidden = true
+    }
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if !scrubber.isDragging { updateDate(show: false) }
+    }
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        hideMonth?.cancel()
+        month.layer.removeAllAnimations()
+        month.alpha = 0
+    }
     private func updateDate(show: Bool) {
         guard isViewLoaded, restoredVisibility else { return }
-        let fraction = LibraryScrollPosition.fraction(offset: Double(grid.contentOffset.y), content: Double(grid.contentSize.height), viewport: Double(grid.bounds.height))
-        scrubber.fraction = fraction
-        scrubber.isHidden = model.selecting || model.sections.isEmpty || grid.contentSize.height <= grid.bounds.height
-        // Derive the badge from real visible cells, including long months and short sections.
-        let firstVisible = grid.indexPathsForVisibleItems.filter { path in
-            guard let rect = layout.layoutAttributesForItem(at: path)?.frame else { return false }
-            return rect.maxY > grid.contentOffset.y + 1
-        }.min()
-        guard !scrubber.isHidden, let first = firstVisible, model.sections.indices.contains(first.section),
-              let text = LibraryOverviewMonth.scrubberLabel(model.sections[first.section], item: first.item) else {
-            month.text = nil; month.alpha = 0; scrubber.accessibilityValue = nil
+        guard !model.selecting, !model.sections.isEmpty, model.viewerVault?.unlocked != false,
+              grid.contentSize.height > grid.bounds.height, grid.bounds.width > 60, grid.bounds.height >= 64 else {
+            clearDate()
             return
         }
-        currentSection = first.section
-        month.text = text; scrubber.accessibilityValue = text
+        scrubber.isHidden = false
+        scrubber.fraction = LibraryScrollPosition.fraction(offset: Double(grid.contentOffset.y),
+            content: Double(grid.contentSize.height), viewport: Double(grid.bounds.height))
         scrubber.layoutIfNeeded()
-        // The thumb still tracks every scroll frame; text measurement only
-        // changes with the month or Dynamic Type font.
-        if measuredMonthText != month.text || measuredMonthFont != month.font {
-            measuredMonthText = month.text; measuredMonthFont = month.font
-            measuredMonthSize = month.sizeThatFits(CGSize(width: 240, height: 80))
+        // Follow the row under the handle, so the last month is reachable
+        // even when several short sections fit together in one viewport.
+        let y = grid.contentOffset.y + scrubber.thumbCenter
+        let path = layout.layoutAttributesForElements(in: grid.bounds)?.lazy
+            .filter { $0.representedElementCategory == .cell && $0.frame.maxY > y }
+            .map(\.indexPath).min()
+        guard let path, let item = item(at: path) else {
+            month.alpha = 0; scrubber.accessibilityValue = nil
+            return
         }
-        let size = measuredMonthSize
-        let width = min(view.bounds.width - 60, max(120, size.width + 24))
-        let height = max(42, size.height + 16)
-        month.frame = CGRect(x: view.bounds.width - width - 36, y: max(4, min(view.bounds.height - height - 4, scrubber.thumbCenter - height / 2)), width: width, height: height)
-        if show, !scrubber.isHidden { hideMonth?.cancel(); month.alpha = 1 }
+        currentSection = path.section
+        let section = model.sections[path.section]
+        let date = item.isPreviewHidden ? nil : section.date
+        if month.text == nil || measuredMonth != date || measuredMonthFont != month.font {
+            month.text = LibraryOverviewMonth.scrubberLabel(section, item: path.item)
+            measuredMonth = date; measuredMonthFont = month.font
+            measuredMonthSize = month.intrinsicContentSize
+        }
+        scrubber.accessibilityValue = month.text
+        guard show else { return }
+        hideMonth?.cancel()
+        month.layer.removeAllAnimations()
+        let width = min(view.bounds.width - 40, max(96, ceil(measuredMonthSize.width) + 28))
+        let height = max(36, ceil(measuredMonthSize.height) + 14)
+        month.layer.cornerRadius = height / 2
+        month.frame = CGRect(x: view.bounds.width - width - 24,
+                             y: max(4, min(view.bounds.height - height - 4, scrubber.thumbCenter - height / 2)),
+                             width: width, height: height)
+        month.alpha = 1
     }
     private func scheduleHide() {
         hideMonth?.cancel()
@@ -407,17 +474,16 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         }
         hideMonth = work; DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: work)
     }
-    private func jumpSection(_ delta: Int) {
-        guard !model.sections.isEmpty else { return }
-        jumpToSection(max(0, min(model.sections.count - 1, currentSection + delta)))
-    }
-    private func jumpToSection(_ next: Int) {
+    private func stepMonth(_ delta: Int) {
+        guard restoredVisibility, !scrubber.isHidden, !model.sections.isEmpty else { return }
+        let next = max(0, min(model.sections.count - 1, currentSection + delta))
         let path = IndexPath(item: 0, section: next)
-        if let header = layout.layoutAttributesForSupplementaryView(ofKind: UICollectionView.elementKindSectionHeader, at: path) ?? layout.layoutAttributesForItem(at: path) {
-            let maxY = max(0, grid.contentSize.height - grid.bounds.height)
-            grid.setContentOffset(CGPoint(x: 0, y: min(maxY, header.frame.minY)), animated: false)
-            updateDate(show: true); scheduleHide()
-        }
+        guard let cell = layout.layoutAttributesForItem(at: path) else { return }
+        // Align the next month's first row with the handle. The handle travels
+        // from 32 pt below the content's top to 32 pt above its bottom.
+        let fraction = (cell.frame.midY - 32) / max(1, grid.contentSize.height - 64)
+        scrubber.changed?(Double(fraction))
+        scheduleHide()
     }
 }
 
@@ -448,44 +514,79 @@ struct MemoryGridInsertions {
     }
 }
 
-private final class MonthScrubber: UIView {
+final class MonthScrubber: UIView, UIGestureRecognizerDelegate {
     var changed: ((Double) -> Void)?
     var ended: (() -> Void)?
     var step: ((Int) -> Void)?
-    var fraction: Double = 0 { didSet { setNeedsLayout() } }
-    private(set) var isDragging = false
+    var fraction: Double = 0 { didSet { if oldValue != fraction { setNeedsLayout() } } }
     private let thumb = UIView()
-    private let grip = UILabel()
+    private lazy var pan = UIPanGestureRecognizer(target: self, action: #selector(drag(_:)))
+    private lazy var hold = UILongPressGestureRecognizer(target: self, action: #selector(drag(_:)))
     private var grabOffset: CGFloat = 0
+    var isDragging: Bool {
+        pan.state == .began || pan.state == .changed || hold.state == .began || hold.state == .changed
+    }
     var thumbCenter: CGFloat { thumb.frame.midY }
+    var dragTarget: CGRect { CGRect(x: 0, y: thumbCenter - 32, width: bounds.width, height: 64) }
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         isAccessibilityElement = true; accessibilityLabel = "Scroll by month"; accessibilityTraits = [.adjustable]
-        accessibilityHint = "Swipe up or down to jump between date sections."
-        thumb.backgroundColor = .secondaryLabel; thumb.layer.cornerRadius = 8
+        accessibilityIdentifier = "library.monthScrubber"
+        accessibilityHint = "Swipe up or down to move between months."
         thumb.isUserInteractionEnabled = false
-        grip.text = "⋮"; grip.textColor = .systemBackground; grip.textAlignment = .center; grip.font = .boldSystemFont(ofSize: 18)
-        thumb.addSubview(grip); addSubview(thumb)
-        addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(drag(_:))))
+        addSubview(thumb)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    func attach(to grid: UICollectionView) {
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = self
+        grid.addGestureRecognizer(pan)
+        grid.panGestureRecognizer.require(toFail: pan)
+        // A stationary finger on the handle should show the date before it
+        // starts moving, ahead of the grid's hold-to-select gesture.
+        hold.minimumPressDuration = 0.22
+        hold.delegate = self
+        grid.addGestureRecognizer(hold)
+    }
     override func layoutSubviews() {
         super.layoutSubviews()
-        thumb.frame = CGRect(x: 25, y: 8 + CGFloat(fraction) * max(0, bounds.height - 64), width: 14, height: 48)
-        grip.frame = thumb.bounds
+        let width: CGFloat = isDragging ? 10 : 6
+        thumb.frame = CGRect(x: bounds.width - 6 - width / 2, y: 8 + CGFloat(fraction) * max(0, bounds.height - 64),
+                             width: width, height: 48)
+        thumb.layer.cornerRadius = width / 2
+        thumb.backgroundColor = tintColor
+        accessibilityFrameInContainerSpace = dragTarget.offsetBy(dx: frame.minX, dy: frame.minY)
     }
-    // The rail is visually narrow, but its draggable thumb has a 44-point hit target.
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        isDragging || CGRect(x: 0, y: thumb.frame.minY - 4, width: bounds.width, height: 56).contains(point)
+    override func tintColorDidChange() {
+        super.tintColorDidChange()
+        setNeedsLayout()
     }
-    @objc private func drag(_ gesture: UIPanGestureRecognizer) {
+    // Let taps reach the grid. Only holds and vertical drags starting
+    // inside the handle's 44 × 64 pt target can take over scrolling.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { false }
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        !isHidden && dragTarget.contains(touch.location(in: self))
+    }
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === hold { return !isHidden }
+        let movement = pan.translation(in: self)
+        return !isHidden && abs(movement.y) > abs(movement.x)
+    }
+    @objc private func drag(_ gesture: UIGestureRecognizer) {
+        guard !isHidden else { return }
         let y = gesture.location(in: self).y
-        if gesture.state == .began { isDragging = true; grabOffset = y - thumb.frame.midY }
-        if gesture.state == .began || gesture.state == .changed {
+        if gesture.state == .began {
+            grabOffset = y - (gesture === pan ? pan.translation(in: self).y : 0) - thumbCenter
+            setNeedsLayout()
+        }
+        if isDragging {
             let denominator = max(1, bounds.height - 64)
             changed?(Double(max(0, min(1, (y - grabOffset - 32) / denominator))))
+        } else {
+            setNeedsLayout()
+            ended?()
         }
-        if gesture.state == .ended || gesture.state == .cancelled || gesture.state == .failed { isDragging = false; ended?() }
     }
     override func accessibilityIncrement() { step?(1) }
     override func accessibilityDecrement() { step?(-1) }
@@ -496,30 +597,48 @@ private final class MonthHeader: UICollectionReusableView {
     private var inset: CGFloat = 16
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = .systemBackground
-        title.font = .preferredFont(forTextStyle: .headline); title.adjustsFontForContentSizeCategory = true
-        count.font = .preferredFont(forTextStyle: .subheadline); count.textColor = .secondaryLabel; count.adjustsFontForContentSizeCategory = true
+        title.adjustsFontSizeToFitWidth = true
+        title.minimumScaleFactor = 0.65
         addSubview(title); addSubview(count)
         isAccessibilityElement = true; accessibilityTraits = [.header]
+        accessibilityIdentifier = "library.monthHeader"
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    func configure(_ value: String, count: String?, style: GalleryStyle, theme: Calc84Theme) {
+    static func font(style: GalleryStyle, typeSize: DynamicTypeSize) -> UIFont {
+        let size: CGFloat = style == .timeline ? 21 : style == .contactSheet ? 14 : 16
+        return UIFontMetrics(forTextStyle: .headline).scaledFont(for: .systemFont(ofSize: size, weight: .semibold),
+            compatibleWith: UITraitCollection(preferredContentSizeCategory: typeSize.nativeCategory))
+    }
+    func configure(_ value: String, count: String?, style: GalleryStyle, theme: Calc84Theme,
+                   typeSize: DynamicTypeSize, inset: CGFloat) {
         backgroundColor = Calc84Palette.ui(.canvas, theme: theme)
         title.textColor = Calc84Palette.ui(.text, theme: theme)
         self.count.textColor = Calc84Palette.ui(.muted, theme: theme)
         title.text = value; self.count.text = count
         accessibilityLabel = count.map { "\(value), \($0)" } ?? value
-        inset = style.inset > 0 ? 0 : 16
-        let size: CGFloat = style == .timeline ? 21 : style == .contactSheet ? 14 : 16
-        title.font = UIFontMetrics(forTextStyle: .headline).scaledFont(for: .systemFont(ofSize: size, weight: .semibold))
-        self.count.font = UIFont.preferredFont(forTextStyle: .caption1)
+        self.inset = style.inset > 0 ? 0 : inset
+        title.font = Self.font(style: style, typeSize: typeSize)
+        self.count.font = UIFont.preferredFont(forTextStyle: .caption1,
+            compatibleWith: UITraitCollection(preferredContentSizeCategory: typeSize.nativeCategory))
         setNeedsLayout()
     }
+    func clear() {
+        title.text = nil
+        count.text = nil
+        accessibilityLabel = nil
+    }
+    override func prepareForReuse() { super.prepareForReuse(); clear() }
     override func layoutSubviews() {
         super.layoutSubviews()
-        count.sizeToFit()
-        count.frame = CGRect(x: bounds.width - count.bounds.width - inset, y: 0, width: count.bounds.width, height: bounds.height)
-        title.frame = CGRect(x: inset, y: 0, width: max(0, count.frame.minX - inset - 12), height: bounds.height)
+        let available = max(0, bounds.width - 2 * inset)
+        let countWidth = ceil(count.intrinsicContentSize.width)
+        count.isHidden = count.text == nil || title.intrinsicContentSize.width + countWidth + 12 > available
+        let titleWidth = count.isHidden ? available : available - countWidth - 12
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        count.frame = CGRect(x: rtl ? inset : bounds.width - countWidth - inset, y: 0,
+                             width: max(0, countWidth), height: bounds.height)
+        title.frame = CGRect(x: rtl ? bounds.width - titleWidth - inset : inset, y: 0,
+                             width: titleWidth, height: bounds.height)
     }
 }
 

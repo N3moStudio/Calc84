@@ -354,17 +354,18 @@ final class LibraryContentStoreTests: XCTestCase {
         XCTAssertNil(LibrarySmartAlbum(route: "album:Videos"))
     }
 
-    func testMonthPickerUsesActiveDateSourceAndKeepsSectionIDs() throws {
+    func testMonthHeadersUseActiveDateSourceAndKeepSectionIDs() throws {
         var first = try item("first.jpg")
         var second = try item("second.jpg")
         first.captured = Date(timeIntervalSince1970: 1_636_000_000)
         second.captured = Date(timeIntervalSince1970: 1_696_000_000)
         let groups = LibraryPresentation.sections([first, second], source: .captured, newestFirst: true)
-        let years = LibraryMonthPicker.monthsByYear(groups)
-        XCTAssertEqual(years.count, 2)
-        XCTAssertEqual(Set(years.values.flatMap { $0 }.map(\.id)), Set(groups.map(\.id)))
+        let months = groups.compactMap(LibraryOverviewMonth.init)
+        XCTAssertEqual(months.count, 2)
+        XCTAssertEqual(months.map(\.id), groups.map(\.id))
+        XCTAssertEqual(months.map(\.date), groups.map(\.date))
         let imported = LibraryPresentation.sections([first, second], source: .imported, newestFirst: false)
-        XCTAssertEqual(LibraryMonthPicker.monthsByYear(imported).count, 1)
+        XCTAssertEqual(imported.compactMap(LibraryOverviewMonth.init).count, 1)
     }
 
     func testCoordinateEntryAcceptsNegativeAndCommaDecimalsAndRejectsInvalidRanges() {

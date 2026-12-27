@@ -21,34 +21,40 @@ final class LibraryGalleryTests: XCTestCase {
         let vault = VaultModel(engine: engine)
         defer { vault.lock() }
 
-        // Keep the same row order for captured and imported date sorting.
+        // Keep the same initial nine tiles for both capture and import sorting.
         var ids: [Int: UUID] = [:]
         var thumbnails = Set<Data>()
-        for index in (0..<9).reversed() {
-            let tile = CGRect(x: index % 3 * sheet.width / 3, y: index / 3 * sheet.height / 3,
-                              width: side, height: side)
+        @MainActor func importPhoto(_ index: Int, date: Date) async throws -> [VaultItem] {
+            let position = index % 9
+            let inset = CGFloat(index / 9 * side / 12)
+            let tile = CGRect(x: position % 3 * sheet.width / 3, y: position / 3 * sheet.height / 3,
+                              width: side, height: side).insetBy(dx: inset, dy: inset)
             let image = UIImage(cgImage: try XCTUnwrap(sheet.cropping(to: tile)))
             let original = try XCTUnwrap(image.jpegData(compressionQuality: 0.95))
             let file = root.appendingPathComponent("Scenery-\(index).jpg")
             try original.write(to: file)
             let preview = await MediaBridge.thumbnail(file, type: "public.jpeg")
             let thumbnail = try XCTUnwrap(preview)
-            guard thumbnails.insert(thumbnail).inserted else { return XCTFail("Repeated gallery tile") }
-            let date = Date(timeIntervalSince1970: 1_781_265_600 - Double(index))
+            XCTAssertTrue(thumbnails.insert(thumbnail).inserted, "Repeated gallery tile")
             let records = try await engine.add(file: file, name: file.lastPathComponent, contentType: "public.jpeg",
                                                details: .init(captured: date), thumbnail: thumbnail)
             try files.removeItem(at: file)
             let photo = try XCTUnwrap(records.first { $0.visible && $0.name == file.lastPathComponent })
             let previewID = try XCTUnwrap(photo.thumbnailID)
             let saved = try await engine.contents(id: previewID)
-            guard saved == thumbnail else { return XCTFail("Stored gallery thumbnail changed") }
+            XCTAssertTrue(saved == thumbnail, "Stored gallery thumbnail changed")
             ids[index] = photo.id
-            if index == 0 || index == 7 { _ = try await engine.update(id: photo.id, favorite: true) }
+            if index == 0 || index == 7 { return try await engine.update(id: photo.id, favorite: true) }
+            return records
+        }
+        let baseDate = Date(timeIntervalSince1970: 1_781_265_600)
+        for index in (0..<9).reversed() {
+            _ = try await importPhoto(index, date: baseDate.addingTimeInterval(-Double(index)))
         }
         let hiddenID = try XCTUnwrap(ids[1])
         vault.items = try await engine.setPreviewHidden(ids: [hiddenID], enabled: true)
         vault.unlocked = true
-        let originals = vault.items.filter(\.visible)
+        var originals = vault.items.filter(\.visible)
         guard originals.count == 9, originals.filter({ $0.favorite == true }).count == 2,
               originals.filter(\.isPreviewHidden).map(\.id) == [hiddenID] else {
             return XCTFail("Incomplete gallery library")
@@ -79,9 +85,24 @@ final class LibraryGalleryTests: XCTestCase {
         let states: [(String, Calc84Theme, DynamicTypeSize)] = [
             ("review-gallery-bloom", .bloom, .large),
             ("review-gallery-afterhours", .afterhours, .large),
-            ("review-gallery-accessibility", .afterhours, .accessibility5)
+            ("review-gallery-accessibility", .afterhours, .accessibility5),
+            ("review-gallery-month", .afterhours, .large)
         ]
         for (name, theme, size) in states {
+            let scrub = name == "review-gallery-month"
+            if scrub {
+                // Only the final window needs a scrollable library. Import unique
+                // close-ups in four older months through the regular vault path.
+                var expanded = [VaultItem]()
+                for index in (9..<21).reversed() {
+                    let date = try XCTUnwrap(Calendar.current.date(byAdding: .month,
+                        value: -1 - (index - 9) / 3, to: baseDate))
+                    expanded = try await importPhoto(index, date: date.addingTimeInterval(-Double(index)))
+                }
+                vault.items = expanded
+                originals = vault.items.filter(\.visible)
+                guard originals.count == 21 else { return XCTFail("Incomplete monthly gallery") }
+            }
             defaults.set(theme.rawValue, forKey: Calc84Palette.themeKey)
             let content = LibraryView(close: { XCTFail("Unexpected library dismissal") })
                 .environmentObject(vault).environmentObject(vault.cloud)
@@ -136,15 +157,28 @@ final class LibraryGalleryTests: XCTestCase {
                 }
                 let cells = grid.visibleCells.compactMap { $0 as? MemoryCell }
                 guard let top = cells.map({ $0.frame.minY }).min() else { return ("No visible cells", #line) }
-                guard cells.count >= (size.isAccessibilitySize ? 2 : originals.count) else {
+                guard cells.count >= (size.isAccessibilitySize ? 2 : scrub ? 6 : originals.count) else {
                     return ("Too few gallery cells", #line)
                 }
                 let columns = cells.filter { abs($0.frame.minY - top) < 1 }.count
                 guard columns == (size.isAccessibilitySize ? 2 : 3) else {
                     return ("Wrong gallery column count", #line)
                 }
-                guard cells.contains(where: { $0.itemID == hiddenID }) else { return ("Hidden item offscreen", #line) }
-                guard cells.filter({ $0.transitionView is HiddenCoverView }).count == 1 else {
+                if scrub {
+                    let siblings = grid.superview?.subviews ?? []
+                    guard grid.numberOfSections == 5, grid.contentOffset.y > 0,
+                          let rail = siblings.compactMap({ $0 as? MonthScrubber }).first, !rail.isHidden,
+                          let badge = siblings.first(where: { $0.accessibilityIdentifier == "library.monthBadge" }) as? UILabel,
+                          badge.alpha == 1, badge.text != nil, badge.text == rail.accessibilityValue,
+                          abs(badge.frame.midY - rail.thumbCenter) < 1,
+                          grid.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionHeader)
+                            .contains(where: { $0.accessibilityLabel == badge.text }) else {
+                        return ("Missing month or misplaced badge", #line)
+                    }
+                }
+                let hiddenVisible = cells.contains(where: { $0.itemID == hiddenID })
+                guard scrub || hiddenVisible else { return ("Hidden item offscreen", #line) }
+                guard cells.filter({ $0.transitionView is HiddenCoverView }).count == (hiddenVisible ? 1 : 0) else {
                     return ("Unexpected cover count", #line)
                 }
                 for cell in cells {
@@ -173,6 +207,10 @@ final class LibraryGalleryTests: XCTestCase {
                 try await Task.sleep(for: .milliseconds(125))
                 window.layoutIfNeeded()
                 host.view.layoutIfNeeded()
+                if scrub, let grid = gallery(in: host.view),
+                   let rail = grid.superview?.subviews.compactMap({ $0 as? MonthScrubber }).first {
+                    rail.changed?(0.66)
+                }
                 if let problem = issue() {
                     lastIssue = problem
                     consecutive = 0

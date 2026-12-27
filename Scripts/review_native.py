@@ -106,7 +106,7 @@ def edit_cases():
         'LibraryContentStoreTests/testIdleIndexBatchesKeepGridStableAndChangedQueriesDropStaleSelections',
         'LibraryContentStoreTests/testUnreadablePhotosWaitForRetryWithoutBlockingNewImports',
         'LibraryContentStoreTests/testManualIndexingPauseSurvivesReopeningSettingsUntilExplicitResumeOrLock',
-        'LibraryContentStoreTests/testMonthPickerUsesActiveDateSourceAndKeepsSectionIDs',
+        'LibraryContentStoreTests/testMonthHeadersUseActiveDateSourceAndKeepSectionIDs',
         'LibraryContentStoreTests/testSmartAlbumCountsMatchRoutesForActiveOriginalsOnly',
         'BackupUpdateGuidanceTests/testProviderStatusCountsEachActiveOriginalOnce',
         'BackupUpdateGuidanceTests/testGuidanceRequiresCurrentFilesCopyAndExactRecoveryEvidence',
@@ -131,7 +131,7 @@ def device_choices():
 
 FILTER_SCREENS = ['filter-all', 'filter-photos']
 LIBRARY_FILTERS = ['library-all', 'library-sort', 'library-videos', 'library-added', 'library-details']
-GALLERY_SCREENS = ['gallery-bloom', 'gallery-afterhours', 'gallery-accessibility']
+GALLERY_SCREENS = ['gallery-bloom', 'gallery-afterhours', 'gallery-accessibility', 'gallery-month']
 HIDDEN_SCREENS = ['cover-controls', 'concealed', 'hidden-manager', 'consent']
 BACKUP_SCREENS = ['bloom-default', 'bloom-manual', 'bloom-end']
 STUDIO_SCREENS = ['size-ultra', 'size-extra-compact', 'size-compact', 'size-small', 'size-standard',
@@ -289,6 +289,8 @@ class Review:
         log = logfile.read_text(errors='replace')
         if display := capture_geometry(log):
             self.report.setdefault('display', {})[name] = display
+        for timing in re.findall(r'QA_ENTRY median_ms=[0-9]{1,6}\b', log):
+            print(timing, flush=True)
         for rotation in re.findall(r'QA_ROTATION \d{2,4}x\d{2,4} layout=(?:true|false) equals=(?:true|false)', log):
             self.report.setdefault('rotation', {}).setdefault(name, []).append(rotation)
             print(rotation, flush=True)

@@ -69,18 +69,16 @@ struct PhotoLockView: View {
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.calc84Theme) private var theme
     @Environment(\.dynamicTypeSize) private var textSize
-    @State private var locked: Bool
+    @State private var locked = false
     @State private var selection: Set<UUID> = []
     @State private var removal: ProtectionRequest?
 
-    init(hiding: Bool = false, initiallyHidden: Bool = false) {
+    init(hiding: Bool = false) {
         mode = hiding ? .preview : .photo
-        _locked = State(initialValue: hiding && initiallyHidden)
     }
 
     init(cloudLock: Bool) {
         mode = cloudLock ? .cloud : .photo
-        _locked = State(initialValue: false)
     }
 
     private var filters: (off: String, on: String, empty: String, icon: String) {

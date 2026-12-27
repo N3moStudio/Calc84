@@ -85,8 +85,6 @@ final class MemoryGridTests: XCTestCase {
     }
 
     func testOverviewDatesExcludeHiddenMonthsAndCountsWithoutReordering() throws {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
         func photo(_ day: Double, hidden: Bool = false) throws -> VaultItem {
             var values: [String: Any] = ["id": UUID().uuidString, "name": "Sample.jpg",
                                          "contentType": "public.jpeg", "byteCount": 12, "added": day * 86_400]
@@ -100,21 +98,73 @@ final class MemoryGridTests: XCTestCase {
         let visible = try photo(15)
         let ordered = [hiddenYear, hiddenMonth, ordinary, covered, visible]
         let groups = sections(ordered)
-        let years = LibraryMonthPicker.monthsByYear(groups, calendar: calendar)
-        XCTAssertEqual(years.count, 1)
-        let months = try XCTUnwrap(years.values.first)
+        let months = groups.compactMap(LibraryOverviewMonth.init)
         XCTAssertEqual(months.map(\.id), groups.suffix(2).map(\.id))
         XCTAssertEqual(months.map(\.count), [1, 1])
         XCTAssertEqual(months.map(\.countLabel), ["1 item", "\(1.formatted()) visible"])
-        XCTAssertTrue(LibraryMonthPicker.monthsByYear(sections([covered, hiddenYear]), calendar: calendar).isEmpty)
+        XCTAssertTrue(sections([covered, hiddenYear]).compactMap(LibraryOverviewMonth.init).isEmpty)
         XCTAssertNil(LibraryOverviewMonth(try XCTUnwrap(groups.first)))
         let mixed = try XCTUnwrap(groups.last)
         XCTAssertEqual(LibraryOverviewMonth(mixed)?.count, 1)
-        let expected = mixed.date.formatted(.dateTime.month(.abbreviated).year()).uppercased()
+        let expected = mixed.date.formatted(.dateTime.month(.wide).year())
         XCTAssertEqual(LibraryOverviewMonth.scrubberLabel(mixed, item: 1), expected)
         XCTAssertEqual(LibraryOverviewMonth.scrubberLabel(mixed, item: 0), "Hidden")
         XCTAssertNil(LibraryOverviewMonth.scrubberLabel(mixed, item: 2))
         XCTAssertEqual(groups.flatMap(\.items), ordered)
+    }
+
+    func testMonthScrubberTracksDatesAndClearsForPrivacy() throws {
+        let groups = sections(try (0..<8).map { try item(added: Double($0) * 40 * 86_400) })
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = MemoryGrid(sections: groups, engine: VaultEngine(root: root), columns: 3, style: .clearGlass,
+                               grouping: "Snaps", selection: [], selecting: false, busy: false,
+                               setSelection: { _ in }, identity: "months", open: { _ in }, action: { _, _ in })
+        let controller = MemoryGridController(model, typeSize: .large)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = controller
+        window.isHidden = false
+        defer { controller.tearDown(); window.isHidden = true; window.rootViewController = nil }
+        window.layoutIfNeeded()
+        controller.view.setNeedsLayout()
+        controller.view.layoutIfNeeded()
+
+        let children = controller.view.subviews
+        let grid = try XCTUnwrap(children.compactMap { $0 as? UICollectionView }.first)
+        let rail = try XCTUnwrap(children.compactMap { $0 as? MonthScrubber }.first)
+        let badge = try XCTUnwrap(children.first { $0.accessibilityIdentifier == "library.monthBadge" } as? UILabel)
+        let headerKind = UICollectionView.elementKindSectionHeader
+        let header = try XCTUnwrap(grid.supplementaryView(forElementKind: headerKind, at: IndexPath(item: 0, section: 0)))
+        XCTAssertEqual(header.accessibilityLabel, groups[0].date.formatted(.dateTime.month(.wide).year()))
+        XCTAssertTrue(header.accessibilityTraits.contains(.header))
+        XCTAssertFalse(rail.isHidden)
+        XCTAssertEqual(badge.alpha, 0)
+        for (fraction, index) in [(0.0, 0), (1.0, groups.count - 1)] {
+            rail.changed?(fraction)
+            XCTAssertEqual(badge.text, groups[index].date.formatted(.dateTime.month(.wide).year()))
+            XCTAssertEqual(rail.accessibilityValue, badge.text)
+            XCTAssertEqual(badge.alpha, 1)
+            XCTAssertEqual(badge.frame.midY, rail.thumbCenter, accuracy: 1)
+            XCTAssertTrue(controller.view.bounds.contains(badge.frame))
+            XCTAssertLessThan(badge.frame.maxX, controller.view.bounds.maxX - 12)
+            XCTAssertTrue(rail.bounds.contains(rail.dragTarget))
+            XCTAssertFalse(rail.point(inside: CGPoint(x: rail.bounds.midX, y: rail.thumbCenter), with: nil))
+        }
+        rail.accessibilityDecrement()
+        XCTAssertEqual(badge.text, groups[groups.count - 2].date.formatted(.dateTime.month(.wide).year()))
+        rail.accessibilityIncrement()
+        XCTAssertEqual(badge.text, groups[groups.count - 1].date.formatted(.dateTime.month(.wide).year()))
+        controller.scrollViewWillBeginDragging(grid)
+        controller.scrollViewDidScroll(grid)
+        XCTAssertEqual(badge.alpha, 0)
+        let headers = grid.visibleSupplementaryViews(ofKind: headerKind)
+        XCTAssertFalse(headers.isEmpty)
+        controller.clearImages()
+        XCTAssertNil(badge.text)
+        XCTAssertTrue(rail.isHidden)
+        XCTAssertNil(rail.accessibilityValue)
+        XCTAssertTrue(headers.allSatisfy { $0.accessibilityLabel == nil })
     }
 
     func testReviewDatesRespectConcealedDuplicatesAcrossRowsAndFilters() async throws {

@@ -687,17 +687,22 @@ final class Calc84UITests: XCTestCase {
         }
         waitForControl(covered)
         capture("review-concealed")
-        let hidden = app.buttons["library.hidden"].firstMatch
+        XCTAssertFalse(app.buttons["library.hidden"].exists)
         let add = app.buttons["Add to Library"].firstMatch
-        for control in [hidden, add] {
-            waitForControl(control)
-            XCTAssertGreaterThanOrEqual(control.frame.height, 43.9)
-            XCTAssertGreaterThanOrEqual(control.frame.width, 43.9)
-        }
-        XCTAssertFalse(hidden.frame.intersects(add.frame))
-        hidden.tap()
+        waitForControl(add)
+        XCTAssertGreaterThanOrEqual(add.frame.height, 43.9)
+        XCTAssertGreaterThanOrEqual(add.frame.width, 43.9)
+        tap("Settings")
+        let manager = app.buttons["settings.hidePreview"].firstMatch
+        reveal(manager)
+        waitForControl(manager)
+        manager.tap()
+        let visible = app.segmentedControls.buttons["Visible"].firstMatch
+        waitForControl(visible)
+        XCTAssertTrue(visible.isSelected)
         let segment = app.segmentedControls.buttons["Hidden"].firstMatch
         waitForControl(segment)
+        segment.tap()
         XCTAssertTrue(segment.isSelected)
         let apply = app.buttons["preview.apply"].firstMatch
         XCTAssertTrue(apply.waitForExistence(timeout: 6))
@@ -709,20 +714,15 @@ final class Calc84UITests: XCTestCase {
         apply.tap()
         XCTAssertTrue(app.staticTexts["Show Selected Previews?"].waitForExistence(timeout: 6))
         tap("Cancel")
-        let done = app.buttons["library.hidden.done"].firstMatch
-        waitForControl(done)
-        done.tap()
-        waitForControl(covered)
-        tap("Settings")
-        for route in ["settings.hidePreview", "settings.photoLock"] {
-            let shortcut = app.buttons[route].firstMatch
-            waitForControl(shortcut)
-            shortcut.tap()
-            let origin = app.segmentedControls.buttons[route == "settings.hidePreview" ? "Visible" : "Unlocked"].firstMatch
-            waitForControl(origin)
-            XCTAssertTrue(origin.isSelected)
-            back()
-        }
+        back()
+        let lockManager = app.buttons["settings.photoLock"].firstMatch
+        reveal(lockManager)
+        waitForControl(lockManager)
+        lockManager.tap()
+        let unlocked = app.segmentedControls.buttons["Unlocked"].firstMatch
+        waitForControl(unlocked)
+        XCTAssertTrue(unlocked.isSelected)
+        back()
         tap("Done")
         waitForControl(covered)
         let question = app.staticTexts["View hidden photo?"]

@@ -48,8 +48,13 @@ actor DeviceAccess {
         guard VaultCode.valid(code) else { return nil }
         let verified = try VaultCode.equal(VaultCode.verifier(code, salt: record.salt), record.verifier)
         if verified {
-            record.failures = 0; record.nextAttempt = .distantPast
-            try save(record); return record.credential
+            // A clean success still reads and verifies the current record.
+            // Skip the Keychain write only when there is no retry state to reset.
+            if record.failures != 0 || record.nextAttempt != .distantPast {
+                record.failures = 0; record.nextAttempt = .distantPast
+                try save(record)
+            }
+            return record.credential
         }
         record.failures = min(record.failures + 1, 20)
         if let delay = DeviceAccessBackoff.delay(failures: record.failures) { record.nextAttempt = Date().addingTimeInterval(delay) }

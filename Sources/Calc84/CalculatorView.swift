@@ -60,6 +60,7 @@ struct CalculatorView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.layoutDirection) private var layoutDirection
     @ScaledMetric(relativeTo: .largeTitle) private var scaledDisplaySize: CGFloat = 52
     @State private var second = false
     @State private var memory: Double?
@@ -133,10 +134,7 @@ struct CalculatorView: View {
                             modeOverlay(source: proxy[anchor], available: proxy.size)
                         }
                         .accessibilityElement(children: .contain)
-                        .transition(reduceMotion ? .opacity : .asymmetric(
-                            insertion: .scale(scale: 0.16, anchor: .topTrailing).combined(with: .opacity),
-                            removal: .opacity
-                        ))
+                        .transition(reduceMotion ? .opacity : .offset(y: -8).combined(with: .opacity))
                     }
                 }
         }
@@ -213,10 +211,7 @@ struct CalculatorView: View {
     }
 
     private func calculatorToolbar(width: CGFloat) -> some View {
-        // Reserve room beside the gear only while the panel is expanded.
-        // In a narrow landscape toolbar it opens below the buttons instead.
-        let expandedWidth = modePanelWidth(for: width) ?? 44
-        return Calc84GlassGroup {
+        Calc84GlassGroup {
             HStack(spacing: 8) {
                 toolbarButton("History", symbol: "list.bullet") {
                     finishPair()
@@ -248,22 +243,16 @@ struct CalculatorView: View {
                     .overlay(RoundedRectangle(cornerRadius: 2.5).stroke(lineWidth: 1.5))
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
-                    .modifier(CalculatorToolbarSurface(ink: ink, fill: functionFill))
+                    .modifier(CalculatorToolbarSurface(shape: Circle(), ink: ink, fill: functionFill))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Calculator mode")
                 .accessibilityValue(scientific ? "Scientific" : "Basic")
                 .accessibilityHidden(showingMode)
-                .opacity(showingMode ? 0 : 1)
-                .frame(width: showingMode ? expandedWidth : 44, alignment: .trailing)
+                .anchorPreference(key: ModeAnchor.self, value: .bounds) { $0 }
             }.font(.system(size: 20, weight: .regular))
         }.frame(width: width)
             .transaction { if reduceMotion { $0.animation = nil } }
-            .anchorPreference(key: ModeAnchor.self, value: .bounds) { $0 }
-    }
-
-    private func modePanelWidth(for toolbar: CGFloat) -> CGFloat? {
-        toolbar >= 302 && !textSize.isAccessibilitySize ? min(224, toolbar - 106) : nil
     }
 
     private func setModeMenu(_ open: Bool) {
@@ -295,10 +284,11 @@ struct CalculatorView: View {
     }
 
     private func modeOverlay(source: CGRect, available: CGSize) -> some View {
-        let inlineWidth = modePanelWidth(for: source.width)
-        let width = inlineWidth ?? min(textSize.isAccessibilitySize ? 360 : 224, available.width - 16)
-        let x = min(max(8, source.maxX - width), available.width - width - 8)
-        let y = max(0, inlineWidth != nil ? source.minY : source.maxY + 8)
+        // Align to the glyph's trailing edge without changing any toolbar frames.
+        let width = min(textSize.isAccessibilitySize ? 360 : 224, available.width - 16)
+        let trailing = layoutDirection == .rightToLeft ? available.width - source.minX : source.maxX
+        let leading = min(max(8, trailing - width), available.width - width - 8)
+        let y = max(0, source.maxY + 8)
         let rows = VStack(spacing: 0) {
             modeRow("Basic", label: "Basic Calculator", selected: !scientific) { scientific = false }
             modeRow("Scientific", label: "Scientific Calculator", selected: scientific) { scientific = true }
@@ -319,9 +309,10 @@ struct CalculatorView: View {
                 ScrollView { rows }.scrollBounceBehavior(.basedOnSize)
             }
             .frame(width: width)
-            .modifier(Calc84Glass(tint: .clear, shape: RoundedRectangle(cornerRadius: 27), interactive: false))
+            .modifier(CalculatorToolbarSurface(shape: RoundedRectangle(cornerRadius: 24),
+                                               ink: ink, fill: functionFill, interactive: false))
             .frame(maxHeight: max(44, available.height - y - 8), alignment: .top)
-            .padding(.leading, x).padding(.top, y)
+            .padding(.leading, leading).padding(.top, y)
         }
         .accessibilityAction(.escape) { setModeMenu(false) }
     }
@@ -585,7 +576,12 @@ struct CalculatorView: View {
 
     private func primaryDisplay(width: CGFloat, displaySize: CGFloat, smallSize: CGFloat) -> some View {
         Group {
-            if let calculationError {
+            if unlockRequest != nil {
+                // The digits are already gone. Keep the readout in place while
+                // verification runs without naming the private destination.
+                ProgressView().tint(ink)
+                    .frame(height: ceil(entryFont(size: displaySize).lineHeight) + 2)
+            } else if let calculationError {
                 Label(calculationError, systemImage: "exclamationmark.circle.fill")
                     .font(.title2.weight(.semibold)).multilineTextAlignment(.trailing)
                     .foregroundStyle(Calc84Palette.warning(theme: theme))
@@ -613,7 +609,8 @@ struct CalculatorView: View {
             }
         }.accessibilityElement(children: .ignore)
             .accessibilityLabel("Calculator display")
-            .accessibilityValue(calculationError ?? (concealReadout ? "Number entered" : displayValue))
+            .accessibilityValue(unlockRequest != nil ? String(localized: "Working") :
+                calculationError ?? (concealReadout ? "Number entered" : displayValue))
             .accessibilityActions {
                 if isEditingEntry {
                     Button("Move caret left") { moveCaret(forward: false) }
@@ -662,37 +659,26 @@ struct CalculatorView: View {
             Image(systemName: symbol).frame(width: 44, height: 44).contentShape(Rectangle())
                 .dynamicTypeSize(.xSmall ... .xxxLarge)
         }.accessibilityLabel(title)
-            .modifier(CalculatorToolbarSurface(ink: ink, fill: functionFill))
+            .modifier(CalculatorToolbarSurface(shape: Circle(), ink: ink, fill: functionFill))
             .accessibilityHidden(showingMode)
     }
     @ViewBuilder private func key(_ value: String, side: CGFloat, height: CGFloat) -> some View {
         if value == "=" && !showingMode {
-            if #available(iOS 26.0, *), !doubleEquals, !EmergencyAccess.blocked {
-                modernEquals(side: side, height: height)
-            } else {
-                // SwiftUI on iOS 17 can consume the tap when a high-priority hold fails.
-                // Keep the same appearance and give the native button both actions.
-                CalculatorEqualsButton(evaluate: { press("=") }, hold: unlockLibrary,
-                                       emergency: (doubleEquals || EmergencyAccess.blocked) ? emergencyAction : nil,
-                                       highlight: UIColor(operatorInk))
-                    .frame(width: side, height: height)
-                    .background(operatorFill, in: Capsule())
-                    .overlay {
-                        keyLabel("=", side: side, height: height)
-                            .foregroundStyle(operatorInk)
-                            .allowsHitTesting(false).accessibilityHidden(true)
-                    }
-            }
+            // On both pads one control owns the entire press. A recognized
+            // hold cancels tracking so lifting cannot calculate or cancel it.
+            CalculatorEqualsButton(evaluate: { press("=") }, hold: unlockLibrary,
+                                   emergency: (doubleEquals || EmergencyAccess.blocked) ? emergencyAction : nil,
+                                   highlight: UIColor(operatorInk))
+                .frame(width: side, height: height)
+                .background(operatorFill, in: Capsule())
+                .overlay {
+                    keyLabel("=", side: side, height: height)
+                        .foregroundStyle(operatorInk)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
         } else { keyFace(value, side: side, height: height) }
     }
 
-    private func modernEquals(side: CGFloat, height: CGFloat) -> some View {
-        keyFace("=", side: side, height: height)
-            // Recognize at the threshold while still held; a short tap remains Equals.
-            .highPriorityGesture(LongPressGesture(minimumDuration: 0.5, maximumDistance: 10)
-                .onEnded { _ in unlockLibrary() })
-            .accessibilityAction(named: "Hold Equals") { unlockLibrary() }
-    }
     private func keyFill(_ value: String) -> Color {
         if ["÷", "×", "−", "+", "="].contains(value) { return operatorFill }
         let utility = ["⌫", "AC", "%"].contains(value)
@@ -944,18 +930,24 @@ struct CalculatorView: View {
     }
 }
 
-private struct CalculatorToolbarSurface: ViewModifier {
+private struct CalculatorToolbarSurface<S: InsettableShape>: ViewModifier {
+    let shape: S
     let ink: Color
     let fill: Color
+    var interactive = true
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
     @ViewBuilder func body(content: Content) -> some View {
-        if #available(iOS 26.0, *), !reduceTransparency, contrast != .increased {
-            content.glassEffect(.regular.interactive(), in: Circle())
+        if reduceTransparency || contrast == .increased {
+            content.background(fill, in: shape)
+                .overlay(shape.strokeBorder(ink.opacity(contrast == .increased ? 0.5 : 0.18), lineWidth: 1)
+                    .allowsHitTesting(false))
+        } else if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.interactive(interactive), in: shape)
         } else {
-            content.background(fill, in: Circle())
-                .overlay(Circle().strokeBorder(ink.opacity(contrast == .increased ? 0.5 : 0.18), lineWidth: 1))
+            content.background(.regularMaterial, in: shape)
+                .overlay(shape.strokeBorder(ink.opacity(0.18), lineWidth: 1).allowsHitTesting(false))
         }
     }
 }
@@ -1000,6 +992,14 @@ private struct CalculatorEqualsButton: UIViewRepresentable {
         recognizer.cancelsTouchesInView = true
         key.addGestureRecognizer(recognizer)
         return key
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: Key, context: Context) -> CGSize? {
+        // The symbol is a SwiftUI overlay. The titleless button must track
+        // the full key frame when Scientific, Basic or rotation resizes it.
+        guard let width = proposal.width, let height = proposal.height,
+              width.isFinite, height.isFinite else { return nil }
+        return CGSize(width: width, height: height)
     }
 
     func updateUIView(_ key: Key, context: Context) {

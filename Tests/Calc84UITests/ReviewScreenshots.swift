@@ -48,6 +48,8 @@ extension Calc84UITests {
         let entries = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Photo, '"))
         let photo = entries.firstMatch
 
+        let sort = app.buttons["Sort Snaps"].firstMatch
+        var originalFrames: [CGRect] = []
         func selected(_ filter: XCUIElement? = nil, line: UInt = #line) {
             // All is only an action when there is a filter to clear. With
             // everything visible the three original chips are unselected.
@@ -69,6 +71,12 @@ extension Calc84UITests {
                 if let filter { XCTAssertTrue(filter.isSelected && filter.isHittable && reset.isHittable) }
             }
             XCTAssertEqual(result, .completed, line: line)
+            let frames = (controls + [sort]).map(\.frame)
+            if originalFrames.isEmpty { originalFrames = frames }
+            for (before, after) in zip(originalFrames, frames) {
+                XCTAssertEqual(after.midX, before.midX, accuracy: 1, line: line)
+                XCTAssertEqual(after.midY, before.midY, accuracy: 1, line: line)
+            }
         }
         func checkPhoto(line: UInt = #line) {
             XCTAssertTrue(app.buttons["1 Snap"].waitForExistence(timeout: 8), line: line)
@@ -138,7 +146,13 @@ extension Calc84UITests {
         selected()
         checkPhoto()
 
-        let sort = app.buttons["Sort Snaps"].firstMatch
+        let favorites = filters[2]
+        favorites.tap()
+        selected(favorites)
+        XCTAssertTrue(app.staticTexts["No Favs Yet"].waitForExistence(timeout: 6))
+        favorites.tap()
+        selected()
+        checkPhoto()
         XCTAssertEqual(sort.value as? String, "Date Captured, newest first")
         sort.tap()
         let captured = app.buttons["Date Captured"].firstMatch
@@ -146,6 +160,7 @@ extension Calc84UITests {
         let newest = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Newest First'")).firstMatch
         XCTAssertTrue(imported.waitForExistence(timeout: 5))
         XCTAssertTrue(newest.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Jump to Month"].exists)
         XCTAssertTrue(captured.isHittable && imported.isHittable && newest.isHittable)
         try recordReview("review-library-sort")
         // Close through the native picker, verify the new value, then restore it.

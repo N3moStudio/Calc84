@@ -7,7 +7,7 @@ See [the active settings map](SETTINGS-FEATURE-MAP.md) and [design guidance](../
 | Area | Main source files and responsibilities |
 | --- | --- |
 | Identity | Brand.json, AppBrand.swift, Info.plist, Calc84Identity.swift and AppIcon.png define the visible name and artwork. See [compatibility constraints](BRANDING.md). |
-| Album browsing | LibrarySmartAlbum.swift, AlbumLibraryView.swift and LibraryMonthPicker.swift group and navigate active items. CaptureMetadataEditor.swift changes the stored date and coordinates. |
+| Album browsing | LibrarySmartAlbum.swift and AlbumLibraryView.swift group active items. MemoryGrid.swift provides month headings and the date scrubber. CaptureMetadataEditor.swift changes the stored date and coordinates. |
 | Backup verification | BackupHealth.swift, BackupHealthView.swift and PhotoBackupProof.swift scope checks to the library and connection. CloudConnectionTest.swift verifies test-only encrypted samples. |
 | Large uploads and recovery | CloudParts.swift handles segmented ciphertext. CloudRecoveryReview.swift and CloudRecoveryPicker.swift authenticate a snapshot and restore selected originals and related resources. |
 | Transfers and storage | OfflineTransferView.swift prepares a full encrypted archive. StorageOptimizerView.swift and StoragePlanning.swift provide duplicate review and provider forecasts. |
