@@ -15,7 +15,7 @@ extension StudioQuery {
                 "Restore after reinstalling export recovery AirDrop update updating")
     }
     var matchesCloudCopies: Bool {
-        let common = "How Cloud Backups Work Cloud Copies MEGA Koofr sync Never Upload Back Up Now iCloud Drive & Files " +
+        let common = "How Cloud Backups Work Cloud Copies Cloud Lock MEGA Koofr sync Never Upload Back Up Now iCloud Drive & Files " +
                      "Allow cellular data Upload mode Manual selection Automatic " +
                      "Restore Items or Test Recovery Test Connection Allow Backups"
         let choose = "Choose Items to Restore"
@@ -40,7 +40,8 @@ extension StudioQuery {
         matches("Lock & Return to Calculator")
     }
     var matchesStorageOptimizer: Bool {
-        matches("Library Tools Storage Optimizer duplicates space Find Exact Copies")
+        matches("Library Tools Storage Optimizer duplicates space Find Exact Copies") ||
+        matches("Largest Items size storage files photos videos")
     }
 }
 
@@ -68,7 +69,7 @@ struct VaultSettingsView: View {
         let photoLock = query.matches("Photo Lock Locked deletion protection")
         let protection = privacy || hidePreview || photoLock
         let indexing = query.matches("Photo Indexing Search Text OCR words in photos")
-        let tools = query.matchesStorageOptimizer || query.matches("Library Tools Largest Items size storage files photos videos")
+        let tools = query.matchesStorageOptimizer
         let about = query.matchesAbout
         let guides = BackupGuide.allCases.filter { $0.matches(query) }
         return ThemedList {

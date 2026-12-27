@@ -162,9 +162,13 @@ final class StudioAppearanceTests: XCTestCase {
         }
         XCTAssertTrue(StudioQuery("Lock & Return to Calculator").matchesCalculatorLock)
         XCTAssertTrue(StudioQuery("File Password").matchesBackups)
+        XCTAssertTrue(StudioQuery("Cloud Lock").matchesCloudCopies)
+        XCTAssertTrue(BackupGuide.cloud.matches(StudioQuery("Cloud Lock")))
+        XCTAssertTrue(BackupGuide.save.matches(StudioQuery("file password")))
         XCTAssertTrue(StudioQuery("Cloud Backups").matchesCloudCopies)
         XCTAssertTrue(StudioQuery("How Cloud Backups Work").matchesCloudCopies)
         XCTAssertTrue(StudioQuery("Code & Recovery").matchesPrivacy)
+        XCTAssertTrue(StudioQuery("Largest Items").matchesStorageOptimizer)
         XCTAssertTrue(StudioQuery("Library Tools").matchesStorageOptimizer)
         XCTAssertTrue(StudioQuery("Find Exact Copies").matchesStorageOptimizer)
         for text in ["Library size", "Originals and resources", "Stored resources"] {

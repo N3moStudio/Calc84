@@ -227,6 +227,10 @@ extension Calc84UITests {
         tap("File Password")
         XCTAssertTrue(first.waitForExistence(timeout: 5))
         XCTAssertFalse(save.isEnabled)
+        // The blank chooser is the last allowed capture. No entered
+        // characters or file picker contents are ever exported.
+        XCTAssertTrue(second.exists && !app.keyboards.firstMatch.exists)
+        try captureCalculator("file-chooser")
         first.tap(); first.typeText("short")
         second.tap(); second.typeText("short")
         XCTAssertFalse(save.isEnabled)
@@ -253,7 +257,12 @@ extension Calc84UITests {
         confirm.tap()
         XCTAssertTrue(picker.waitForNonExistence(timeout: 30))
         let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Backup saved. Use Check a Backup with")).firstMatch
-        XCTAssertTrue(saved.waitForExistence(timeout: 30))
+        let verified = saved.waitForExistence(timeout: 30)
+        if !verified {
+            XCTAssertFalse(app.staticTexts["Files reported a save, but this copy still needs checking."].exists,
+                           "The provider reported a save but Calc84 could not verify the file.")
+        }
+        XCTAssertTrue(verified)
         let selected = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Library-")).firstMatch
         tap("Check a Backup"); tap("Choose Backup File")
         selectSample("Library-", until: selected, atRoot: true)
@@ -272,9 +281,12 @@ extension Calc84UITests {
         let apply = app.buttons["backup.apply"]
         XCTAssertTrue(apply.waitForExistence(timeout: 30))
         XCTAssertFalse(apply.isEnabled)
-        let skip = app.switches["backup.skip"].firstMatch
+        let skipRow = app.switches["backup.skip"].firstMatch
+        XCTAssertTrue(skipRow.waitForExistence(timeout: 5))
+        let skip = skipRow.switches.firstMatch.exists ? skipRow.switches.firstMatch : skipRow
         XCTAssertEqual(skip.value as? String, "1")
-        (skip.switches.firstMatch.exists ? skip.switches.firstMatch : skip).tap()
+        skip.tap()
+        XCTAssertEqual(skip.value as? String, "0")
         let incoming = app.buttons.matching(NSPredicate(format: "value == %@", "Not selected")).firstMatch
         XCTAssertTrue(incoming.waitForExistence(timeout: 8))
         XCTAssertTrue(incoming.isEnabled && incoming.isHittable)

@@ -114,6 +114,53 @@ final class PasswordBackupTests: XCTestCase {
         XCTAssertTrue(try source.credential().key == original.key)
     }
 
+    func testEveryProtectionCombinationSurvivesFilesImportAndFreshSetupAfterRelocking() throws {
+        let source = repo("original")
+        let key = VaultCode.generateRecovery(), password = "Test backup " + UUID().uuidString
+        try source.create(password: key)
+        // A single protected item would not catch one flag turning on the others.
+        for mask in 0..<8 {
+            let item = try source.add(data: Data([UInt8(mask)]), name: "\(mask).jpg", contentType: "public.jpeg")
+            if mask & 1 != 0 { try source.setPreviewHidden(ids: [item.id], enabled: true) }
+            if mask & 2 != 0 { try source.setDeletionProtection(ids: [item.id], enabled: true) }
+            if mask & 4 != 0 { _ = try source.setCloudLock(ids: [item.id], enabled: true) }
+        }
+        func check(_ target: VaultRepository, unlock: String) throws {
+            target.lock()
+            try target.unlock(password: unlock)
+            let preferences = try target.cloudPreferences()
+            XCTAssertEqual(target.items.count, 8)
+            var seen = Set<Int>()
+            for item in target.items {
+                let mask = Int(try XCTUnwrap(target.contents(of: item.id).first))
+                seen.insert(mask)
+                XCTAssertEqual(item.isPreviewHidden, mask & 1 != 0)
+                XCTAssertEqual(item.isDeletionProtected, mask & 2 != 0)
+                for provider in CloudProvider.backupProviders {
+                    XCTAssertEqual(preferences[provider].blocked.contains(item.id), mask & 4 != 0)
+                }
+            }
+            XCTAssertEqual(seen, Set(0..<8))
+        }
+        for usePassword in [false, true] {
+            let file = path("\(usePassword).calc84backup")
+            let secret = usePassword ? password : key
+            if usePassword { try source.backupExport(password: password).write(to: file) }
+            else { try source.exportBackup(to: file) }
+            let setup = repo("setup-\(usePassword)"), existing = repo("existing-\(usePassword)")
+            let setupKey = VaultCode.generateRecovery(), importKey = VaultCode.generateRecovery()
+            try setup.initializeFromBackups([.init(url: file, recovery: secret)], recovery: setupKey)
+            try check(setup, unlock: setupKey)
+            try existing.create(password: importKey)
+            let opened = repo("checked-\(usePassword)")
+            try opened.restore(from: file, password: secret)
+            let review = try existing.review([.init(id: UUID(), root: opened.root, credential: opened.credential())])
+            let result = try existing.applyReview(review, selected: review.suggested, skipDuplicates: true)
+            XCTAssertEqual(result.added, 8)
+            try check(existing, unlock: importKey)
+        }
+    }
+
     func testFreshIdentityPerExportAndUnchangedDefault() throws {
         let source = repo("live"), normal = repo("default"), a = repo("first"), b = repo("second")
         let recovery = VaultCode.generateRecovery(), password = UUID().uuidString

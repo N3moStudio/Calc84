@@ -92,6 +92,7 @@ PALETTE = ['palette-' + name for name in
 PALETTE_TEST = UI + '/' + UI + '/testCompactPalettesAndSizing'
 BACKUP_ROUTE = 'testBackupQueueAndNestedImportsReturnToLibrary'
 PASSWORD_ROUTE = 'testFilePasswordExportCheckAndImport'
+PASSWORD_SCREENS = ['file-protection', 'file-chooser']
 BACKUP_ROUTE_SCREENS = ['overlap-review', 'overlap-complete', 'overlap-library']
 PRIVACY = {UI + '/' + UI + '/' + name for name in (
     'testDoubleEqualsBlocksAcrossLaunchAndNeverAuthenticates',
@@ -183,7 +184,7 @@ def privacy_cases():
 def capture_geometry(log):
     """Keep only approved XCTest window sizes, including the backup journeys."""
     approved = {*DIRECTORY_SCREENS, *FILTER_SCREENS, *LIBRARY_FILTERS, *HIDDEN_SCREENS, *WALK_SCREENS, *PALETTE,
-                *DEVICE_SCREENS, *STUDIO_SCREENS, *BACKUP_ROUTE_SCREENS, 'resume-backup',
+                *DEVICE_SCREENS, *STUDIO_SCREENS, *BACKUP_ROUTE_SCREENS, 'resume-backup', *PASSWORD_SCREENS,
                 'emergency', 'albums', 'search', 'scientific', 'scientific-wide',
                 'delete', 'protected', 'permanent', 'lock', 'icons', 'studio-accessibility'}
     display = {}
@@ -427,7 +428,7 @@ class Review:
         elif name == 'testManualBackupAcrossBackground':
             approved = {'review-resume-backup'}
         elif name == PASSWORD_ROUTE:
-            approved = {'review-file-protection'}
+            approved = {'review-' + state for state in PASSWORD_SCREENS}
         elif name == BACKUP_ROUTE:
             approved = {'review-' + state for state in BACKUP_ROUTE_SCREENS}
         elif name == 'journey':
@@ -585,7 +586,7 @@ class Review:
                     time.sleep(5)
                 result = self.xcode(method.rsplit('/', 1)[1], {method})
                 if short == PASSWORD_ROUTE:
-                    self.record_extra('file-password', result, ['file-protection'])
+                    self.record_extra('file-password', result, PASSWORD_SCREENS)
                 if short == 'testManualBackupAcrossBackground':
                     self.record_extra('backup-resume', result, ['resume-backup'])
                 if short == BACKUP_ROUTE:
@@ -750,6 +751,25 @@ class Review:
             self.xcode(self.phase + '-app', app)
         except GROUP_ERRORS:
             failed.append(self.phase + '-app')
+        simctl('shutdown', self.device)
+        failed.extend(self.independent_ui(ui))
+        require(not failed and set(self.report['passed']) == app | ui, 'Failed checks ' + ', '.join(failed))
+        verify_screens(OUT / 'screens', self.report)
+
+    def locksettings(self):
+        # Capture the gallery on the larger type setting and verify the Help
+        # aliases before walking a real file through export, check and import.
+        app = {APP + '/LibraryGalleryTests/testLibraryGallery',
+               APP + '/StudioAppearanceTests/testSettingsSearchFindsNestedDestinations',
+               APP + '/PasswordBackupModelTests/testPasswordFileChecksOnlyWithItsPasswordAndRecordsItsExactDigest'}
+        ui = {UI + '/' + UI + '/' + PASSWORD_ROUTE}
+        require(app <= expected(APP) and ui <= expected(UI), 'Missing file protection or layout checks')
+        failed = []
+        try:
+            result = self.xcode('gallery', app)
+            self.record_extra('gallery', result, GALLERY_SCREENS)
+        except GROUP_ERRORS:
+            failed.append('gallery')
         simctl('shutdown', self.device)
         failed.extend(self.independent_ui(ui))
         require(not failed and set(self.report['passed']) == app | ui, 'Failed checks ' + ', '.join(failed))
@@ -1134,7 +1154,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'organize', 'coverage', 'filepass', 'essentials', 'albums'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'organize', 'coverage', 'filepass', 'essentials', 'albums', 'locksettings'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()

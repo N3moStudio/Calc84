@@ -105,7 +105,11 @@ struct CloudCopyHelpView: View {
             Section("Your choices") {
                 Text("In Manual selection, choose items for each service, then tap Back Up Now.")
                 Text("Automatic mode backs up all eligible items after changes while the app is open and unlocked.")
-                Text("Photo Lock and Never Upload block new uploads in either mode. Copies already in the cloud stay there, even if you delete the item from this phone.")
+                Text("Photo Lock and Never Upload block new uploads. Copies already in the cloud stay there.")
+            }
+            Section("Cloud Lock") {
+                Text("Touch and hold a photo in Library, select any others, then tap Protect. Cloud Lock stops new uploads to both services without locking deletion.")
+                Text("A full backup in Files keeps the photos and their locks. Make a new copy after changing a lock.")
             }
             Section("Saved copies") {
                 Text("Calc84 keeps older recovery catalogs and files. They can use extra cloud space. Changes from two phones aren’t merged.")

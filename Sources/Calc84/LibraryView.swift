@@ -635,13 +635,22 @@ private struct LibraryPane: View {
                 hiddenShortcut
                 sortMenu
             }
-            ScrollView(.horizontal) {
+            ViewThatFits(in: .horizontal) {
                 filterButtons.fixedSize(horizontal: true, vertical: false)
-            }.scrollIndicators(.visible)
-                .accessibilityLabel("Snap filters")
-                .accessibilityHint(pageTab == .library && filter != "All"
-                    ? "Swipe horizontally for All, Photos, Videos and Favs."
-                    : "Swipe horizontally for Photos, Videos and Favs.")
+                // Keep all actions discoverable at accessibility sizes. Only
+                // scroll if even a pair of controls is wider than the window.
+                VStack(alignment: .leading, spacing: 8) {
+                    filterRow(Array(filterValues.prefix(2)))
+                    filterRow(Array(filterValues.dropFirst(2)))
+                }.fixedSize(horizontal: true, vertical: false)
+                ScrollView(.horizontal) {
+                    filterButtons.fixedSize(horizontal: true, vertical: false)
+                }.scrollIndicators(.visible)
+                    .accessibilityLabel("Snap filters")
+                    .accessibilityHint(pageTab == .library && filter != "All"
+                        ? "Swipe horizontally for All, Photos, Videos and Favs."
+                        : "Swipe horizontally for Photos, Videos and Favs.")
+            }
         }
     }
     @ViewBuilder private var hiddenShortcut: some View {
@@ -742,10 +751,13 @@ private struct LibraryPane: View {
             .fixedSize(horizontal: true, vertical: true)
         #endif
     }
-    private var filterButtons: some View {
-        let values = pageTab == .library && filter != "All"
+    private var filterValues: [String] {
+        pageTab == .library && filter != "All"
             ? ["All", "Photos", "Videos", "Favorites"] : ["Photos", "Videos", "Favorites"]
-        return HStack(spacing: Calc84Layout.filterSpacing) {
+    }
+    private var filterButtons: some View { filterRow(filterValues) }
+    private func filterRow(_ values: [String]) -> some View {
+        HStack(spacing: Calc84Layout.filterSpacing) {
             ForEach(values, id: \.self) { value in
                 let selected = filter == value
                 Button { setFilter(selected ? "All" : value) } label: {

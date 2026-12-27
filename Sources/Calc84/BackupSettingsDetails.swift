@@ -212,9 +212,9 @@ enum BackupGuide: String, CaseIterable {
 
     func matches(_ query: StudioQuery) -> Bool {
         let terms = switch self {
-        case .save: "Files export update updating Space Details"
+        case .save: "Files export update updating Space Details file password"
         case .files: "backup picker"
-        case .cloud: "backups MEGA Koofr"
+        case .cloud: "backups MEGA Koofr Cloud Lock Never Upload"
         case .key: "forgot calculator code"
         case .restore: "library backup"
         }
