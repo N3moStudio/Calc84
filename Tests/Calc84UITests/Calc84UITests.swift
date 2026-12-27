@@ -142,14 +142,27 @@ final class Calc84UITests: XCTestCase {
             return try XCTUnwrap(PickerScreenshot(image))
         }
         var before = try screenshot()
-        var matchedTile = before.thumbnail(matching: icon)
+        // During the Photos presentation animation the thumbnail can match
+        // while still moving. Require stable pixels and grid bounds before
+        // the single selection tap. Never tap a selected tile a second time.
+        var previous = before.thumbnail(matching: icon)
+        var previousFrame = photo.frame
+        var stableTile: CGRect?
         let loadDeadline = Date().addingTimeInterval(6)
-        while matchedTile == nil && Date() < loadDeadline {
+        repeat {
             Thread.sleep(forTimeInterval: 0.2)
             before = try screenshot()
-            matchedTile = before.thumbnail(matching: icon)
-        }
-        let tile = try XCTUnwrap(matchedTile, "Seeded AppIcon thumbnail missing from visible picker")
+            let current = before.thumbnail(matching: icon)
+            let frame = photo.frame
+            if let current, current == previous, frame == previousFrame, !frame.isEmpty {
+                stableTile = current
+                break
+            }
+            previous = current
+            previousFrame = frame
+        } while Date() < loadDeadline
+        let tile = try XCTUnwrap(stableTile, "Seeded AppIcon thumbnail did not settle in the visible picker")
+        XCTAssertFalse(add.isEnabled)
         let appFrame = app.frame, windowFrame = window.frame
         func tapImagePoint(_ point: CGPoint) {
             let x = appFrame.minX + point.x * appFrame.width / CGFloat(before.width)
