@@ -61,7 +61,7 @@ jobs:
           brew install xcodegen
           python3 Scripts/prepare_mega.py --simulator
           python3 Scripts/prepare_simulator.py
-      - name: Verify the native size slider, theme persistence and accessibility layout
+      - name: Verify continuous size drags, theme persistence and accessibility layout
         if: env.CHECKS == 'sizing'
         run: python3 -u Scripts/review_native.py --phase sizing
       - name: Verify calculator menu dismissal, filters, viewer, gallery and hidden controls
