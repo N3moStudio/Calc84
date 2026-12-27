@@ -21,7 +21,11 @@ extension CloudBackupModel {
         var receipt = receipt(for: provider) ?? .init()
         receipt.connectionID = connection
         receipt.vaultID = libraryID
-        receipt.failedItemIDs = vault.cloudPreferences[provider].itemIDs(in: vault.items)
+        // A later attempt can cover a different selection. Keep earlier
+        // failures for this account until a successful replacement snapshot.
+        let attempted = vault.cloudPreferences[provider].itemIDs(in: vault.items)
+        let active = Set(vault.items.lazy.filter(\.visible).map(\.id))
+        receipt.failedItemIDs = (receipt.failedItemIDs ?? []).intersection(active).union(attempted)
         receipt.needsBackup = true
         // Retry even when the local content hasn't changed since an earlier
         // successful upload. Never trust a failed readback on the next pass.

@@ -48,7 +48,9 @@ public struct BackupHealth: Sendable {
             guard receipt.confirmsBackup(libraryID: libraryID, connectionID: connection) else { continue }
             // IDs identify immutable originals. A later edit to an album, tag
             // or policy can require a new catalog without losing that copy.
-            let stored = active.intersection(receipt.itemIDs).subtracting(interrupted)
+            // Excluding an original stops retries. It cannot turn a failed
+            // readback into a verified copy of the excluded original.
+            let stored = active.intersection(receipt.itemIDs).subtracting(receipt.failedItemIDs ?? [])
             copies[provider] = stored
             checked.formUnion(stored)
         }

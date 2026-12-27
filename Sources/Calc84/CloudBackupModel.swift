@@ -17,7 +17,8 @@ final class CloudBackupModel: ObservableObject {
     func indicators(for preferences: CloudPreferences) -> BackupIndicators {
         var verified = Set<UUID>()
         for provider in backupConnections {
-            guard let current = receipt(for: provider), current.saved != nil, current.snapshotID != nil else { continue }
+            guard let current = receipt(for: provider),
+                  current.confirmsBackup(libraryID: libraryID, connectionID: connectionIDs[provider]) else { continue }
             verified.formUnion(current.itemIDs.subtracting(current.failedItemIDs ?? []))
         }
         return BackupIndicators(enabled: !backupConnections.isEmpty, verified: verified, transferring: transferringItem,
@@ -428,10 +429,17 @@ final class CloudBackupModel: ObservableObject {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
         return url
     }
+    func verifiedCopyDate(_ item: VaultItem, provider: CloudProvider) -> Date? {
+        guard backupConnections.contains(provider), let copy = receipt(for: provider),
+              copy.confirmsBackup(libraryID: libraryID, connectionID: connectionIDs[provider]),
+              copy.itemIDs.contains(item.id), copy.failedItemIDs?.contains(item.id) != true else { return nil }
+        return copy.saved
+    }
     func itemStatus(_ item: VaultItem, provider: CloudProvider) -> String {
         guard connected.contains(provider) else { return "Not connected" }
         guard backupConnections.contains(provider) else { return "Waiting for backup approval" }
-        guard receipt(for: provider)?.itemIDs.contains(item.id) == true else { return "Not backed up yet" }
+        if receipt(for: provider)?.failedItemIDs?.contains(item.id) == true { return "Last backup failed" }
+        guard verifiedCopyDate(item, provider: provider) != nil else { return "No verified backup" }
         return "Included in last completed backup"
     }
 }

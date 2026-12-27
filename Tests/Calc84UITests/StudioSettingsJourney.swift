@@ -9,7 +9,7 @@ extension Calc84UITests {
         let card = app.buttons["settings.appearance"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["privacy.replaceKey"].exists)
-        XCTAssertFalse(app.buttons["Backups"].exists)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Backups")).firstMatch.exists)
         XCTAssertGreaterThanOrEqual(card.frame.height, 44)
         card.tap()
         XCTAssertTrue(app.navigationBars["Appearance"].waitForExistence(timeout: 10))

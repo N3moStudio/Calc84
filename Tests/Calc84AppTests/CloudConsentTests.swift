@@ -59,6 +59,44 @@ final class CloudConsentTests: XCTestCase {
         }
     }
 
+    func testBackupEvidenceStaysConsistentWhenTheFailedPhotoIsBlocked() throws {
+        try signIn(.mega, "one@example.invalid")
+        let account = try XCTUnwrap(cloud.destinationForReview(.mega))
+        cloud.approve(account, vault: vault)
+        func seed() throws -> VaultItem {
+            let data = try JSONSerialization.data(withJSONObject: [
+                "id": UUID().uuidString, "name": "test.jpg", "contentType": "public.jpeg",
+                "byteCount": 1, "added": 0] as [String: Any])
+            return try JSONDecoder().decode(VaultItem.self, from: data)
+        }
+        let first = try seed(), second = try seed(), unaffected = try seed()
+        vault.items = [first, second, unaffected]
+        var receipt = CloudReceipt()
+        receipt.vaultID = library
+        receipt.connectionID = account.connectionID
+        receipt.saved = Date()
+        receipt.snapshotID = UUID()
+        receipt.catalogSHA256 = String(repeating: "a", count: 64)
+        receipt.itemIDs = [first.id, second.id, unaffected.id]
+        cloud.receipts[.mega] = receipt
+        XCTAssertNotNil(cloud.verifiedCopyDate(first, provider: .mega))
+        vault.cloudPreferences.mega.selected = [first.id]
+        cloud.markBackupFailure(.mega, vault: vault)
+        vault.cloudPreferences.mega.blocked = [first.id]
+        vault.cloudPreferences.mega.selected.insert(second.id)
+        cloud.markBackupFailure(.mega, vault: vault)
+        XCTAssertFalse(vault.cloudPreferences.mega.includes(first))
+        XCTAssertEqual(cloud.itemStatus(first, provider: .mega), "Last backup failed")
+        XCTAssertNil(cloud.verifiedCopyDate(first, provider: .mega))
+        XCTAssertNil(cloud.verifiedCopyDate(second, provider: .mega))
+        XCTAssertEqual(cloud.verifiedCopyDate(unaffected, provider: .mega), receipt.saved)
+        XCTAssertEqual(cloud.indicators(for: vault.cloudPreferences).verified, [unaffected.id])
+        let report = cloud.backupHealth(for: vault, preferences: defaults)
+        XCTAssertEqual(report.protectedIDs, [unaffected.id])
+        XCTAssertEqual(report.failedIDs, [second.id])
+        XCTAssertEqual(report.uncoveredIDs, [first.id])
+    }
+
     func testApprovalSurvivesRelaunchButIsLimitedToOneLibraryAndProvider() throws {
         try signIn(.mega, "one@example.invalid")
         try signIn(.koofr, "one@example.invalid")

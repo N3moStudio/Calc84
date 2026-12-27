@@ -22,7 +22,7 @@ extension Calc84UITests {
             XCTAssertTrue(app.switches["Scientific buttons"].firstMatch.isHittable)
             XCTAssertTrue(app.switches["Use degrees"].firstMatch.isHittable)
             XCTAssertFalse(app.buttons["privacy.replaceKey"].exists)
-            XCTAssertFalse(app.buttons["Backups"].exists)
+            XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Backups")).firstMatch.exists)
         }
         func openAppearance() -> XCUIElement {
             card.tap()

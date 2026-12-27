@@ -46,6 +46,29 @@ final class BackupHealthTests: XCTestCase {
         XCTAssertEqual(report.failed[.koofr], [kept.id, failed.id])
     }
 
+    func testExcludingAnOriginalCannotRestoreTrustAfterFailedVerification() {
+        let failed = item(), saved = item(), other = item()
+        var copy = receipt([failed.id, saved.id])
+        copy.failedItemIDs = [failed.id]
+        var preferences = CloudPreferences()
+        preferences.mega.mode = .automatic
+        func report(files: Bool = false) -> BackupHealth {
+            BackupHealth(items: [failed, saved, other], libraryID: library, preferences: preferences,
+                         approved: [.mega: account], receipts: [.mega: copy], currentFilesCopy: files,
+                         automaticFolderPending: false)
+        }
+        XCTAssertEqual(report().failedIDs, [failed.id])
+        preferences.mega.blocked = [failed.id, saved.id]
+        XCTAssertTrue(report().failedIDs.isEmpty)
+        XCTAssertEqual(report().copies[.mega], [saved.id])
+        XCTAssertEqual(report().uncoveredIDs, [failed.id])
+        XCTAssertEqual(report().protectedIDs, [saved.id])
+        XCTAssertEqual(report(files: true).protectedIDs, [failed.id, saved.id, other.id])
+        XCTAssertEqual(report(files: true).copies[.mega], [saved.id])
+        preferences.mega.blocked.remove(failed.id)
+        XCTAssertEqual(report().failedIDs, [failed.id])
+    }
+
     func testOlderReceiptsAndOtherLibrariesDoNotGrantProtection() throws {
         let active = item()
         let valid = receipt([active.id])

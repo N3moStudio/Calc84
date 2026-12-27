@@ -302,6 +302,9 @@ final class LibraryContentStoreTests: XCTestCase {
         receipt.connectionID = account
         receipt.failedItemIDs = [photo.id]
         XCTAssertEqual(summary(files: true), "Original saved in Files · MEGA backup failed")
+        preferences.mega.blocked = [photo.id]
+        XCTAssertEqual(summary(), "No verified backup")
+        XCTAssertEqual(summary(files: true), "Original saved in Files")
         receipt.failedItemIDs = nil
         // An exclusion blocks future uploads without erasing the recorded original.
         preferences.mega.blocked = [photo.id]

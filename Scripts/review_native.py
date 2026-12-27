@@ -734,6 +734,16 @@ class Review:
         require(not failed and set(self.report['passed']) == app | ui, 'Gallery checks failed ' + ', '.join(failed))
         verify_screens(OUT / 'screens', self.report)
 
+    def coverage(self):
+        app = {m for m in expected(APP) if '/CloudConsentTests/' in m or
+               m.endswith('/LibraryContentStoreTests/testDetailsBackupSummaryUsesOnlyVerifiedCopiesOfThisOriginal')}
+        ui = {UI + '/' + UI + '/testCloudLockKeepsManualChoicesWithoutShowingAnUpload'}
+        require(len(app) >= 4 and ui <= expected(UI), 'Missing backup evidence checks')
+        self.xcode('backup-evidence', app)
+        simctl('shutdown', self.device)
+        failed = self.independent_ui(ui)
+        require(not failed and set(self.report['passed']) == app | ui, 'Backup controls or evidence failed')
+
     def organize(self):
         app = {m for m in expected(APP) if any('/' + suite + '/' in m for suite in (
             'LibraryContentStoreTests', 'MediaDetailsPullTests', 'StudioAppearanceTests'))}
@@ -1088,7 +1098,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'organize'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'organize', 'coverage'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()

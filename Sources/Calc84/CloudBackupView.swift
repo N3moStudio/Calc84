@@ -356,28 +356,31 @@ struct CloudItemStatusView: View {
                 Section(provider.title) {
                     Text(cloud.itemStatus(item, provider: provider))
                     Toggle("Never upload to " + provider.title, isOn: Binding(
-                        get: { item.isDeletionProtected || vault.cloudPreferences[provider].blocked.contains(item.id) },
+                        get: { vault.cloudPreferences[provider].blocked.contains(item.id) },
                         set: { value in
                             var policy = vault.cloudPreferences[provider]
                             if value { policy.blocked.insert(item.id); policy.selected.remove(item.id) }
                             else { policy.blocked.remove(item.id) }
                             Task { _ = await vault.saveCloudPolicy(policy, provider: provider) }
-                        })).disabled(vault.busy || item.isDeletionProtected || item.deletedAt != nil)
+                        })).disabled(vault.busy || item.deletedAt != nil)
+                        .accessibilityIdentifier("backup.never." + provider.rawValue)
                     if vault.cloudPreferences[provider].mode == .manual {
                         Toggle("Include in manual backup", isOn: Binding(
-                            get: { !item.isDeletionProtected && vault.cloudPreferences[provider].selected.contains(item.id) },
+                            // Cloud Lock preserves manual choices. Show only what can upload now.
+                            get: { vault.cloudPreferences[provider].includes(item) },
                             set: { value in
                                 var policy = vault.cloudPreferences[provider]
                                 if value { policy.selected.insert(item.id) } else { policy.selected.remove(item.id) }
                                 Task { _ = await vault.saveCloudPolicy(policy, provider: provider) }
                             })).disabled(vault.busy || item.isDeletionProtected || item.deletedAt != nil || vault.cloudPreferences[provider].blocked.contains(item.id))
+                            .accessibilityIdentifier("backup.manual." + provider.rawValue)
                     }
-                    if cloud.receipt(for: provider)?.itemIDs.contains(item.id) == true, let date = cloud.receipt(for: provider)?.saved {
+                    if let date = cloud.verifiedCopyDate(item, provider: provider) {
                         LabeledContent("Backup saved") { Text(date, format: .dateTime.month().day().hour().minute()) }
                     }
                 }
             }
-            Section { Text("A completed backup includes the original, its encrypted thumbnail, any Live Photo companion, and stored dates. Never Upload stops future uploads of this library item; it does not erase older cloud copies. Removing a block in automatic mode makes it eligible again. This status records the last completed backup; it cannot detect files someone later removes from your cloud account.") }
+            Section { Text("Never Upload blocks future copies. Earlier copies stay in your account. Turning it off can resume automatic uploads. The saved date reflects the last completed backup, even if you later deleted it online.") }
         }.navigationTitle("Backup Status").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .onAppear { cloud.refresh() }

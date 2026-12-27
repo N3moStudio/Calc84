@@ -1,6 +1,63 @@
 import XCTest
 
 extension Calc84UITests {
+    /// Check both provider flags with no connected accounts. The sample photo
+    /// has no remote copy and must never gain a saved date by changing policy.
+    func testCloudLockKeepsManualChoicesWithoutShowingAnUpload() throws {
+        openDisposableLibrary()
+        try importSeededPhoto()
+        tap("Keep Originals")
+        let entry = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Photo, '")).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 10))
+        entry.tap()
+        tap("Snap Options"); tap("Details")
+        let details = app.navigationBars["Details"]
+        let status = app.descendants(matching: .any).matching(identifier: "media.backupStatus").firstMatch
+        let providerPage = app.navigationBars["Backup Status"]
+        func providers() {
+            revealDetailsControl(status)
+            XCTAssertEqual(status.value as? String, "No verified backup")
+            status.tap()
+            XCTAssertTrue(providerPage.waitForExistence(timeout: 6))
+            XCTAssertFalse(app.staticTexts["Backup saved"].exists)
+        }
+        func finish() {
+            providerPage.buttons["Done"].tap()
+            XCTAssertTrue(details.waitForExistence(timeout: 6))
+            XCTAssertTrue(providerPage.waitForNonExistence(timeout: 6))
+        }
+        @discardableResult
+        func check(_ id: String, on: Bool, enabled: Bool = true, line: UInt = #line) -> XCUIElement {
+            let row = app.switches[id].firstMatch
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                row.exists && row.isEnabled == enabled && (row.value as? String) == (on ? "1" : "0")
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed, line: line)
+            let control = row.switches.firstMatch
+            return control.exists ? control : row
+        }
+        let lock = app.switches["media.cloudLock"].firstMatch
+        revealDetailsControl(lock)
+        providers()
+        check("backup.manual.mega", on: false).tap()
+        check("backup.manual.mega", on: true)
+        finish()
+        revealDetailsControl(lock)
+        check("media.cloudLock", on: false).tap()
+        check("media.cloudLock", on: true)
+        providers()
+        for provider in ["mega", "koofr"] {
+            check("backup.never." + provider, on: true)
+            check("backup.manual." + provider, on: false, enabled: false)
+        }
+        check("backup.never.mega", on: true).tap()
+        check("backup.manual.mega", on: true)
+        check("backup.never.koofr", on: true)
+        finish()
+        check("media.cloudLock", on: false)
+        XCTAssertEqual(status.value as? String, "No verified backup")
+    }
+
     func testBulkProtectionWalkthrough() throws {
         openDisposableLibrary()
         let entries = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Photo, '"))
