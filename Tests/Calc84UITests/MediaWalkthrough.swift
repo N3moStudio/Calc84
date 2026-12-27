@@ -270,19 +270,25 @@ extension Calc84UITests {
         ready(clearQuery)
         clearQuery.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        // Repeat the miss-to-match transition with the newly named album.
-        field.typeText("gardenx\n")
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        // The tag case exercises refocusing after submit. For the album
+        // case keep editing at the known insertion point. A second tap on
+        // an unfocused field can select the entire word, so Backspace then
+        // clears the query and shows both photos for the wrong reason.
+        XCTAssertTrue(clearQuery.waitForNonExistence(timeout: 5))
+        field.typeText("gardenx")
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
         XCTAssertEqual(field.value as? String, "gardenx")
         XCTAssertTrue(app.staticTexts["No Matches"].waitForExistence(timeout: 5))
         XCTAssertTrue(first.waitForNonExistence(timeout: 5))
         XCTAssertEqual(photos.count, 0)
-        field.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        field.typeText(XCUIKeyboardKey.delete.rawValue + "\n")
+        XCTAssertTrue(clearQuery.exists)
+        field.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertEqual(field.value as? String, "garden")
+        field.typeText("\n")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         ready(app.buttons["2 Snaps"])
         checkGrid()
+        XCTAssertTrue(clearQuery.exists)
         XCTAssertEqual(field.value as? String, "garden")
         XCTAssertFalse(clear.exists)
         try captureCalculator("walk-search-results")
