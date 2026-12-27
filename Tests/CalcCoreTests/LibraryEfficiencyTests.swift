@@ -20,6 +20,41 @@ final class LibraryEfficiencyTests: XCTestCase {
         VaultItem(id: UUID(), name: "photo.jpg", contentType: "public.jpeg", byteCount: 100, added: added ?? now)
     }
 
+    func testCalendarSectionsRespectMidnightDSTAndUUIDTieOrder() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let boundary = try XCTUnwrap(calendar.date(from: DateComponents(year: 2024, month: 4, day: 1)))
+        let march = try XCTUnwrap(calendar.date(from: DateComponents(year: 2024, month: 3, day: 1)))
+        let a = item(added: boundary), b = item(added: boundary), c = item(added: boundary.addingTimeInterval(-1))
+        let d = item(added: march)
+        let ties = [a, b].sorted { $0.id.uuidString < $1.id.uuidString }
+        for descending in [false, true] {
+            let groups = LibraryPresentation.sections([c, ties[1], d, ties[0]], source: .imported,
+                                                      newestFirst: descending, calendar: calendar)
+            XCTAssertEqual(groups.map(\.date), descending ? [boundary, march] : [march, boundary])
+            XCTAssertEqual(groups.map(\.items), descending ? [ties, [c, d]] : [[d, c], ties])
+        }
+    }
+
+    func testOCRLimitKeepsWholeGraphemesAndPrunesUnavailableItems() {
+        let prefix = String(repeating: "x", count: PrivateSearchIndex.textBytes - 4)
+        XCTAssertEqual(PrivateSearchIndex.bounded(prefix + "📷tail"), prefix + "📷")
+        XCTAssertEqual(PrivateSearchIndex.bounded(prefix + "👩🏽‍🚀tail"), prefix)
+        let photo = item()
+        var hidden = item(), deleted = item(), pending = item()
+        hidden.previewHidden = true
+        deleted.deletedAt = now
+        pending.pendingImport = true
+        var index = PrivateSearchIndex()
+        index.enabled = true
+        let original = [hidden, deleted, pending, photo]
+        for value in original { index.entries[value.id] = "text" }
+        index.prune(items: original)
+        XCTAssertEqual(index.entries, [photo.id: "text"])
+        index.prune(items: [])
+        XCTAssertTrue(index.entries.isEmpty)
+    }
+
     private func reminder(enabled: Bool = true, unlocked: Bool = true, items: [VaultItem]? = nil,
                           changed: Bool = true, lastBackup: Date? = nil, snooze: Date? = nil,
                           protectedIDs: Set<UUID> = []) -> Bool {

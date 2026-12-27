@@ -156,4 +156,15 @@ final class CalculatorTests: XCTestCase {
         XCTAssertThrowsError(try Calculator.evaluate(prefix + "100"))
         XCTAssertEqual(try Calculator.evaluate("6/2"), 3)
     }
+    func testScientificExtremesAndBoundedUnicodeInput() throws {
+        XCTAssertEqual(try Calculator.evaluate("asinh(1e308)"), asinh(1e308), accuracy: 1e-12)
+        XCTAssertEqual(try Calculator.evaluate("acosh(1e308)"), acosh(1e308), accuracy: 1e-12)
+        XCTAssertEqual(try Calculator.evaluate("1e−3 × 10³ + 64 ÷ 8²"), 2)
+        XCTAssertEqual(try Calculator.evaluate("−−π"), Double.pi)
+        XCTAssertEqual(try Calculator.evaluate("−0").bitPattern, 0)
+        XCTAssertEqual(try Calculator.evaluate(String(repeating: "−", count: 255) + "2"), -2)
+        for text in ["2\0+4", "2@3", "ππ", "²", "1\u{301}", String(repeating: "−", count: 256) + "2"] {
+            XCTAssertThrowsError(try Calculator.evaluate(text))
+        }
+    }
 }

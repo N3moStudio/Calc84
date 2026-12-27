@@ -105,6 +105,38 @@ final class BackupImportTests: XCTestCase {
         XCTAssertEqual(try destination.contents(of: XCTUnwrap(imported.thumbnailID)), Data("thumbnail".utf8))
         try destination.verifyImportedCopies([imported.id])
     }
+    func testDuplicateLivePhotosMergeIntoNewlyStagedPairAndCombineCloudBlocks() throws {
+        let source = try library("old"), destination = try library("new")
+        let captured = Date(timeIntervalSince1970: 1_700_000_000)
+        func pair(_ name: String, date: Date?) throws -> UUID {
+            let still = try source.add(data: Data([1]), name: name, contentType: "public.jpeg", details: .init(captured: date))
+            let motion = try source.add(data: Data([2]), name: "motion", contentType: "public.movie", details: .init(captured: date))
+            try source.associate(primary: still.id, companion: motion.id, thumbnail: nil)
+            return still.id
+        }
+        // The newest original is staged first. Only the older duplicate has a date.
+        let dated = try pair("dated", date: captured), newest = try pair("newest", date: nil)
+        try source.setCloudPolicy(.init(blocked: [dated]), provider: .mega)
+        try source.setCloudPolicy(.init(blocked: [newest]), provider: .koofr)
+        try source.setPreviewHidden(ids: [dated], enabled: true)
+        try source.setDeletionProtection(ids: [dated], enabled: true)
+        let other = try destination.add(data: Data([7]), name: "other", contentType: "public.jpeg")
+        try destination.setCloudPolicy(.init(selected: [other.id]), provider: .mega)
+        let result = try destination.importBackup(source, selected: [newest, dated])
+        XCTAssertEqual(result.added, 1)
+        XCTAssertEqual(result.skipped, 1)
+        XCTAssertEqual(result.items.count, 3)
+        try destination.unlock(credential: destination.credential())
+        let still = try XCTUnwrap(destination.items.first { $0.name == "newest" })
+        let video = try XCTUnwrap(destination.items.first { $0.id == still.companionID })
+        XCTAssertEqual(still.captured, captured)
+        XCTAssertEqual(video.captured, captured)
+        XCTAssertTrue(still.isDeletionProtected && still.isPreviewHidden)
+        let policy = try destination.cloudPreferences()
+        XCTAssertEqual(policy.mega, .init(selected: [other.id], blocked: [still.id]))
+        XCTAssertEqual(policy.koofr, .init(blocked: [still.id]))
+        try destination.verifyImportedCopies([still.id, other.id])
+    }
     func testCorruptionAfterPreviewRollsBackEntireAddition() throws {
         let source = try library("old"), destination = try library("new")
         _ = try destination.add(data: Data("keep".utf8), name: "keep", contentType: "public.data")
@@ -118,6 +150,24 @@ final class BackupImportTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: destination.root.appendingPathComponent("index.enc")), before)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: destination.root.path).sorted(), files)
         XCTAssertEqual(destination.items.count, 1)
+    }
+    func testTwoOriginalsCannotClaimOneThumbnailInAnImport() throws {
+        let source = try library("old"), destination = try library("new")
+        let a = try source.add(data: Data([1]), name: "a", contentType: "public.jpeg")
+        let b = try source.add(data: Data([2]), name: "b", contentType: "public.jpeg")
+        let thumb = try source.add(data: Data([3]), name: "thumb", contentType: "public.jpeg")
+        for item in [a, b] {
+            try source.associate(primary: item.id, companion: nil, thumbnail: thumb.id)
+        }
+        let keep = try destination.add(data: Data([4]), name: "keep", contentType: "public.jpeg")
+        let index = destination.root.appendingPathComponent("index.enc")
+        let before = try Data(contentsOf: index)
+        XCTAssertThrowsError(try destination.importBackup(source, selected: [a.id, b.id])) {
+            XCTAssertEqual($0 as? VaultError, .invalidBackup)
+        }
+        XCTAssertEqual(try Data(contentsOf: index), before)
+        XCTAssertEqual(destination.items, [keep])
+        XCTAssertEqual(try destination.contents(of: keep.id), Data([4]))
     }
     func testManualChoicesNeverOptInAndSourceBlocksWinWithAutomaticDestination() throws {
         let source = try library("old"), destination = try library("new")

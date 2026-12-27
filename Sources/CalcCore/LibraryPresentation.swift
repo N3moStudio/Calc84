@@ -63,14 +63,28 @@ public enum LibraryPresentation {
     public static func sections(_ items: [VaultItem], source: LibraryDateSource, newestFirst: Bool,
                                 component: Calendar.Component = .month, calendar: Calendar = .current) -> [LibrarySection] {
         func date(_ item: VaultItem) -> Date { source == .captured ? item.chronologicalDate : item.added }
-        let sorted = items.sorted {
-            let a = date($0), b = date($1)
-            if a == b { return $0.id.uuidString < $1.id.uuidString }
+        // Move indices instead of the full media metadata on every comparison.
+        let sorted = items.indices.sorted {
+            let a = date(items[$0]), b = date(items[$1])
+            if a == b { return items[$0].id < items[$1].id }
             return newestFirst ? a > b : a < b
         }
         var groups: [(Date, [VaultItem])] = []
-        for item in sorted {
-            let start = calendar.dateInterval(of: component, for: date(item))?.start ?? calendar.startOfDay(for: date(item))
+        // Some lunar calendars can report overlapping month intervals.
+        // Preserve Foundation's per-date grouping for those calendars.
+        let reuseInterval = calendar.identifier == .gregorian && (component == .month || component == .day)
+        var interval: DateInterval?
+        for i in sorted {
+            let item = items[i], timestamp = date(item)
+            // Adjacent dates typically fall in the same month. Its end is
+            // exclusive, so midnight on the first belongs to the next month.
+            let start: Date
+            if reuseInterval, let interval, timestamp >= interval.start, timestamp < interval.end {
+                start = interval.start
+            } else {
+                interval = calendar.dateInterval(of: component, for: timestamp)
+                start = interval?.start ?? calendar.startOfDay(for: timestamp)
+            }
             if groups.last?.0 == start { groups[groups.count - 1].1.append(item) }
             else { groups.append((start, [item])) }
         }

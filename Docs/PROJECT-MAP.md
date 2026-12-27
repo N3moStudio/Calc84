@@ -80,7 +80,7 @@ See [UI redesign](UI-REDESIGN.md) and [new-chat handoff](NEW-CHAT-HANDOFF.md). T
 | Organization | `CalcCore/LibraryOrganization`, `VaultTypes`, `VaultRepository`, `AlbumTagEditor`, `AlbumLibraryView` | Optional memberships/tags, pins/covers, atomic writes, filtered cloud metadata and import ID mapping |
 | Private OCR | `LibraryTextSearch`, `PrivateSearchIndex` in `CalcCore/LibraryOrganization` | Opt-in Vision, encrypted local sidecar, bounded decoding, cancellation and batches |
 | Search | `LibraryContentStore`, `LibraryOrganization.matches` | AND-term matching across names, all albums, tags and recognized text |
-| Storage | `CalcCore/LibraryStorage`, `LibraryStorageView`, `ImportCapacityView`, `StoragePreflight` | Encrypted bytes, authenticated duplicate review, import/restore estimates |
+| Storage | `CalcCore/LibraryStorage`, `StorageOptimizerView`, `SharedFilesImportView`, `StoragePreflight` | Encrypted bytes, authenticated duplicate review, import/restore estimates |
 | Backup evidence | `BackupCoverageView`, `RecoveryEvidenceStore`, `CalcCore/BackupStatus`, `CloudBackupModel` | Exact snapshot/digest recovery matching and per-provider coverage |
 | Wallpaper editing | `WallpaperEditor`, `Wallpaper`, `CalcCore/AppearancePolicy` | Range/crop/still-frame preferences, source retention for public re-editing, private temp cleanup |
 | Verification | `LibraryToolsTests`, `test_recovery.py` | Migration, encrypted-index bounds/authentication, cloud metadata filtering, duplicate and wallpaper policy regressions |
@@ -96,7 +96,7 @@ See [UI redesign](UI-REDESIGN.md) and [new-chat handoff](NEW-CHAT-HANDOFF.md). T
 | Selection | GridDragSelection, LibrarySelectionSweep | Horizontal sweep, reversible ranges, edge scrolling and tap/VoiceOver fallback |
 | Files picker | BackupChooserView, BackupFolder, BackupFileProbe, RecoveryViews, PrivateSpaceView | Direct file/folder selection, scoped candidate list, verified local copies and clear invalid-selection feedback |
 | Export | FilePreview, MediaBridge, PrivatePhotoCopy, DatedPhotoCopy | PhotoKit restoration, original sharing, date-bearing JPEGs and optional metadata-free copies |
-| Backup status | BackupStatus, BackupSummaryView, VaultSettingsView | Destination-aware summary and recovery-test identity |
+| Backup status | BackupStatus, BackupHealthView, VaultSettingsView | Destination-aware summary and recovery-test identity |
 | Cloud | CloudBackupModel, CloudDiscovery, CloudBackup, KoofrStore, KoofrDAV, MegaStore, CalcMega | Per-provider policy, paged discovery, upload readback and restore |
 | Cloud safeguards | CloudCredentials, CloudHTTP, CloudObjectPath | Per-sign-in upload approval, bounded WebDAV responses, redirect rejection and checks on object names. |
 | Transfer testing | CloudProbeTests, Scripts/cloud_probe.py, Scripts/cloud_simulator.sh | [Isolated simulator testing and live test account setup](CLOUD-TESTS.md) |

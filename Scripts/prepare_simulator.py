@@ -13,6 +13,7 @@ import shutil
 import subprocess
 from home_icons import catalog, ALTERNATES, PRIMARY
 from review_gates import PHONE
+from prepare_math import build_math
 
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
@@ -52,6 +53,8 @@ engine = output / 'Engine'
 engine.mkdir(parents=True, exist_ok=True)
 for directory in ('Sources', 'Vendor') if options.device_project else ('Sources', 'Vendor', 'Tests'):
     (engine / directory).symlink_to(root / directory, target_is_directory=True)
+
+build_math(engine, 'aarch64-apple-ios' if options.device_project else 'aarch64-apple-ios-sim')
 
 # Reuse the production core/native dependency targets. Calc84 is compiled by the
 # Xcode app target so XCTest can launch it as a real application, not a library.
@@ -94,6 +97,7 @@ with (output / 'Info.plist').open('wb') as stream:
 
 settings = {'SWIFT_VERSION': '5.0', 'IPHONEOS_DEPLOYMENT_TARGET': '17.0',
             'CODE_SIGN_IDENTITY': '-', 'CODE_SIGNING_ALLOWED': 'YES', 'TARGETED_DEVICE_FAMILY': '1,2'}
+settings['LIBRARY_SEARCH_PATHS'] = ['$(inherited)', str(engine / '.build/math/ios')]
 spec = {'name': 'Calc84Simulator', 'options': {'deploymentTarget': {'iOS': '17.0'}},
         'settings': {'base': settings, 'configs': {
             'Debug': {'SWIFT_ACTIVE_COMPILATION_CONDITIONS': '$(inherited) DEBUG'}}},

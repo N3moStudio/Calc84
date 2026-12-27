@@ -11,7 +11,25 @@ public final class VaultRepository {
     private let fm = FileManager.default
     private var key: SymmetricKey?
     private var header: VaultHeader?
-    private var manifest: VaultManifest?
+    private var manifest: VaultManifest? {
+        didSet { cachedPositions = nil }
+    }
+    // A read session may request thousands of thumbnails. Keep only their positions,
+    // never the payloads. Replacing the manifest (including lock) clears the index.
+    private var cachedPositions: [UUID: Int]?
+    private var positions: [UUID: Int] {
+        if let cachedPositions { return cachedPositions }
+        guard let manifest else { return [:] }
+        let lookup = Self.positions(in: manifest.items)
+        cachedPositions = lookup
+        return lookup
+    }
+    private static func positions(in items: [VaultItem]) -> [UUID: Int] {
+        Dictionary(uniqueKeysWithValues: items.indices.lazy.map { (items[$0].id, $0) })
+    }
+    private func item(for id: UUID) -> VaultItem? {
+        positions[id].map { items[$0] }
+    }
     public private(set) var restorationRecoveredMetadata = false
     public var exists: Bool { fm.fileExists(atPath: root.path) }
     public var isUnlocked: Bool { key != nil }
@@ -167,7 +185,8 @@ public final class VaultRepository {
         main.thumbnailID = preview?.id
         let records = [preview, motion, main].compactMap { $0 }
         guard previous.items.count + records.count <= VaultLimits.itemCount,
-              (previous.items + records).reduce(0, { $0 + $1.byteCount }) < VaultLimits.libraryBytes else { throw VaultError.limit }
+              previous.items.reduce(0, { $0 + $1.byteCount }) + records.reduce(0, { $0 + $1.byteCount })
+                < VaultLimits.libraryBytes else { throw VaultError.limit }
 
         var next = previous
         next.items.insert(contentsOf: records, at: 0)
@@ -218,7 +237,7 @@ public final class VaultRepository {
         try persist(next, key: key, header: header); manifest = next
     }
     public func contents(of id: UUID) throws -> Data {
-        guard let item = items.first(where: { $0.id == id }) else { throw isUnlocked ? VaultError.missing : VaultError.locked }
+        guard let item = item(for: id) else { throw isUnlocked ? VaultError.missing : VaultError.locked }
         guard item.byteCount <= VaultLimits.memoryBytes else { throw VaultError.limit }
         guard let key, let header else { throw VaultError.locked }
         if item.storageVersion == 2 {
@@ -230,7 +249,7 @@ public final class VaultRepository {
     }
     public func materialize(id: UUID, to url: URL) throws {
         guard let key, let header else { throw VaultError.locked }
-        guard let item = items.first(where: { $0.id == id }) else { throw VaultError.missing }
+        guard let item = item(for: id) else { throw VaultError.missing }
         guard !fm.fileExists(atPath: url.path) else { throw VaultError.exists }
         if item.storageVersion == 2 {
             try VaultStream.decrypt(assetURL(id), to: url, size: item.byteCount, key: key, context: Self.context(header, id.uuidString))
@@ -242,16 +261,17 @@ public final class VaultRepository {
         guard let key, let header else { throw VaultError.locked }
         guard !ids.isEmpty else { throw VaultError.missing }
         let committed = try Self.decodeManifest(Self.read(root.appendingPathComponent("index.enc"), limit: VaultLimits.manifestBytes), header: header, key: key)
+        // Build from the authenticated on-disk index, independent of the in-memory view.
+        let lookup = Self.positions(in: committed.items)
         for id in Set(ids) {
-            guard let item = committed.items.first(where: { $0.id == id }), item.visible, item.deletedAt == nil else { throw VaultError.missing }
+            try Task.checkCancellation()
+            guard let index = lookup[id] else { throw VaultError.missing }
+            let item = committed.items[index]
+            guard item.visible, item.deletedAt == nil else { throw VaultError.missing }
             for resourceID in [item.id, item.companionID, item.thumbnailID].compactMap({ $0 }) {
-                guard let resource = committed.items.first(where: { $0.id == resourceID }), resource.pendingImport != true else { throw VaultError.missing }
-                if resource.storageVersion == 2 {
-                    try VaultStream.decrypt(assetURL(resourceID), to: nil, size: resource.byteCount, key: key, context: Self.context(header, resourceID.uuidString))
-                } else {
-                    let data = try VaultCrypto.open(Self.read(assetURL(resourceID), limit: VaultLimits.memoryBytes + 28), key: key, context: Self.context(header, resourceID.uuidString))
-                    guard data.count == resource.byteCount else { throw VaultError.wrongPasswordOrDamaged }
-                }
+                guard let slot = lookup[resourceID], committed.items[slot].pendingImport != true else { throw VaultError.missing }
+                try Self.authenticateResource(committed.items[slot], at: assetURL(resourceID), key: key, header: header,
+                                              sizeError: .wrongPasswordOrDamaged)
             }
         }
     }
@@ -277,10 +297,17 @@ public final class VaultRepository {
         try persist(next, key: key, header: header)
         manifest = next
     }
+    private func selectedIndices(_ ids: Set<UUID>, visibleOnly: Bool = true) throws -> [Int] {
+        guard !ids.isEmpty else { throw VaultError.missing }
+        let lookup = positions
+        return try ids.map { id in
+            guard let i = lookup[id], !visibleOnly || items[i].visible else { throw VaultError.missing }
+            return i
+        }
+    }
     public func setPreviewHidden(ids: Set<UUID>, enabled: Bool) throws {
         guard let key, let header, var next = manifest else { throw VaultError.locked }
-        let indices = next.items.indices.filter { ids.contains(next.items[$0].id) && next.items[$0].visible }
-        guard !ids.isEmpty, indices.count == ids.count else { throw VaultError.missing }
+        let indices = try selectedIndices(ids)
         for i in indices { next.items[i].previewHidden = enabled ? true : nil }
         try Task.checkCancellation()
         try persist(next, key: key, header: header)
@@ -289,8 +316,7 @@ public final class VaultRepository {
 
     public func setDeletionProtection(ids: Set<UUID>, enabled: Bool) throws {
         guard let key, let header, var next = manifest else { throw VaultError.locked }
-        let indices = next.items.indices.filter { ids.contains(next.items[$0].id) && next.items[$0].visible }
-        guard !ids.isEmpty, indices.count == ids.count else { throw VaultError.missing }
+        let indices = try selectedIndices(ids)
         for i in indices {
             guard !enabled || next.items[i].deletedAt == nil else { throw VaultError.changed }
             next.items[i].deletionProtected = enabled ? true : nil
@@ -308,13 +334,13 @@ public final class VaultRepository {
     }
     public func updateMany(ids: Set<UUID>, favorite: Bool? = nil, album: String? = nil, deleted: Bool? = nil) throws {
         guard let key, let header, var next = manifest else { throw VaultError.locked }
-        guard !ids.isEmpty, ids.isSubset(of: Set(next.items.map(\.id))) else { throw VaultError.missing }
+        let indices = try selectedIndices(ids, visibleOnly: false)
         if deleted == true { try checkDeletion(ids, in: next.items) }
         let date = Date()
-        for i in next.items.indices where ids.contains(next.items[i].id) {
+        let names = album.map { LibraryOrganization.names([$0]) }
+        for i in indices {
             if let favorite { next.items[i].favorite = favorite }
-            if let album {
-                let names = LibraryOrganization.names([album])
+            if let names {
                 next.items[i].albums = names; next.items[i].album = names.first
             }
             if let deleted { next.items[i].deletedAt = deleted ? date : nil }
@@ -328,8 +354,7 @@ public final class VaultRepository {
     }
     public func organize(ids: Set<UUID>, albums: [String], tags: [String], mode: OrganizationMode) throws {
         guard let key, let header, var next = manifest else { throw VaultError.locked }
-        guard !ids.isEmpty, ids.isSubset(of: Set(next.items.filter(\.visible).map(\.id))) else { throw VaultError.missing }
-        for i in next.items.indices where ids.contains(next.items[i].id) {
+        for i in try selectedIndices(ids) {
             let names = LibraryOrganization.applying(albums, to: next.items[i].albumNames, mode: mode, limit: 100)
             let labels = LibraryOrganization.applying(tags, to: next.items[i].tags ?? [], mode: mode, limit: 64)
             guard names.count <= 24, labels.count <= 32 else { throw VaultError.limit }
@@ -364,15 +389,15 @@ public final class VaultRepository {
         guard let clean = LibraryOrganization.names([name]).first else { throw VaultError.missing }
         var preferences = next.albumPreferences ?? [:]; preferences[clean] = value
         next.albumPreferences = preferences
-        try LibraryOrganization.validate(next)
         try persist(next, key: key, header: header); manifest = next
     }
     private func cleanAlbumCovers(_ next: inout VaultManifest) {
-        for name in Array((next.albumPreferences ?? [:]).keys) {
-            if let id = next.albumPreferences?[name]?.coverID,
-               !next.items.contains(where: { $0.id == id && $0.visible && $0.albumNames.contains(name) }) {
-                next.albumPreferences?[name]?.coverID = nil
-            }
+        guard let preferences = next.albumPreferences, preferences.values.contains(where: { $0.coverID != nil }) else { return }
+        let lookup = Self.positions(in: next.items)
+        for (name, preference) in preferences {
+            guard let id = preference.coverID else { continue }
+            if let i = lookup[id], next.items[i].visible, next.items[i].albumNames.contains(name) { continue }
+            next.albumPreferences?[name]?.coverID = nil
         }
     }
     public func searchIndex() throws -> PrivateSearchIndex {
@@ -849,14 +874,15 @@ public final class VaultRepository {
             damagedResourceCount: damaged, metadataRecovered: opened.metadataRecovered)
     }
 
-    static func authenticateResource(_ item: VaultItem, at url: URL, key: SymmetricKey, header: VaultHeader) throws {
+    static func authenticateResource(_ item: VaultItem, at url: URL, key: SymmetricKey, header: VaultHeader,
+                                     sizeError: VaultError = .invalidBackup) throws {
         if item.storageVersion == 2 {
             try VaultStream.decrypt(url, to: nil, size: item.byteCount, key: key,
                                     context: Self.context(header, item.id.uuidString))
         } else {
             let plain = try VaultCrypto.open(Self.read(url, limit: VaultLimits.memoryBytes + 28), key: key,
                                              context: Self.context(header, item.id.uuidString))
-            guard plain.count == item.byteCount else { throw VaultError.invalidBackup }
+            guard plain.count == item.byteCount else { throw sizeError }
         }
     }
     /// New-install setup always creates independent keys. Source restore remains
@@ -946,14 +972,8 @@ public final class VaultRepository {
             if locked { item.deletionProtected = true }
         }
 
-        func applyExclusions(to id: UUID, in manifest: inout VaultManifest) {
-            guard !blocked.isEmpty else { return }
-            var policy = manifest.cloudPreferences ?? .init()
-            for provider in blocked {
-                policy[provider].blocked.insert(id)
-                policy[provider].selected.remove(id)
-            }
-            manifest.cloudPreferences = policy
+        func recordExclusions(for id: UUID, in exclusions: inout [CloudProvider: Set<UUID>]) {
+            for provider in blocked { exclusions[provider, default: []].insert(id) }
         }
     }
 
@@ -1061,7 +1081,11 @@ public final class VaultRepository {
         var moved: [URL] = []
         var committed = false
         defer { if !committed { for url in moved { try? fm.removeItem(at: url) } } }
-        let candidates = Dictionary(grouping: next.items.filter(\.visible), by: \.byteCount)
+        // Only appends can change the destination layout during this transaction.
+        // Track each staged resource once, including paired motion and thumbnails.
+        var destinationSlots = positions
+        var totalBytes = next.items.reduce(0) { $0 + $1.byteCount }
+        let candidates = Dictionary(grouping: next.items.lazy.filter(\.visible), by: \.byteCount)
         let deleted = Set(next.items.lazy.filter { $0.deletedAt != nil }.map(\.id))
         var known: [String: UUID] = [:]
         var scanned = Set<String>()
@@ -1082,13 +1106,16 @@ public final class VaultRepository {
             guard roots.count == selected.count else { throw VaultError.invalidBackup }
             var mapping: [UUID: UUID] = [:]
             var claimed = Set<UUID>()
+            var exclusions: [CloudProvider: Set<UUID>] = [:]
+            let input = review?.sources.first(where: { $0.root == source.root })
             for item in roots {
                 try Task.checkCancellation()
                 let resources = try source.importResources(for: item)
-                guard claimed.isDisjoint(with: Set(resources.map(\.id))) else { throw VaultError.invalidBackup }
-                claimed.formUnion(resources.map(\.id))
-                let signature = try source.importSignature(item) + (includingDeleted && item.deletedAt != nil ? "|deleted" : "")
-                if let input = review?.sources.first(where: { $0.root == source.root }) {
+                for resource in resources {
+                    guard claimed.insert(resource.id).inserted else { throw VaultError.invalidBackup }
+                }
+                let signature = try source.importSignature(resources) + (includingDeleted && item.deletedAt != nil ? "|deleted" : "")
+                if let input {
                     guard expected[ReviewItemID(source: input.id, item: item.id)] == signature else { throw VaultError.changed }
                 }
                 let group = "\(item.contentType)|\(item.byteCount)|\(item.companionID != nil)"
@@ -1108,7 +1135,7 @@ public final class VaultRepository {
                 if part.mergeOnly && known[signature] == nil { throw VaultError.changed }
                 if !part.explicitCopies, let existing = known[signature] {
                     mapping[item.id] = existing; skipped += 1
-                    if let index = next.items.firstIndex(where: { $0.id == existing }) {
+                    if let index = destinationSlots[existing] {
                         let names = LibraryOrganization.names(next.items[index].albumNames + item.albumNames)
                         let tags = LibraryOrganization.names((next.items[index].tags ?? []) + (item.tags ?? []), limit: 64)
                         guard names.count <= 24, tags.count <= 32 else { throw VaultError.limit }
@@ -1121,19 +1148,20 @@ public final class VaultRepository {
                         if item.isDeletionProtected { next.items[index].deletionProtected = true }
                         if item.isPreviewHidden { next.items[index].previewHidden = true }
                         restrictions[signature]?.apply(to: &next.items[index])
-                        restrictions[signature]?.applyExclusions(to: existing, in: &next)
+                        restrictions[signature]?.recordExclusions(for: existing, in: &exclusions)
                         if let sourceID = item.companionID,
                            let date = resources.first(where: { $0.id == sourceID })?.captured,
                            let localID = next.items[index].companionID,
-                           let motion = next.items.firstIndex(where: { $0.id == localID }),
+                           let motion = destinationSlots[localID],
                            next.items[motion].captured == nil {
                             next.items[motion].captured = date
                         }
                     }
                     continue
                 }
+                totalBytes += resources.reduce(0) { $0 + $1.byteCount }
                 guard next.items.count + resources.count <= VaultLimits.itemCount,
-                      next.items.reduce(0, { $0 + $1.byteCount }) + resources.reduce(0, { $0 + $1.byteCount }) < VaultLimits.libraryBytes else { throw VaultError.limit }
+                      totalBytes < VaultLimits.libraryBytes else { throw VaultError.limit }
                 let ids = Dictionary(uniqueKeysWithValues: resources.map { ($0.id, UUID()) })
                 for resource in resources {
                     try Task.checkCancellation()
@@ -1158,11 +1186,12 @@ public final class VaultRepository {
                     copy.companionID = resource.companionID.flatMap { ids[$0] }; copy.companionType = resource.companionType
                     copy.thumbnailID = resource.thumbnailID.flatMap { ids[$0] }
                     copy.isCompanion = resource.isCompanion; copy.isThumbnail = resource.isThumbnail
+                    destinationSlots[id] = next.items.endIndex
                     next.items.append(copy)
                 }
                 mapping[item.id] = ids[item.id]!
                 // Respect exclusions even when the user deliberately adds another copy.
-                restrictions[signature]?.applyExclusions(to: ids[item.id]!, in: &next)
+                restrictions[signature]?.recordExclusions(for: ids[item.id]!, in: &exclusions)
                 known[signature] = ids[item.id]!
                 added += 1
             }
@@ -1171,9 +1200,12 @@ public final class VaultRepository {
             var policies = next.cloudPreferences ?? .init()
             let originalPolicies = try source.cloudPreferences()
             for provider in CloudProvider.allCases {
-                for (old, new) in mapping where originalPolicies[provider].blocked.contains(old) {
-                    policies[provider].blocked.insert(new); policies[provider].selected.remove(new)
-                }
+                let blocked = originalPolicies[provider].blocked
+                var ids = exclusions[provider] ?? []
+                for (old, new) in mapping where blocked.contains(old) { ids.insert(new) }
+                guard !ids.isEmpty else { continue }
+                policies[provider].blocked.formUnion(ids)
+                policies[provider].selected.subtract(ids)
             }
             next.cloudPreferences = policies
             let selectedNames = Set(roots.flatMap(\.albumNames))
@@ -1201,7 +1233,7 @@ public final class VaultRepository {
         var result = [item]
         for (id, companion) in [(item.companionID, true), (item.thumbnailID, false)] {
             if let id {
-                guard let resource = items.first(where: { $0.id == id }), !resource.visible, resource.pendingImport != true,
+                guard let resource = self.item(for: id), !resource.visible, resource.pendingImport != true,
                       resource.companionID == nil, resource.thumbnailID == nil,
                       companion ? resource.isCompanion == true : resource.isThumbnail == true,
                       !result.contains(where: { $0.id == id }) else { throw VaultError.invalidBackup }
@@ -1211,11 +1243,14 @@ public final class VaultRepository {
         return result
     }
     private func importSignature(_ item: VaultItem) throws -> String {
+        try importSignature(importResources(for: item))
+    }
+    private func importSignature(_ resources: [VaultItem]) throws -> String {
         guard let key, let header else { throw VaultError.locked }
         var hash = SHA256()
         // Thumbnails are derived previews, not original content. Live Photo motion
         // participates so two stills with different motion are never collapsed.
-        for resource in try importResources(for: item).filter({ $0.isThumbnail != true }) {
+        for resource in resources where resource.isThumbnail != true {
             hash.update(data: Data("\(resource.contentType.utf8.count):\(resource.contentType):\(resource.byteCount):".utf8))
             let digest = resource.storageVersion == 2
                 ? try VaultStream.digest(assetURL(resource.id), size: resource.byteCount, key: key, context: Self.context(header, resource.id.uuidString))

@@ -97,6 +97,21 @@ final class LibraryContentStoreTests: XCTestCase {
         XCTAssertEqual(store.visibleSelection(chosen), [a.id])
         store.update(items: items, query: query, recognizedText: [:])
         XCTAssertTrue(store.visibleSelection(chosen).isEmpty)
+        // A change to metadata or OCR with the same IDs must replace its old
+        // search hits. Reordering items cannot move text to the wrong photo.
+        var tagged = b
+        tagged.tags = ["Gárden"]
+        store.update(items: [tagged, a], query: query)
+        XCTAssertEqual(store.visible.map(\.id), [b.id])
+        store.update(items: [a, b], query: query, recognizedText: [a.id: "garden"])
+        XCTAssertEqual(store.visible.map(\.id), [a.id])
+        query.search = "  "
+        store.update(items: items, query: query)
+        XCTAssertEqual(store.visibleSelection(chosen), chosen)
+        store.update(items: items, query: query, recognizedText: [b.id: "garden"])
+        query.search = "garden"
+        store.update(items: items, query: query)
+        XCTAssertEqual(store.visible.map(\.id), [b.id])
         query.search = ""
         query.filter = LibrarySmartAlbum.unprotected.route
         query.unprotected = chosen

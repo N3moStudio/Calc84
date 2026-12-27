@@ -2,6 +2,19 @@
 
 Use a clean checkout of the approved revision on a Mac with Swift 6, Xcode, the matching iOS SDK and simulator runtime, XcodeGen, Python 3.11+ and xtool. The minimum deployment target is iOS 17.0. Native device and simulator builds need different MEGA dependency slices. Prepare the correct slice before each phase.
 
+## Calculator engine
+
+The basic and scientific evaluator is in `Sources/CalcMath/evaluator.rs`. The Swift keypad, access controls and history call it through the bounded UTF-8 interface in `CalcMath.h`. Install Rust with rustup. The project pins the compiler and Apple targets in `rust-toolchain.toml`. No Cargo packages or generated binaries are checked in.
+
+The verifier and Xcode project generator build the matching static library automatically. Before using SwiftPM directly, and after editing the Rust source, run the following commands.
+
+```sh
+python3 Scripts/prepare_math.py
+CALC84_CORE_ONLY=1 swift test
+```
+
+The simulator and device projects each use their own Engine directory. A direct xtool device build also needs `python3 Scripts/prepare_math.py --device`. Rebuild the generated project after a change to the Rust source.
+
 ## Current development checks
 
 For `codex/calc84-finish-41`, follow the [current review scope](../PROJECT_STATUS.md#current-ios-review-scope). Check the [candidate workflow](../.github/workflows/candidate.yml) at the exact revision for the phases, permissions, trigger and uploads. The shorter development check is limited to the current source. Skip prior app builds and in-place upgrades. Record untested upgrade paths separately from historical archive recovery results.

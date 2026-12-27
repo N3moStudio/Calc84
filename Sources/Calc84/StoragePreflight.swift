@@ -26,18 +26,17 @@ enum StoragePreflight {
 struct StorageEstimateView: View {
     let bytes: Int64
     var copies: Int64 = 3
-    var checkedCapacity: Int64? = nil
     @State private var available: Int64?
     private var needed: Int64 { StorageBudget.required(sourceBytes: bytes, copies: copies) }
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let capacity = checkedCapacity ?? available, capacity < needed {
+            if let capacity = available, capacity < needed {
                 Text("Free up at least " + ByteCountFormatter.string(fromByteCount: needed - max(0, capacity), countStyle: .file) + " before continuing.")
                     .fontWeight(.semibold)
             }
         }.font(.footnote).foregroundStyle(Calc84Palette.color(.muted))
             .task(id: needed) {
-                if checkedCapacity == nil { available = try? StoragePreflight.available() }
+                available = try? StoragePreflight.available()
             }
     }
 }

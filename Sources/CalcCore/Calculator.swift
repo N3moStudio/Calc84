@@ -1,3 +1,4 @@
+import CalcMath
 import Foundation
 
 public enum CalculationError: Error, LocalizedError {
@@ -96,146 +97,18 @@ public struct Calculator {
 
     public static func evaluate(_ expression: String, degrees: Bool = true) throws -> Double {
         guard expression.count <= 256 else { throw CalculationError.invalidExpression }
-        var parser = Parser(text: expression, degrees: degrees)
-        let value = try parser.sum()
-        guard parser.index == parser.characters.count else { throw CalculationError.invalidExpression }
-        guard value.isFinite else { throw CalculationError.nonFinite }
-        return value == 0 ? 0 : value
+        var text = expression
+        let result = text.withUTF8 { bytes in
+            calc84_evaluate(bytes.baseAddress, bytes.count, degrees ? 1 : 0)
+        }
+        switch result.status {
+        case 0: return result.value
+        case 2: throw CalculationError.nonFinite
+        default: throw CalculationError.invalidExpression
+        }
     }
 
     public static func display(_ value: Double) -> String {
         String(format: "%.12g", locale: Locale(identifier: "en_US_POSIX"), value)
-    }
-
-    private struct Parser {
-        var characters: [Character]
-        var index = 0
-        let degrees: Bool
-        init(text: String, degrees: Bool) {
-            characters = Array(text.replacingOccurrences(of: "×", with: "*")
-                .replacingOccurrences(of: "÷", with: "/")
-                .replacingOccurrences(of: "−", with: "-")
-                .filter { !$0.isWhitespace })
-            self.degrees = degrees
-        }
-        mutating func take(_ c: Character) -> Bool {
-            guard index < characters.count, characters[index] == c else { return false }
-            index += 1
-            return true
-        }
-        mutating func sum() throws -> Double {
-            var value = try product()
-            while index < characters.count {
-                if take("+") { value += try product() }
-                else if take("-") { value -= try product() }
-                else { break }
-            }
-            return value
-        }
-        mutating func product() throws -> Double {
-            var value = try unary()
-            while index < characters.count {
-                if take("*") { value *= try unary() }
-                else if take("/") { value /= try unary() }
-                else { break }
-            }
-            return value
-        }
-        mutating func unary() throws -> Double {
-            if take("+") { return try unary() }
-            if take("-") { return -(try unary()) }
-            return try power()
-        }
-        mutating func power() throws -> Double {
-            var value = try primary()
-            // A later operation can hide an invalid operand, e.g. 1/(1/0)
-            // or sqrt(-1)^0. Reject it before another operation consumes it.
-            guard value.isFinite else { throw CalculationError.nonFinite }
-            while index < characters.count {
-                if take("%") { value /= 100 }
-                else if take("²") { value *= value }
-                else if take("³") { value = value * value * value }
-                else if take("!") {
-                    guard (0...170).contains(value), value.rounded() == value else { throw CalculationError.nonFinite }
-                    value = (1..<(Int(value) + 1)).reduce(1.0) { $0 * Double($1) }
-                } else { break }
-                guard value.isFinite else { throw CalculationError.nonFinite }
-            }
-            if take("^") {
-                value = pow(value, try unary())
-                guard value.isFinite else { throw CalculationError.nonFinite }
-            }
-            return value
-        }
-        mutating func primary() throws -> Double {
-            if take("(") {
-                let value = try sum()
-                guard take(")") else { throw CalculationError.invalidExpression }
-                return value
-            }
-            if take("π") { return .pi }
-            guard index < characters.count else { throw CalculationError.invalidExpression }
-            if characters[index].isLetter {
-                let start = index
-                while index < characters.count, characters[index].isLetter { index += 1 }
-                let name = String(characters[start..<index])
-                if name == "e" { return M_E }
-                guard take("(") else { throw CalculationError.invalidExpression }
-                let value = try sum()
-                guard value.isFinite else { throw CalculationError.nonFinite }
-                if ["root", "logbase", "reversepower"].contains(name) {
-                    guard take(",") else { throw CalculationError.invalidExpression }
-                    let y = try sum()
-                    guard take(")") else { throw CalculationError.invalidExpression }
-                    guard y.isFinite else { throw CalculationError.nonFinite }
-                    switch name {
-                    case "logbase":
-                        guard y > 0, y != 1 else { throw CalculationError.nonFinite }
-                        return log(value) / log(y)
-                    case "root":
-                        guard y != 0 else { throw CalculationError.nonFinite }
-                        if value < 0, abs(y.truncatingRemainder(dividingBy: 2)) == 1 {
-                            return -pow(-value, 1 / y)
-                        }
-                        return pow(value, 1 / y)
-                    default: return pow(y, value)
-                    }
-                }
-                guard take(")") else { throw CalculationError.invalidExpression }
-                let angle = degrees ? value * .pi / 180 : value
-                switch name {
-                case "sin": return sin(angle)
-                case "cos": return cos(angle)
-                case "tan": return abs(cos(angle)) < 1e-14 ? .nan : tan(angle)
-                case "asin": return asin(value) * (degrees ? 180 / .pi : 1)
-                case "acos": return acos(value) * (degrees ? 180 / .pi : 1)
-                case "atan": return atan(value) * (degrees ? 180 / .pi : 1)
-                case "sinh": return sinh(value)
-                case "cosh": return cosh(value)
-                case "tanh": return tanh(value)
-                case "asinh": return asinh(value)
-                case "acosh": return acosh(value)
-                case "atanh": return atanh(value)
-                case "binarylog": return log2(value)
-                case "cbrt": return cbrt(value)
-                case "sqrt": return sqrt(value)
-                case "ln": return log(value)
-                case "log": return log10(value)
-                case "abs": return abs(value)
-                default: throw CalculationError.invalidExpression
-                }
-            }
-            let start = index
-            while index < characters.count, "0123456789".contains(characters[index]) || characters[index] == "." { index += 1 }
-            if index < characters.count, characters[index] == "e" || characters[index] == "E" {
-                index += 1
-                if index < characters.count, characters[index] == "+" || characters[index] == "-" { index += 1 }
-                while index < characters.count, "0123456789".contains(characters[index]) { index += 1 }
-            }
-            guard index > start, let number = Double(String(characters[start..<index])) else {
-                throw CalculationError.invalidExpression
-            }
-            return number
-        }
     }
 }

@@ -114,7 +114,6 @@ private struct LibraryPane: View {
     @State private var settings = false
     @State private var managingHidden = false
     @State private var backupCenter = false
-    @AppStorage("libraryGlassTint") private var tintValue = GlassTint.plum.rawValue
     private var glassTint: GlassTint { .clear }
 
     @State private var searchFilter = "All"
@@ -147,9 +146,7 @@ private struct LibraryPane: View {
     @State private var protection: ProtectionRequest?
     @State private var albumSheet = false
     @State private var exportSelection: LibraryExportSelection?
-    private var style: GalleryStyle { .clearGlass }
     private var showingAlbums: Bool { pageTab == .albums }
-    private var albums: [String] { content.albums }
     private var visible: [VaultItem] { content.visible }
     private var sections: [LibrarySection] { content.sections }
     private var query: LibraryQuery {
@@ -290,6 +287,7 @@ private struct LibraryPane: View {
             selection = content.visibleSelection(selection)
         }
         .onReceive(vault.textSearch.$index) { index in
+            guard searching else { return }
             photoIndexingEnabled = index.enabled
             guard isActive else { return }
             content.update(items: vault.items, query: query, recognizedText: index.enabled ? index.entries : [:])
@@ -299,7 +297,7 @@ private struct LibraryPane: View {
             guard isActive else { return }
             today = Calendar.current.startOfDay(for: Date())
             let index = vault.textSearch.index
-            content.update(items: vault.items, query: query, recognizedText: index.enabled ? index.entries : [:])
+            content.update(items: vault.items, query: query, recognizedText: searching && index.enabled ? index.entries : [:])
             selection = content.visibleSelection(selection)
             await vault.refreshLibraryExtras()
         }
@@ -362,7 +360,7 @@ private struct LibraryPane: View {
                 }
             } else {
                 MemoryGrid(sections: sections, engine: vault.engine, columns: textSize.isAccessibilitySize ? 2 : 3,
-                    style: style == .albumsFirst ? .photoLibrary : style, grouping: "Snaps", selection: selection, selecting: selecting,
+                    style: .clearGlass, grouping: "Snaps", selection: selection, selecting: selecting,
                     busy: vault.busy, setSelection: { selection = $0; selecting = !$0.isEmpty },
                     identity: filter + "|" + search + "|" + dateSource + "|" + String(newestFirst), open: open, action: itemAction,
                     viewerVault: vault, documentSession: pageTab == .library ? session : nil,
@@ -605,7 +603,7 @@ private struct LibraryPane: View {
                 .labelStyle(.iconOnly).font(.system(size: 22)).frame(width: 44, height: 44).foregroundStyle(Calc84Palette.color(.muted, theme: theme))
                 .disabled(shared.working || vault.busy)
         }.padding(.leading, 14).padding(.vertical, 7)
-            .background(Calc84Palette.color(.surface, theme: theme), in: RoundedRectangle(cornerRadius: style == .contactSheet ? 9 : 14))
+            .background(Calc84Palette.color(.surface, theme: theme), in: RoundedRectangle(cornerRadius: 14))
             .padding(.horizontal, 14).padding(.bottom, 8)
     }
     private var filters: some View {

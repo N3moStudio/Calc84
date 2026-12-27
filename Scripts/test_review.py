@@ -2,6 +2,8 @@
 from contextlib import redirect_stdout
 import io
 import json
+import os
+from unittest.mock import patch
 from pathlib import Path
 import tempfile
 import unittest
@@ -12,6 +14,66 @@ from review_native import PHOTO, MOTION, JOURNEY, REVIEW_WIDE, PALETTE_TEST, exp
 
 
 class ReviewTests(unittest.TestCase):
+    def setUp(self):
+        # Historical and focused policies are exercised independently of
+        # which GitHub workflow happens to be running the portable checks.
+        self.enterContext(patch.dict(os.environ, CALC84_SINGLE_RUNTIME='0'))
+
+    def test_single_runtime_routes_every_test_and_binds_device_evidence(self):
+        from contextlib import nullcontext
+        from review_native import Review, edit_cases, media_cases, validate_candidate_phase
+        with patch.dict(os.environ, CALC84_SPLIT_QA='1', CALC84_SINGLE_RUNTIME='1'):
+            review = Review.__new__(Review)
+            review.device, review.phase = 'disposable', 'devices'
+            review.runtime = 'com.apple.CoreSimulator.SimRuntime.iOS-26-2'
+            review.report = dict(runtime=review.runtime, defaultDevice='iPhone 17 Pro Max', activityExtension=True,
+                                 devices={}, passed=[], runs={}, extraScreens={})
+            review.fresh = lambda *args: nullcontext()
+            def record_methods(name, methods):
+                review.report['passed'].extend(methods)
+                review.report['runs'][name] = len(methods)
+            def record_screens(name, _, states):
+                review.report['extraScreens'][name] = {'review-' + s: 'a' * 64 for s in states}
+            review.xcode, review.record_extra = record_methods, record_screens
+            inventory = dict(runtimes=[dict(identifier=review.runtime)],
+                             devicetypes=[dict(identifier='phone', name='iPhone 17 Pro Max')])
+            with redirect_stdout(io.StringIO()), patch('review_native.simctl', return_value=json.dumps(inventory)), \
+                    patch('review_native.verify_screens'):
+                review.devices()
+            self.assertEqual(set(review.report['passed']), setup_cases('devices') | edit_cases()[0])
+            with self.assertRaisesRegex(ValueError, 'Wrong runtime'):
+                validate_candidate_phase(dict(review.report, runtime=review.runtime[:-1] + '5'), 'devices')
+
+            groups = [setup_cases(phase) for phase in ('journey', 'setup', 'appearance', 'walkthrough')]
+            groups += [media_cases(), {m for m in expected(APP) if '/NativeSelectionAccessibilityTests/' in m},
+                       {JOURNEY, REVIEW, REVIEW_WIDE, MOTION, PHOTO, PALETTE_TEST, PROBE}, set(review.report['passed'])]
+            all_methods = (expected(APP) | expected(UI)) - {SEED}
+            self.assertEqual(set.union(*groups), all_methods)
+            self.assertEqual(sum(map(len, groups)), len(all_methods))
+            self.assertIn(HEAVY, media_cases())
+
+    def test_single_runtime_keeps_both_filter_routes_and_requires_large_media(self):
+        from review_native import (COMPONENTS, DIRECTORY_SCREENS, FILTER_SCREENS, GALLERY_SCREENS,
+                                   LIBRARY_FILTERS, merge_screens, validate_candidate_phase)
+        def report(group, fields):
+            return dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-2', defaultDevice='iPhone 17 Pro Max',
+                        activityExtension=True, runs={group: 1}, reduceTransparency='enabled',
+                        extraScreens={name: {'review-' + s: f'{i:064x}' for i, s in enumerate(states)}
+                                      for name, states in fields.items()})
+        with patch.dict(os.environ, CALC84_SINGLE_RUNTIME='1'):
+            combined = {}
+            for phase, fields in [('setup', {'filters': LIBRARY_FILTERS, 'settings': DIRECTORY_SCREENS}),
+                                  ('journey', {'journey-filters': FILTER_SCREENS})]:
+                data = report(phase, fields)
+                validate_candidate_phase(data, phase)
+                merge_screens(combined, data)
+                with self.assertRaisesRegex(ValueError, 'filter images'):
+                    validate_candidate_phase(dict(data, extraScreens={}), phase)
+            media = report('media', {'components': COMPONENTS, 'gallery': GALLERY_SCREENS})
+            with self.assertRaisesRegex(ValueError, '4 GiB'):
+                validate_candidate_phase(dict(media, passed=[]), 'media')
+            validate_candidate_phase(dict(media, highBitrate='available', passed=[HEAVY]), 'media')
+
     def test_icon_catalog_contains_all_exports(self):
         from home_icons import catalog, SOURCES, PRIMARY, ALTERNATES, validate
         with tempfile.TemporaryDirectory() as tmp:
@@ -464,6 +526,10 @@ class ReviewTests(unittest.TestCase):
         from review_gates import check_devices
         candidate = (ROOT / '.github/workflows/candidate.yml').read_text()
         self.assertIn("CALC84_SPLIT_QA: '1'", candidate)
+        self.assertIn("CALC84_SINGLE_RUNTIME: '1'", candidate)
+        self.assertIn('com.apple.CoreSimulator.SimRuntime.iOS-26-2', candidate)
+        self.assertNotIn('26-5', candidate)
+        self.assertNotIn('26.5', candidate)
         focused = (ROOT / '.github/workflows/calculator.yml').read_text()
         self.assertIn('--phase rotation', focused)
         self.assertNotIn('device layouts', focused)
@@ -494,12 +560,14 @@ class ReviewTests(unittest.TestCase):
             for name in ('Package.swift', 'Sources', 'AppIcon.png', 'Activity', 'Icons'):
                 (root / name).symlink_to(ROOT / name)
             with patch.object(sys, 'argv', [str(script), '--device-project']), \
-                    patch('subprocess.run') as command, self.assertRaises(SystemExit) as stopped:
+                    patch('prepare_math.build_math') as build, patch('subprocess.run') as command, \
+                    self.assertRaises(SystemExit) as stopped:
                 runpy.run_path(str(script))
             self.assertEqual(stopped.exception.code, 0)
             command.assert_called_once()
             self.assertEqual(command.call_args.args[0][:2], ['xcodegen', 'generate'])
             output = root / '.build/device'
+            build.assert_called_once_with(output / 'Engine', 'aarch64-apple-ios')
             spec = json.loads((output / 'project.json').read_text())
             self.assertEqual(set(spec['targets']), {'Calc84', 'CalculatorActivity'})
             self.assertIn({'target': 'CalculatorActivity', 'embed': True}, spec['targets']['Calc84']['dependencies'])

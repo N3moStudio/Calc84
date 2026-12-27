@@ -417,28 +417,15 @@ final class VaultModel: ObservableObject {
         } catch { if ticket == generation { message = error.localizedDescription }; return false }
     }
     func cancelImport() { importTask?.cancel(); status = "Cancelling import…" }
-    func addFromBackup(root: URL, credential: VaultCredential, selected: Set<UUID>, completion: @escaping (Result<BackupImportResult, Error>) -> Void) {
-        guard !selected.isEmpty else { return }
-        performBackupImport(completion: completion) { [engine] in
-            try await engine.importBackup(from: root, credential: credential, selected: selected)
-        }
-    }
     func addReviewed(_ plan: ImportReview, selected: Set<ReviewItemID>, skip: Bool,
                      completion: @escaping (Result<BackupImportResult, Error>) -> Void) {
-        guard !selected.isEmpty else { return }
-        performBackupImport(completion: completion) { [engine] in
-            try await engine.importReview(plan, selected: selected, skipDuplicates: skip)
-        }
-    }
-    private func performBackupImport(completion: @escaping (Result<BackupImportResult, Error>) -> Void,
-                                     operation: @escaping @MainActor () async throws -> BackupImportResult) {
-        guard unlocked, !busy else { return }
+        guard unlocked, !busy, !selected.isEmpty else { return }
         let operationToken = beginOperation(); importing = true; progress = 0; status = "Adding encrypted items…"
         let ticket = generation
         importTask = Task {
             defer { endOperation(operationToken); importing = false; importCount = ""; importTask = nil }
             do {
-                let result = try await operation()
+                let result = try await engine.importReview(plan, selected: selected, skipDuplicates: skip)
                 guard recordCommittedChange(in: ticket) else { return }
                 let policies = try await engine.cloudPreferences()
                 let preferences = try await engine.albumPreferences()
@@ -464,9 +451,9 @@ final class VaultModel: ObservableObject {
     private func importStopped(_ error: Error) -> Bool {
         Task.isCancelled || (error as NSError).domain == NSCocoaErrorDomain && (error as NSError).code == NSFileWriteOutOfSpaceError
     }
-    func importFiles(_ selections: [URL], accessParent: ImportAccess? = nil, receivedCopies: Bool = false, completion: ((Set<URL>) -> Void)? = nil) {
+    func importFiles(_ selections: [URL], receivedCopies: Bool = false, completion: ((Set<URL>) -> Void)? = nil) {
         guard unlocked, !busy, !selections.isEmpty else { return }
-        let access = ImportAccess(selections, parent: accessParent ?? failedFileAccess)
+        let access = ImportAccess(selections, parent: failedFileAccess)
         fileImportReview = nil; failedFileAccess = nil
         let operationToken = beginOperation(); importing = true; progress = 0; let ticket = generation
         failedFiles = []; failedPhotos = []; failedImportCount = 0

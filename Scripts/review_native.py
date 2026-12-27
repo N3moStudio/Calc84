@@ -120,7 +120,7 @@ def edit_cases():
 
 
 def device_choices():
-    # Candidate QA uses the same single phone on both supported runtimes.
+    # Candidate QA always uses the reference phone.
     # Keep the existing delivery workflow's independent requirements intact.
     if os.getenv('GITHUB_REF') != 'refs/heads/review/native-36' or os.getenv('CALC84_SPLIT_QA') == '1':
         return {'phone': [PHONE]}
@@ -199,6 +199,13 @@ def setup_cases(phase):
     remaining = expected(UI) - {REVIEW, REVIEW_WIDE, JOURNEY, PHOTO, MOTION}
     if os.getenv('CALC84_SPLIT_QA') != '1':
         return remaining
+    if os.getenv('CALC84_SINGLE_RUNTIME') == '1':
+        # Setup and Appearance already exercise the same OS as the phone phase.
+        # Route the keypad and large-text checks there once, with full captures.
+        phone = {m for m in remaining if '/testCalculator' in m or m.endswith('/testStudioAccessibilityLayout')}
+        if phase == 'devices':
+            return phone
+        remaining -= phone
     studio = {m for m in remaining if '/testStudio' in m}
     if phase == 'appearance':
         return studio
@@ -210,6 +217,14 @@ def setup_cases(phase):
         require(WALK_METHODS <= remaining, 'Undiscovered walkthrough test')
         return WALK_METHODS
     return remaining - studio - PRIVACY - {PALETTE_TEST} - WALK_METHODS
+
+
+def media_cases():
+    methods = {m for m in expected(APP) - {PROBE, SEED} if '/NativeSelectionAccessibilityTests/' not in m}
+    if os.getenv('CALC84_SINGLE_RUNTIME') == '1':
+        # These run with the phone regressions on the same runtime.
+        methods -= edit_cases()[0]
+    return methods
 
 
 # Each isolated group must report its own failure. A failed validator or
@@ -534,7 +549,7 @@ class Review:
         failed = []
         try:
             result = self.xcode('journey', {JOURNEY})
-            self.record_extra('filters', result, FILTER_SCREENS)
+            self.record_extra('journey-filters', result, FILTER_SCREENS)
             self.record_extra('safeguards', result, ['delete', 'protected', 'permanent', 'lock'])
             directory = Path(simctl('get_app_container', self.device, BUNDLE, 'app'))
             info = plistlib.loads((directory / 'Info.plist').read_bytes())
@@ -621,7 +636,8 @@ class Review:
 
     def setup(self):
         methods = setup_cases(self.phase)
-        require(any('/testCalculator' in m for m in methods), 'Missing calculator journeys')
+        keypad = setup_cases('devices') if os.getenv('CALC84_SINGLE_RUNTIME') == '1' else methods
+        require(methods and any('/testCalculator' in m for m in keypad), 'Missing setup or calculator journeys')
         failed = self.independent_ui(methods)
         self.navigation()
         require(not failed, 'Failed UI checks ' + ', '.join(failed))
@@ -662,8 +678,7 @@ class Review:
             result = self.xcode('independent', independent)
             self.record_extra('bloom', result, BACKUP_SCREENS)
             raise
-        methods = {m for m in expected(APP) - {PROBE, SEED}
-                   if '/NativeSelectionAccessibilityTests/' not in m}
+        methods = media_cases()
         require(HEAVY in methods, 'Missing high-bitrate fixture test')
         if shutil.disk_usage(ROOT).free > 28 * 1024**3:
             subprocess.run(['bash', 'Scripts/review_media.sh', self.device], check=True)
@@ -690,7 +705,17 @@ class Review:
         except GROUP_ERRORS:
             component_error = True
             print('Backup layout failed. Continuing independent media and recovery checks.', flush=True)
-        self.xcode('integration', methods - review_layout)
+        gallery = set()
+        if os.getenv('CALC84_SINGLE_RUNTIME') == '1':
+            gallery = {m for m in methods if '/LibraryGalleryTests/' in m}
+        if gallery:
+            try:
+                result = self.xcode('gallery', gallery)
+                self.record_extra('gallery', result, GALLERY_SCREENS)
+            except GROUP_ERRORS:
+                component_error = True
+                print('Gallery review failed. Continuing independent media and recovery checks.', flush=True)
+        self.xcode('integration', methods - review_layout - gallery)
         subprocess.run([sys.executable, 'Scripts/cloud_probe.py', 'loopback'], check=True)
         self.report['loopback'] = True
         self.report['passed'].append(PROBE)
@@ -1027,6 +1052,8 @@ class Review:
                     except GROUP_ERRORS:
                         failed.append(label + '-library')
                     ui.update(edits)
+                    if os.getenv('CALC84_SINGLE_RUNTIME') == '1':
+                        ui.update(m for m in setup_cases('devices') if '/testCalculator' in m)
                 try:
                     result = self.xcode(label, ui)
                     self.record_extra('calculator-' + label, result, DEVICE_SCREENS)
@@ -1080,18 +1107,30 @@ def validate_components(data):
 
 
 def validate_candidate_phase(data, phase):
-    runtime = '26-5' if phase == 'devices' else '26-2'
+    single = os.getenv('CALC84_SINGLE_RUNTIME') == '1'
+    runtime = '26-5' if phase == 'devices' and not single else '26-2'
     require(data['runtime'] == 'com.apple.CoreSimulator.SimRuntime.iOS-' + runtime and
             data.get('activityExtension') is True and data['runs'], 'Wrong runtime, missing widget or empty phase')
     require(data.get('defaultDevice') == PHONE, 'Wrong candidate simulator')
     if phase == 'devices':
         app, ui = edit_cases()
+        if single:
+            ui.update(setup_cases('devices'))
         require((app | ui) <= set(data['passed']), 'Missing device regression results')
         require(data['devices'] == {'phone': PHONE}, 'Wrong device')
         for group, screens in [('calculator-phone', DEVICE_SCREENS), ('studio-phone', ['studio-accessibility'])]:
             require(set(data['extraScreens'][group]) == {'review-' + s for s in screens}, 'Incomplete device images')
     if phase == 'media':
         validate_components(data)
+        if single:
+            require(set(data['extraScreens'].get('gallery', {})) == {'review-' + s for s in GALLERY_SCREENS},
+                    'Missing gallery images')
+            require(data.get('highBitrate') == 'available' and HEAVY in data['passed'],
+                    'Full candidate coverage requires the 4 GiB movie check')
+    if single and phase in ('setup', 'journey'):
+        group, states = ('filters', LIBRARY_FILTERS) if phase == 'setup' else ('journey-filters', FILTER_SCREENS)
+        require(set(data['extraScreens'].get(group, {})) == {'review-' + s for s in states},
+                'Missing ' + phase + ' filter images')
     if phase == 'walkthrough':
         require(set(data['passed']) == WALK_METHODS, 'Incorrect walkthrough scope')
         for method, (group, states) in WALKS.items():

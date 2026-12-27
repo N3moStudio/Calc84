@@ -1,0 +1,5 @@
+module CalcMath {
+    header "CalcMath.h"
+    link "calc84_math"
+    export *
+}

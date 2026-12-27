@@ -22,14 +22,12 @@ final class LibraryContentStore: ObservableObject {
     private(set) var hasHiddenPreviews = false
     private(set) var visible: [VaultItem] = []
     private(set) var albumItems: [VaultItem] = []
-    private(set) var albums: [String] = []
     private(set) var smartCounts: [LibrarySmartAlbum: Int] = [:]
     private(set) var revision = UUID()
     private var items: [VaultItem] = []
     private var query: LibraryQuery?
     private var recognizedText: [UUID: String] = [:]
-    private var indexedItems: [UUID: VaultItem] = [:]
-    private var documents: [UUID: String] = [:]
+    private var documents: [UUID: (item: VaultItem, folded: String)] = [:]
 
     func visibleSelection(_ selection: Set<UUID>) -> Set<UUID> {
         guard !selection.isEmpty else { return [] }
@@ -41,25 +39,29 @@ final class LibraryContentStore: ObservableObject {
         let itemsChanged = self.items != items
         guard itemsChanged || self.query != query || textChanged else { return }
         let text = recognizedText ?? self.recognizedText
-        if itemsChanged || textChanged {
-            if itemsChanged {
-                hasHiddenPreviews = items.contains { $0.visible && $0.deletedAt == nil && $0.isPreviewHidden }
-                let ids = Set(items.map(\.id))
-                documents = documents.filter { ids.contains($0.key) }
+        let terms = query.search.isEmpty ? [] : LibraryOrganization.searchTerms(query.search)
+        // Ordinary browsing needs no folded copy of the entire library. During
+        // search, reuse unchanged documents across OCR batches and item edits.
+        if terms.isEmpty {
+            documents.removeAll()
+        } else if itemsChanged || textChanged || documents.isEmpty {
+            var updated = [UUID: (item: VaultItem, folded: String)](minimumCapacity: items.count)
+            for item in items where item.visible && !item.isPreviewHidden {
+                if let cached = documents[item.id], (!itemsChanged || cached.item == item),
+                   !textChanged || text[item.id] == self.recognizedText[item.id] {
+                    updated[item.id] = cached
+                } else {
+                    updated[item.id] = (item, LibraryOrganization.searchDocument(item, recognizedText: text[item.id] ?? ""))
+                }
             }
-            for item in items where indexedItems[item.id] != item || text[item.id] != self.recognizedText[item.id] {
-                documents[item.id] = LibraryOrganization.searchDocument(item, recognizedText: text[item.id] ?? "")
-            }
-            if itemsChanged { indexedItems = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) }) }
-            self.recognizedText = text
+            documents = updated
         }
-        // Indexing runs while people browse and drag-select. Cache recognized
-        // words for the next query without resetting an unfiltered grid.
-        if !itemsChanged, self.query == query, query.search.isEmpty { return }
+        self.recognizedText = text
+        if !itemsChanged, self.query == query, terms.isEmpty { return }
         if itemsChanged {
             self.items = items
             albumItems = items.filter { $0.visible && $0.deletedAt == nil }
-            albums = Array(Set(albumItems.flatMap(\.albumNames))).sorted()
+            hasHiddenPreviews = albumItems.contains(where: \.isPreviewHidden)
         }
         self.query = query
         let smart = LibrarySmartAlbum(route: query.filter)
@@ -69,19 +71,25 @@ final class LibraryContentStore: ObservableObject {
                 for group in index.memberships(of: item) { counts[group, default: 0] += 1 }
             }
         }
-        let terms = LibraryOrganization.searchTerms(query.search)
-        visible = items.filter { item in
-            guard item.visible, (query.filter == "Recently Deleted" ? item.deletedAt != nil : item.deletedAt == nil) else { return false }
-            if !LibraryOrganization.matches(document: documents[item.id] ?? "", terms: terms) { return false }
+        let deleted = query.filter == "Recently Deleted"
+        let candidates = deleted ? items.filter { $0.visible && $0.deletedAt != nil } : albumItems
+        let all = query.filter == "All" || query.filter == "All Items" || deleted
+        let album = query.filter.hasPrefix("album:") ? String(query.filter.dropFirst(6)) : nil
+        visible = all && terms.isEmpty ? candidates : candidates.filter { item in
+            if !terms.isEmpty {
+                guard let document = documents[item.id], LibraryOrganization.matches(document: document.folded, terms: terms) else { return false }
+            }
+            if all { return true }
             if let smart { return index.memberships(of: item).contains(smart) }
             switch query.filter {
             case "Photos": return UTType(item.contentType)?.conforms(to: .image) == true
             case "Videos": return UTType(item.contentType)?.conforms(to: .movie) == true
-            case "Files": return UTType(item.contentType)?.conforms(to: .image) != true && UTType(item.contentType)?.conforms(to: .movie) != true
+            case "Files":
+                let type = UTType(item.contentType)
+                return type?.conforms(to: .image) != true && type?.conforms(to: .movie) != true
             case "Favorites": return item.favorite == true
             case LibraryQuery.notInAnAlbum: return item.albumNames.isEmpty
-            case "All", "All Items", "Recently Deleted": return true
-            default: return query.filter.hasPrefix("album:") && item.albumNames.contains(String(query.filter.dropFirst(6)))
+            default: return album.map(item.albumNames.contains) ?? false
             }
         }
         revision = UUID()

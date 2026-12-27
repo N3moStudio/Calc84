@@ -28,7 +28,7 @@ def sha(path):
 def source_manifest():
     paths = [p for directory in ('Sources', 'Tests', 'Scripts', 'Icons', 'Activity') for p in (ROOT / directory).rglob('*')
              if p.is_file() and '__pycache__' not in p.parts]
-    paths += [ROOT / p for p in ('Package.swift','xtool.yml','AppIcon.png','Brand.json')]
+    paths += [ROOT / p for p in ('Package.swift','rust-toolchain.toml','xtool.yml','AppIcon.png','Brand.json')]
     paths += [ROOT / p for p in ('LICENSE', 'NOTICE.md', 'Docs/LEGACY-MIT-LICENSE.txt',
                                   'UI/NativeSettingsKit/PROVENANCE.md', 'UI/NativeSettingsKit/DESIGN.md',
                                   'UI/NativeSettingsKit/ADOPTION.md')]
@@ -88,6 +88,7 @@ def main():
         print(f'{name}: passed',flush=True)
         return re.sub(r'\x1b\[[0-9;]*m','',(run/(name+'.log')).read_text(errors='replace'))
     env = dict(os.environ, CALC84_CORE_ONLY='1', CALC84_CAPACITY_QA=os.environ.get('CALC84_CAPACITY_QA', 'bounded'), C84_FIXTURE_DIR=str(run/'fixtures'))
+    step('host-math', [sys.executable, 'Scripts/prepare_math.py'])
     core = step('core-tests',['swift','test','-j','4'],env)
     summary = re.search(r"Test Suite 'All tests' passed[^\n]*\n\s*Executed (\d+) tests?, with "
                         r"(?:(\d+) tests? skipped(?: and|,)? )?0 failures?", core)
@@ -110,6 +111,7 @@ def main():
         save()
         print(f'iOS SDK: {sdk_version}; host: {platform.system()}',flush=True)
         build_env = dict(os.environ, CALC84_IOS_SDK_VERSION=sdk_version)
+        step('device-math', [sys.executable, 'Scripts/prepare_math.py', '--device'])
         step('ios-build',['xtool','dev','build','--configuration','release','--ipa'],build_env)
         brand = json.loads((ROOT/'Brand.json').read_text())
         ipa = ROOT/'xtool'/(brand['productName']+'.ipa')

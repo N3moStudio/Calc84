@@ -60,6 +60,33 @@ final class ImportedCopyVerificationTests: XCTestCase {
         XCTAssertThrowsError(try repository.verifyImportedCopies([item.id]))
     }
 
+    func testReadsTrackReorderedResourcesAndVerificationUsesTheCommittedSelection() throws {
+        let a = try add("a")
+        XCTAssertEqual(try repository.contents(of: a.id), Data("a".utf8))
+        let b = try add("newer")
+        XCTAssertEqual(try repository.contents(of: a.id), Data("a".utf8))
+        try repository.remove(id: b.id)
+        XCTAssertThrowsError(try repository.contents(of: b.id))
+        let exported = folder.appendingPathComponent("export")
+        try repository.materialize(id: a.id, to: exported)
+        XCTAssertEqual(try Data(contentsOf: exported), Data("a".utf8))
+
+        let credential = try repository.credential()
+        let writer = VaultRepository(root: repository.root)
+        try writer.unlock(credential: credential)
+        let c = try writer.add(data: Data([1, 2, 3]), name: "c", contentType: "public.jpeg")
+        try writer.update(id: a.id, deleted: true)
+        writer.lock()
+        // The old snapshot still has a at slot zero. Verification must use the new disk index.
+        XCTAssertThrowsError(try repository.verifyImportedCopies([a.id]))
+        try repository.verifyImportedCopies([c.id])
+        repository.lock()
+        XCTAssertThrowsError(try repository.contents(of: a.id)) { XCTAssertEqual($0 as? VaultError, .locked) }
+        try repository.unlock(credential: credential)
+        XCTAssertEqual(try repository.contents(of: c.id), Data([1, 2, 3]))
+        XCTAssertEqual(try repository.contents(of: a.id), Data("a".utf8))
+    }
+
     func testMissingLivePhotoMotionBlocksDeletionEvenWhenStillIsReadable() throws {
         let primary = try repository.add(data: Data([1]), name: "still", contentType: "public.heic", pending: true)
         let companion = try repository.add(data: Data([2]), name: "motion", contentType: "public.movie", pending: true)

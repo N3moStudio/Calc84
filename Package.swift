@@ -4,6 +4,7 @@ import PackageDescription
 import Foundation
 
 let nativeRoot = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+let mathPath = nativeRoot.appendingPathComponent(".build/math").path
 let megaHeaders = nativeRoot.appendingPathComponent("Vendor/MEGADependencies/Headers").path
 let megaLibraries = nativeRoot.appendingPathComponent("Vendor/MEGADependencies").path
 let sdkSources = nativeRoot.appendingPathComponent("Vendor/MEGASDK").path
@@ -82,7 +83,12 @@ let package = Package(
             .linkedFramework("ImageIO"), .linkedFramework("UIKit"), .linkedFramework("UniformTypeIdentifiers")]),
         .target(name: "CalcMega", dependencies: ["MEGACore"], publicHeadersPath: "include",
             cxxSettings: [.unsafeFlags(["-I" + sdkSources + "/include", "-I" + sdkSources + "/bindings/ios", "-I" + megaHeaders])]),
-        .target(name: "CalcCore", dependencies: cryptoTargets),
+        .systemLibrary(name: "CalcMath"),
+        .target(name: "CalcCore", dependencies: cryptoTargets + ["CalcMath"],
+            linkerSettings: [
+                .unsafeFlags(["-L" + mathPath + "/host"], .when(platforms: [.macOS, .linux])),
+                .unsafeFlags(["-L" + mathPath + "/ios"], .when(platforms: [.iOS]))
+            ]),
         .testTarget(name: "CalcCoreTests", dependencies: ["CalcCore"])
     ].filter { !coreOnly || !["MEGACore", "CalcMega"].contains($0.name) },
     swiftLanguageModes: [.v5],
