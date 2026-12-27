@@ -141,10 +141,16 @@ final class LibraryToolsTests: XCTestCase {
         let source = try library(), destination = try library(), original = try item(source)
         try source.organize(ids: [original.id], albums: ["A", "B"], tags: ["tag"], mode: .add)
         try source.setAlbumPreference(.init(pinned: true, coverID: original.id), name: "B")
+        let withheld = try item(source, data: "withheld")
+        try source.organize(ids: [withheld.id], albums: ["Withheld"], tags: [], mode: .add)
+        try source.setAlbumPreference(.init(pinned: true), name: "Withheld")
+        try source.setAlbumPreference(.init(), name: "Empty", createOnly: true)
         let result = try destination.importBackup(source, selected: [original.id])
+        XCTAssertEqual(result.items.count, 1)
         XCTAssertNotEqual(result.items[0].id, original.id)
         XCTAssertEqual(result.items[0].albumNames, ["A", "B"])
         XCTAssertEqual(try destination.albumPreferences()["B"]?.coverID, result.items[0].id)
+        XCTAssertEqual(Set(try destination.albumPreferences().keys), ["B"])
     }
     func testCloudProjectionDoesNotLeakExcludedAlbumOrCoverOrSearch() throws {
         let repo = try library(), allowed = try item(repo, data: "allowed"), denied = try item(repo, data: "denied")
