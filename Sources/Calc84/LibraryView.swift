@@ -265,8 +265,14 @@ private struct LibraryPane: View {
             awaitingPhotos = false
             vault.importPhotos(value)
         }
+        .onChange(of: content.revision) { _, _ in
+            selection = content.visibleSelection(selection)
+        }
         .onChange(of: selection) { _, value in if value.isEmpty { selecting = false } }
-        .onChange(of: search) { _, _ in selection = [] }
+        .onChange(of: search) { _, _ in
+            selection = []
+            content.cancelPendingSearch()
+        }
         .onChange(of: isActive) { _, active in if !active { searchFocused = false } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
             today = Calendar.current.startOfDay(for: Date())
@@ -276,7 +282,6 @@ private struct LibraryPane: View {
             // Concealment changes must reach inactive tabs before they reappear.
             if isActive { vault.textSearch.prune(items: items) }
             content.update(items: items, query: query)
-            selection = content.visibleSelection(selection)
         }
         .task(id: query) {
             guard isActive else { return }
@@ -284,26 +289,28 @@ private struct LibraryPane: View {
             if !value.search.isEmpty { do { try await Task.sleep(nanoseconds: 150_000_000) } catch { return } }
             guard !Task.isCancelled else { return }
             content.update(items: vault.items, query: value)
-            selection = content.visibleSelection(selection)
         }
         .onReceive(vault.textSearch.$index) { index in
             guard searching else { return }
             photoIndexingEnabled = index.enabled
             guard isActive else { return }
             content.update(items: vault.items, query: query, recognizedText: index.enabled ? index.entries : [:])
-            selection = content.visibleSelection(selection)
         }
         .task(id: isActive) {
             guard isActive else { return }
             today = Calendar.current.startOfDay(for: Date())
             let index = vault.textSearch.index
             content.update(items: vault.items, query: query, recognizedText: searching && index.enabled ? index.entries : [:])
-            selection = content.visibleSelection(selection)
             await vault.refreshLibraryExtras()
         }
         .libraryDeletionAlert($deletion) { selection = []; selecting = false }
         .onReceive(vault.privacyInterruption) { _ in cancelAdd() }
-        .onChange(of: vault.unlocked) { _, unlocked in if !unlocked { cancelAdd(); protection = nil; managingHidden = false; selection = []; search = "" } }
+        .onChange(of: vault.unlocked) { _, unlocked in
+            if !unlocked {
+                content.update(items: [], query: query, recognizedText: [:])
+                cancelAdd(); protection = nil; managingHidden = false; selection = []; search = ""
+            }
+        }
         .confirmationDialog("Remove the received copy?", isPresented: $removeReceived, titleVisibility: .visible) {
             Button("Remove Received Copy", role: .destructive) { shared.discard() }
         } message: { Text("The original backup in Files stays where it is. You can choose it again with the Files picker.") }
@@ -369,7 +376,9 @@ private struct LibraryPane: View {
                     .overlay {
                         // Keep the presentation owner alive if unfavoriting the
                         // current photo empties this query while its viewer is open.
-                        if visible.isEmpty {
+                        if visible.isEmpty && content.isSearching {
+                            ProgressView("Searching…")
+                        } else if visible.isEmpty {
                             emptyLibrary
                         }
                     }

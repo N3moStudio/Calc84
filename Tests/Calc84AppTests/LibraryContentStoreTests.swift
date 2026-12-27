@@ -81,45 +81,81 @@ final class LibraryContentStoreTests: XCTestCase {
         }
     }
 
-    func testIdleIndexBatchesKeepGridStableAndChangedQueriesDropStaleSelections() throws {
+    func testIdleIndexBatchesKeepGridStableAndChangedQueriesDropStaleSelections() async throws {
         let a = try item("one"), b = try item("two")
         let items = [a, b]
         let store = LibraryContentStore()
         var query = LibraryQuery(filter: "All", search: "", dateSource: .captured, newestFirst: true)
-        store.update(items: items, query: query)
+        await store.update(items: items, query: query)?.value
         let initial = store.revision
-        store.update(items: items, query: query, recognizedText: [a.id: "garden"])
+        await store.update(items: items, query: query, recognizedText: [a.id: "garden"])?.value
         XCTAssertEqual(store.revision, initial)
         query.search = "garden"
-        store.update(items: items, query: query)
+        await store.update(items: items, query: query)?.value
         XCTAssertNotEqual(store.revision, initial)
         let chosen: Set<UUID> = [a.id, b.id]
         XCTAssertEqual(store.visibleSelection(chosen), [a.id])
-        store.update(items: items, query: query, recognizedText: [:])
+        await store.update(items: items, query: query, recognizedText: [:])?.value
         XCTAssertTrue(store.visibleSelection(chosen).isEmpty)
         // A change to metadata or OCR with the same IDs must replace its old
         // search hits. Reordering items cannot move text to the wrong photo.
         var tagged = b
         tagged.tags = ["Gárden"]
-        store.update(items: [tagged, a], query: query)
+        await store.update(items: [tagged, a], query: query)?.value
         XCTAssertEqual(store.visible.map(\.id), [b.id])
-        store.update(items: [a, b], query: query, recognizedText: [a.id: "garden"])
+        await store.update(items: [a, b], query: query, recognizedText: [a.id: "garden"])?.value
         XCTAssertEqual(store.visible.map(\.id), [a.id])
         query.search = "  "
-        store.update(items: items, query: query)
+        await store.update(items: items, query: query)?.value
         XCTAssertEqual(store.visibleSelection(chosen), chosen)
-        store.update(items: items, query: query, recognizedText: [b.id: "garden"])
+        await store.update(items: items, query: query, recognizedText: [b.id: "garden"])?.value
         query.search = "garden"
-        store.update(items: items, query: query)
+        await store.update(items: items, query: query)?.value
         XCTAssertEqual(store.visible.map(\.id), [b.id])
         query.search = ""
         query.filter = LibrarySmartAlbum.unprotected.route
         query.unprotected = chosen
-        store.update(items: items, query: query)
+        await store.update(items: items, query: query)?.value
         XCTAssertEqual(store.visibleSelection(chosen), chosen)
         query.unprotected = [b.id]
-        store.update(items: items, query: query)
+        await store.update(items: items, query: query)?.value
         XCTAssertEqual(store.visibleSelection(chosen), [b.id])
+    }
+
+    func testNewSearchConcealmentAndLockDiscardLateResults() async throws {
+        let photo = try item("garden")
+        let store = LibraryContentStore()
+        var query = LibraryQuery(filter: "All", search: "garden", dateSource: .captured, newestFirst: true)
+        let cancelled = store.update(items: [photo], query: query)
+        store.cancelPendingSearch()
+        await cancelled?.value
+        XCTAssertTrue(store.visible.isEmpty)
+        await store.update(items: [photo], query: query)?.value
+        XCTAssertEqual(store.visible.map(\.id), [photo.id])
+
+        let first = store.update(items: [photo], query: query, recognizedText: [photo.id: "tree"])
+        query.search = "beach"
+        let second = store.update(items: [photo], query: query)
+        await first?.value
+        await second?.value
+        XCTAssertTrue(store.visible.isEmpty)
+        XCTAssertFalse(store.isSearching)
+
+        query.search = "garden"
+        let pending = store.update(items: [photo], query: query)
+        let hidden = try item("garden", metadata: ["previewHidden": true])
+        let concealed = store.update(items: [hidden], query: query)
+        XCTAssertTrue(store.visible.isEmpty)
+        await pending?.value
+        await concealed?.value
+        XCTAssertTrue(store.visible.isEmpty)
+
+        let last = store.update(items: [photo], query: query)
+        store.update(items: [], query: query, recognizedText: [:])
+        await last?.value
+        XCTAssertTrue(store.visible.isEmpty)
+        XCTAssertTrue(store.sections.isEmpty)
+        XCTAssertFalse(store.isSearching)
     }
 
     func testOnDevicePhotoTextSearchFindsSyntheticImageAndClearsOnHideAndLock() async throws {
@@ -158,23 +194,23 @@ final class LibraryContentStoreTests: XCTestCase {
         let index = vault.textSearch
         let store = LibraryContentStore()
         let query = LibraryQuery(filter: "All", search: "orchard", dateSource: .captured, newestFirst: true)
-        store.update(items: vault.items, query: query)
+        await store.update(items: vault.items, query: query)?.value
         XCTAssertTrue(store.visible.isEmpty)
 
         index.scan(vault: vault)
         guard index.running else { return XCTFail("Photo indexing did not start") }
         for _ in 0..<600 where index.running { try await Task.sleep(nanoseconds: 100_000_000) }
         guard !index.running, index.error == nil else { return XCTFail("Photo indexing did not finish successfully") }
-        store.update(items: vault.items, query: query, recognizedText: index.index.entries)
+        await store.update(items: vault.items, query: query, recognizedText: index.index.entries)?.value
         XCTAssertTrue(store.visible.map(\.id) == [target], "Only the image containing the word should match")
 
         guard await vault.setPreviewHidden([target], enabled: true) else { return XCTFail("Could not hide the photo") }
         XCTAssertTrue(vault.items.contains { $0.id == target && $0.isPreviewHidden })
         XCTAssertTrue(index.index.entries[target] == nil)
         // The grid may receive the visibility change before its cached text updates.
-        store.update(items: vault.items, query: query)
+        await store.update(items: vault.items, query: query)?.value
         XCTAssertTrue(store.visible.isEmpty)
-        store.update(items: vault.items, query: query, recognizedText: index.index.entries)
+        await store.update(items: vault.items, query: query, recognizedText: index.index.entries)?.value
         XCTAssertTrue(store.visible.isEmpty)
         XCTAssertTrue(index.index.entries[control]?.isEmpty == false)
         vault.lock()
@@ -270,15 +306,15 @@ final class LibraryContentStoreTests: XCTestCase {
         let store = LibraryContentStore()
         var query = LibraryQuery(filter: LibraryQuery.notInAnAlbum, search: "", dateSource: .captured, newestFirst: true)
 
-        store.update(items: items, query: query)
+        await store.update(items: items, query: query)?.value
         XCTAssertEqual(Set(store.visible.map(\.id)), [unfiled.id, explicitlyUnfiled.id])
 
         query.search = "Trip"
-        store.update(items: items, query: query)
+        await store.update(items: items, query: query)?.value
         XCTAssertEqual(store.visible.map(\.id), [unfiled.id])
 
         query.filter = "All"
-        store.update(items: items, query: query)
+        await store.update(items: items, query: query)?.value
         XCTAssertEqual(Set(store.visible.map(\.id)), [unfiled.id, legacyFiled.id, filed.id])
     }
 

@@ -27,37 +27,40 @@ final class LibraryContentStore: ObservableObject {
     private var items: [VaultItem] = []
     private var query: LibraryQuery?
     private var recognizedText: [UUID: String] = [:]
-    private var documents: [UUID: (item: VaultItem, folded: String)] = [:]
+    private struct Document: Sendable {
+        let item: VaultItem
+        let text: String
+        let folded: String
+    }
+    private var documents: [UUID: Document] = [:]
+    private var searchTask: Task<Void, Never>?
+    var isSearching: Bool { searchTask != nil }
+
+    deinit { searchTask?.cancel() }
 
     func visibleSelection(_ selection: Set<UUID>) -> Set<UUID> {
         guard !selection.isEmpty else { return [] }
         return selection.intersection(visible.lazy.map(\.id))
     }
 
-    func update(items: [VaultItem], query: LibraryQuery, recognizedText: [UUID: String]? = nil) {
+    func cancelPendingSearch() {
+        guard let searchTask else { return }
+        searchTask.cancel()
+        self.searchTask = nil
+        query = nil
+    }
+
+    @discardableResult
+    func update(items: [VaultItem], query: LibraryQuery, recognizedText: [UUID: String]? = nil) -> Task<Void, Never>? {
         let textChanged = recognizedText.map { $0 != self.recognizedText } ?? false
         let itemsChanged = self.items != items
-        guard itemsChanged || self.query != query || textChanged else { return }
-        let text = recognizedText ?? self.recognizedText
+        guard itemsChanged || self.query != query || textChanged else { return searchTask }
+        if let recognizedText { self.recognizedText = recognizedText }
         let terms = query.search.isEmpty ? [] : LibraryOrganization.searchTerms(query.search)
-        // Ordinary browsing needs no folded copy of the entire library. During
-        // search, reuse unchanged documents across OCR batches and item edits.
-        if terms.isEmpty {
-            documents.removeAll()
-        } else if itemsChanged || textChanged || documents.isEmpty {
-            var updated = [UUID: (item: VaultItem, folded: String)](minimumCapacity: items.count)
-            for item in items where item.visible && !item.isPreviewHidden {
-                if let cached = documents[item.id], (!itemsChanged || cached.item == item),
-                   !textChanged || text[item.id] == self.recognizedText[item.id] {
-                    updated[item.id] = cached
-                } else {
-                    updated[item.id] = (item, LibraryOrganization.searchDocument(item, recognizedText: text[item.id] ?? ""))
-                }
-            }
-            documents = updated
-        }
-        self.recognizedText = text
-        if !itemsChanged, self.query == query, terms.isEmpty { return }
+        if !itemsChanged, self.query == query, terms.isEmpty { return nil }
+        let changedQuery = self.query != query
+        searchTask?.cancel()
+        searchTask = nil
         if itemsChanged {
             self.items = items
             albumItems = items.filter { $0.visible && $0.deletedAt == nil }
@@ -75,11 +78,7 @@ final class LibraryContentStore: ObservableObject {
         let candidates = deleted ? items.filter { $0.visible && $0.deletedAt != nil } : albumItems
         let all = query.filter == "All" || query.filter == "All Items" || deleted
         let album = query.filter.hasPrefix("album:") ? String(query.filter.dropFirst(6)) : nil
-        visible = all && terms.isEmpty ? candidates : candidates.filter { item in
-            if !terms.isEmpty {
-                guard let document = documents[item.id], LibraryOrganization.matches(document: document.folded, terms: terms) else { return false }
-            }
-            if all { return true }
+        let filtered = all ? candidates : candidates.filter { item in
             if let smart { return index.memberships(of: item).contains(smart) }
             switch query.filter {
             case "Photos": return UTType(item.contentType)?.conforms(to: .image) == true
@@ -92,8 +91,55 @@ final class LibraryContentStore: ObservableObject {
             default: return album.map(item.albumNames.contains) ?? false
             }
         }
+        guard !terms.isEmpty, !filtered.isEmpty else {
+            documents.removeAll()
+            display(filtered, query: query)
+            return nil
+        }
+
+        // Folding a full OCR index can take longer than the typing debounce.
+        // The worker owns an immutable snapshot and never touches the vault.
+        let text = self.recognizedText
+        let task = Task.detached(priority: .userInitiated) { [weak self, documents] in
+            var updated = [UUID: Document](minimumCapacity: filtered.count)
+            var matches = [VaultItem]()
+            for item in filtered where !item.isPreviewHidden {
+                guard !Task.isCancelled else { return }
+                let words = text[item.id] ?? ""
+                let document: Document
+                if let cached = documents[item.id], cached.item == item, cached.text == words {
+                    document = cached
+                } else {
+                    document = Document(item: item, text: words,
+                        folded: LibraryOrganization.searchDocument(item, recognizedText: words))
+                }
+                updated[item.id] = document
+                if LibraryOrganization.matches(document: document.folded, terms: terms) { matches.append(item) }
+            }
+            await self?.finishSearch(matches, documents: updated, query: query)
+        }
+        searchTask = task
+        if itemsChanged || textChanged { documents.removeAll() }
+        // A changed or newly hidden item cannot remain tappable while searching.
+        if itemsChanged || changedQuery || text.isEmpty {
+            display([], query: query)
+        }
+        return task
+    }
+
+    private func finishSearch(_ matches: [VaultItem], documents: [UUID: Document], query: LibraryQuery) {
+        // Recheck on the main actor. A replacement query or lock can cancel
+        // between the worker finishing and the main actor handling its result.
+        guard !Task.isCancelled else { return }
+        searchTask = nil
+        self.documents = documents
+        display(matches, query: query)
+    }
+
+    private func display(_ items: [VaultItem], query: LibraryQuery) {
+        visible = items
         revision = UUID()
-        sections = LibraryPresentation.sections(visible, source: query.dateSource, newestFirst: query.newestFirst)
+        sections = LibraryPresentation.sections(items, source: query.dateSource, newestFirst: query.newestFirst)
     }
 }
 #endif
