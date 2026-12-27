@@ -35,29 +35,54 @@ final class StudioAppearanceTests: XCTestCase {
     }
 
     func testSizeSliderReleaseUsesBothEndsAndSevenStops() {
-        let travel: ClosedRange<CGFloat> = 19...253
         for (index, size) in StudioSize.allCases.enumerated() {
             XCTAssertEqual(size.stop, index)
             XCTAssertEqual(StudioSize.nearestStop(Float(index)), size)
-            XCTAssertEqual(StudioSize.released(at: 136, travel: travel, reversed: false, value: Float(index)), size)
-            XCTAssertEqual(StudioSize.released(at: 136, travel: travel, reversed: true, value: Float(index)), size)
+            let offset = CGFloat(index * 39)
+            XCTAssertEqual(StudioSize.position(at: 19 + offset, minimum: 19, maximum: 253), Float(index))
+            XCTAssertEqual(StudioSize.position(at: 253 - offset, minimum: 253, maximum: 19), Float(index))
             if index < 6 {
                 XCTAssertEqual(StudioSize.nearestStop(Float(index) + 0.49), size)
                 XCTAssertEqual(StudioSize.nearestStop(Float(index) + 0.51), size.adjusted(by: 1))
             }
         }
-        // The physical edge must win even when the last value is one stop short.
         for x: CGFloat in [-10, 1, 19] {
-            XCTAssertEqual(StudioSize.released(at: x, travel: travel, reversed: false, value: 1), .ultraCompact)
-            XCTAssertEqual(StudioSize.released(at: x, travel: travel, reversed: true, value: 5), .largest)
+            XCTAssertEqual(StudioSize.position(at: x, minimum: 19, maximum: 253), 0)
+            XCTAssertEqual(StudioSize.position(at: x, minimum: 253, maximum: 19), 6)
         }
         for x: CGFloat in [253, 271, 290] {
-            XCTAssertEqual(StudioSize.released(at: x, travel: travel, reversed: false, value: 5), .largest)
-            XCTAssertEqual(StudioSize.released(at: x, travel: travel, reversed: true, value: 1), .ultraCompact)
+            XCTAssertEqual(StudioSize.position(at: x, minimum: 19, maximum: 253), 6)
+            XCTAssertEqual(StudioSize.position(at: x, minimum: 253, maximum: 19), 0)
         }
+        XCTAssertNil(StudioSize.position(at: 10, minimum: 19, maximum: 19))
+        XCTAssertNil(StudioSize.position(at: .nan, minimum: 19, maximum: 253))
         XCTAssertEqual(StudioSize.nearestStop(-1), .ultraCompact)
         XCTAssertEqual(StudioSize.nearestStop(7), .largest)
         XCTAssertEqual(StudioSize.nearestStop(.nan), .ultraCompact)
+    }
+
+    @MainActor
+    func testSliderCommitsOnlyTheReleaseAndDiscardsCancelledTracking() {
+        let slider = StudioSizeControl(frame: CGRect(x: 0, y: 0, width: 272, height: 44))
+        var changes: [StudioSize] = []
+        slider.commit = { changes.append($0) }
+        slider.display(.large)
+        slider.previewPosition(1)
+        slider.display(.large)
+        XCTAssertEqual(slider.value, 1)
+        XCTAssertTrue(changes.isEmpty)
+        slider.finishDrag(at: StudioSize.position(at: 1, minimum: 19, maximum: 253))
+        slider.sendActions(for: .valueChanged)
+        XCTAssertEqual(changes, [.ultraCompact])
+        XCTAssertEqual(slider.value, 0)
+        slider.previewPosition(5)
+        slider.finishDrag(at: nil)
+        XCTAssertEqual(slider.value, 0)
+        XCTAssertEqual(changes, [.ultraCompact])
+        slider.previewPosition(5)
+        slider.finishDrag(at: StudioSize.position(at: 271, minimum: 19, maximum: 253))
+        XCTAssertEqual(changes, [.ultraCompact, .largest])
+        XCTAssertEqual(slider.value, 6)
     }
 
     @MainActor

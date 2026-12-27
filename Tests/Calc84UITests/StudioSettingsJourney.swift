@@ -113,6 +113,9 @@ extension Calc84UITests {
                     let end = endpoint == 0 ? frame.minX + 1 : frame.maxX - 1
                     let thumb = origin.withOffset(CGVector(dx: x, dy: frame.midY))
                     let edge = origin.withOffset(CGVector(dx: end, dy: frame.midY))
+                    print("QA_SLIDE left=\(Int(frame.minX)) right=\(Int(frame.maxX)) from=\(Int(thumb.screenPoint.x)) to=\(Int(edge.screenPoint.x))")
+                    XCTAssertEqual(thumb.screenPoint.x, x, accuracy: 1)
+                    XCTAssertEqual(edge.screenPoint.x, end, accuracy: 1)
                     thumb.press(forDuration: 0.2, thenDragTo: edge, withVelocity: .slow,
                                 thenHoldForDuration: 0.2)
                     return

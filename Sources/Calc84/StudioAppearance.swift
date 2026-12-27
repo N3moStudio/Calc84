@@ -50,14 +50,12 @@ enum StudioSize: Int, CaseIterable, Sendable {
         return read(Int(bounded.rounded()) + Self.ultraCompact.rawValue)
     }
 
-    static func released(at x: CGFloat, travel: ClosedRange<CGFloat>, reversed: Bool, value: Float) -> Self {
-        // A finger can reach an edge before the last valueChanged callback.
-        // In the interior use UIKit's thumb value, preserving the grab offset.
-        if travel.lowerBound < travel.upperBound {
-            if x <= travel.lowerBound { return reversed ? .largest : .ultraCompact }
-            if x >= travel.upperBound { return reversed ? .ultraCompact : .largest }
-        }
-        return nearestStop(value)
+    // Project the finger onto the thumb's real travel. Tracking both centers
+    // also handles mirrored sliders without guessing which end is smaller.
+    static func position(at x: CGFloat, minimum: CGFloat, maximum: CGFloat) -> Float? {
+        guard x.isFinite, minimum.isFinite, maximum.isFinite, minimum != maximum else { return nil }
+        let fraction = min(max((x - minimum) / (maximum - minimum), 0), 1)
+        return Float(fraction) * Float(largest.stop)
     }
 }
 
@@ -220,11 +218,13 @@ struct StudioAction: ButtonStyle {
     }
 }
 
-final class StudioSizeControl: UISlider {
+final class StudioSizeControl: UISlider, UIGestureRecognizerDelegate {
     var preview: ((StudioSize?) -> Void)?
     var commit: ((StudioSize) -> Void)?
     private var committed = StudioSize.ultraCompact
     private var dragging = false
+    private let slide = UIPanGestureRecognizer()
+    private let tap = UITapGestureRecognizer()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -233,7 +233,13 @@ final class StudioSizeControl: UISlider {
         isContinuous = true
         accessibilityIdentifier = "appearance.interfaceScale"
         accessibilityLabel = String(localized: "Interface size")
-        addTarget(self, action: #selector(moved), for: .valueChanged)
+        slide.maximumNumberOfTouches = 1
+        slide.delegate = self
+        slide.addTarget(self, action: #selector(drag(_:)))
+        tap.addTarget(self, action: #selector(pick(_:)))
+        tap.require(toFail: slide)
+        addGestureRecognizer(slide)
+        addGestureRecognizer(tap)
         display(.ultraCompact)
     }
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
@@ -245,44 +251,64 @@ final class StudioSizeControl: UISlider {
         accessibilityValue = size.announcement
     }
 
-    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-        dragging = true
-        guard super.beginTracking(touch, with: event) else {
-            dragging = false
-            return false
+    // Native appearance and adjustable accessibility, with one owner of
+    // physical input. A late valueChanged must never overwrite a release.
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool { false }
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === slide {
+            let v = slide.velocity(in: self)
+            return isEnabled && abs(v.x) > abs(v.y)
         }
-        return true
+        if gestureRecognizer === tap { return isEnabled }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
 
-    @objc private func moved() {
-        let size = StudioSize.nearestStop(value)
-        if dragging {
-            accessibilityValue = size.announcement
-            preview?(size)
-        } else {
-            apply(size)
-        }
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        gestureRecognizer === slide && otherGestureRecognizer.view?.isDescendant(of: self) == true
     }
 
-    override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
-        let x = touch?.location(in: self).x
-        super.endTracking(touch, with: event)
-        guard dragging else { return }
-        dragging = false
-        guard let x else { apply(.nearestStop(value)); return }
+    private func position(_ gesture: UIGestureRecognizer) -> Float? {
         let track = trackRect(forBounds: bounds)
-        let start = thumbRect(forBounds: bounds, trackRect: track, value: minimumValue).midX
-        let end = thumbRect(forBounds: bounds, trackRect: track, value: maximumValue).midX
-        apply(.released(at: x, travel: min(start, end)...max(start, end),
-                        reversed: effectiveUserInterfaceLayoutDirection == .rightToLeft, value: value))
+        let a = thumbRect(forBounds: bounds, trackRect: track, value: minimumValue).midX
+        let b = thumbRect(forBounds: bounds, trackRect: track, value: maximumValue).midX
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        return StudioSize.position(at: gesture.location(in: self).x,
+                                   minimum: rtl ? max(a, b) : min(a, b),
+                                   maximum: rtl ? min(a, b) : max(a, b))
     }
 
-    override func cancelTracking(with event: UIEvent?) {
-        super.cancelTracking(with: event)
+    @objc private func pick(_ gesture: UITapGestureRecognizer) {
+        if isEnabled, !dragging, let position = position(gesture) {
+            apply(.nearestStop(position))
+        }
+    }
+
+    @objc private func drag(_ gesture: UIPanGestureRecognizer) {
+        switch gesture.state {
+        case .began, .changed:
+            if isEnabled, let position = position(gesture) { previewPosition(position) }
+        case .ended:
+            finishDrag(at: isEnabled ? position(gesture) : nil)
+        case .cancelled, .failed:
+            finishDrag(at: nil)
+        default: break
+        }
+    }
+
+    func previewPosition(_ position: Float) {
+        dragging = true
+        setValue(position, animated: false)
+        let size = StudioSize.nearestStop(position)
+        accessibilityValue = size.announcement
+        preview?(size)
+    }
+
+    func finishDrag(at position: Float?) {
         guard dragging else { return }
         dragging = false
-        display(committed)
-        preview?(nil)
+        apply(position.map { StudioSize.nearestStop($0) } ?? committed)
     }
 
     private func apply(_ size: StudioSize) {

@@ -286,6 +286,8 @@ class Review:
         for heights in re.findall(r'QA_STUDIO_TEXT Ultra=[0-9.]{1,9} Largest=[0-9.]{1,9}', log):
             self.report.setdefault('headingHeights', {})[name] = heights
             print(heights, flush=True)
+        for slide in re.findall(r'QA_SLIDE left=\d{1,4} right=\d{1,4} from=\d{1,4} to=\d{1,4}', log):
+            print(slide, flush=True)
         for stop in re.findall(r'QA_SIZE expected=(?:-1|[0-6]) actual=(?:-1|[0-6])\b', log):
             print(stop, flush=True)
         if motion:
@@ -839,6 +841,10 @@ class Review:
         require(not failed and set(self.report['passed']) == methods, 'Studio checks failed ' + ', '.join(failed))
         verify_screens(OUT / 'screens', self.report)
 
+    def sizeinput(self):
+        self.check_essentials(('StudioAppearanceTests',),
+                              ('testStudioSizeThemesAndRelaunch', 'testStudioAccessibilityLayout'))
+
     def sizing(self):
         methods = {UI + '/' + UI + '/' + name for name in
                    ('testStudioSizeThemesAndRelaunch', 'testStudioAccessibilityLayout')}
@@ -1159,7 +1165,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'organize', 'coverage', 'filepass', 'essentials', 'albums', 'locksettings', 'cloudmanager'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'organize', 'coverage', 'filepass', 'essentials', 'albums', 'locksettings', 'cloudmanager', 'sizeinput'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()
