@@ -33,6 +33,7 @@ jobs:
           .build/math-tests
           python3 Scripts/create_icon.py --check
           python3 Scripts/test_review.py
+          python3 Scripts/prepare_math.py --device
           python3 Scripts/test_cloud_probe.py
           python3 Scripts/test_inspect_device.py
           python3 Scripts/verify_release.py --python "$PWD/.build/ci-python/bin/python" --output .build/core-check
@@ -80,7 +81,6 @@ jobs:
         run: |
           xcodebuild -version
           rustup target add aarch64-apple-ios-sim aarch64-apple-ios
-          if [[ "$CALC84_PHASE" == media ]]; then python3 Scripts/prepare_math.py --device; fi
           brew install xcodegen
           if [[ "$CALC84_PHASE" == media ]]; then bash Scripts/review_media.sh prepare; fi
           python3 Scripts/prepare_mega.py --simulator
