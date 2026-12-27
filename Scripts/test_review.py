@@ -553,7 +553,11 @@ class ReviewTests(unittest.TestCase):
         import sys
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            # Exercise the same symlinked temp-root setup as macOS /var.
+            root = Path(tmp) / 'workspace'
+            actual = Path(tmp) / 'project'
+            actual.mkdir()
+            root.symlink_to(actual, target_is_directory=True)
             script = root / 'Scripts/prepare_simulator.py'
             script.parent.mkdir()
             shutil.copyfile(ROOT / 'Scripts' / script.name, script)
@@ -567,7 +571,7 @@ class ReviewTests(unittest.TestCase):
             command.assert_called_once()
             self.assertEqual(command.call_args.args[0][:2], ['xcodegen', 'generate'])
             output = root / '.build/device'
-            build.assert_called_once_with(output / 'Engine', 'aarch64-apple-ios')
+            build.assert_called_once_with((output / 'Engine').resolve(strict=True), 'aarch64-apple-ios')
             spec = json.loads((output / 'project.json').read_text())
             self.assertEqual(set(spec['targets']), {'Calc84', 'CalculatorActivity'})
             self.assertIn({'target': 'CalculatorActivity', 'embed': True}, spec['targets']['Calc84']['dependencies'])
