@@ -13,12 +13,13 @@ jobs:
     if: >-
       github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' &&
       github.ref == 'refs/heads/codex/calc84-finish-41' &&
-      contains(fromJSON('["QA Photos route and album search","QA album search editing","QA save and cancel callbacks","QA Files with settled Photos picker","QA Cloud Lock and album controls","QA saved file readback","QA album touch bounds","QA size input and themes","QA Cloud Lock in Settings","QA lock help and Files chooser","QA album panes and search","QA encrypted Files and simpler Settings","QA cloud lock evidence","QA Library controls and Help","QA filter layout and menu","QA Library and Appearance","QA gallery","QA Appearance routes","QA mode panel","QA calculator controls","QA compact Library","QA Basic keypad","QA Files picker","QA interface sizes","QA backup routes","QA accessible calculator readout","QA setup and accessibility","QA iOS 26.5 edits","QA album and search","QA library and privacy","QA calculator rotation and History","QA viewer and consent","QA activity marks","QA backup and privacy","QA library journeys"]'), github.event.head_commit.message)
+      contains(fromJSON('["QA Files delegate and resume","QA Photos route and album search","QA album search editing","QA save and cancel callbacks","QA Files with settled Photos picker","QA Cloud Lock and album controls","QA saved file readback","QA album touch bounds","QA size input and themes","QA Cloud Lock in Settings","QA lock help and Files chooser","QA album panes and search","QA encrypted Files and simpler Settings","QA cloud lock evidence","QA Library controls and Help","QA filter layout and menu","QA Library and Appearance","QA gallery","QA Appearance routes","QA mode panel","QA calculator controls","QA compact Library","QA Basic keypad","QA Files picker","QA interface sizes","QA backup routes","QA accessible calculator readout","QA setup and accessibility","QA iOS 26.5 edits","QA album and search","QA library and privacy","QA calculator rotation and History","QA viewer and consent","QA activity marks","QA backup and privacy","QA library journeys"]'), github.event.head_commit.message)
     strategy:
       fail-fast: false
       matrix:
         phase: >-
           ${{ fromJSON('{
+            "QA Files delegate and resume": ["filecheck"],
             "QA Photos route and album search": ["albums"],
             "QA album search editing": ["albums"],
             "QA save and cancel callbacks": ["filecheck"],
