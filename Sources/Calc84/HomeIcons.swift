@@ -1,6 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import UIKit
+import CalcCore
 
 enum HomeIcon: String, CaseIterable, Identifiable, Sendable {
     case division = "Division"
@@ -138,10 +139,23 @@ struct IconPreview: View {
 @MainActor
 struct HomeIconLink: View {
     @ObservedObject private var icons = HomeIconSelection.shared
+    @Environment(\.calc84Theme) private var theme
     var body: some View {
         NavigationLink { HomeIconSettings() } label: {
-            SettingsRow("App Icon", symbol: "app", value: icons.selected.title, artwork: icons.selected)
+            HStack(spacing: 8) {
+                IconPreview(icon: icons.selected, corner: 7).frame(width: 24, height: 24)
+                Text("App Icon").font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                Image(systemName: "chevron.forward").font(.caption.weight(.bold))
+            }
+            .foregroundStyle(Calc84Palette.color(.text, theme: theme))
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            .frame(minHeight: 48)
+            .contentShape(Capsule())
+            .modifier(Calc84Glass(tint: .clear, shape: Capsule()))
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("App Icon")
+        .accessibilityValue(Text(icons.selected.title))
         .accessibilityIdentifier("appearance.appIcon")
         .onAppear { icons.refresh() }
     }

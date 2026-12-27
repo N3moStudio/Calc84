@@ -51,6 +51,14 @@ extension Calc84UITests {
         let reset = app.buttons["appearance.resetScale"].firstMatch
         XCTAssertTrue(slider.waitForExistence(timeout: 8))
         checkSize("Ultra compact")
+        let sample = app.descendants(matching: .any).matching(identifier: "appearance.sample").firstMatch
+        let icon = app.buttons["appearance.appIcon"].firstMatch
+        XCTAssertTrue(sample.waitForExistence(timeout: 5))
+        XCTAssertEqual(sample.value as? String, "128 plus 36 equals 164")
+        XCTAssertTrue(icon.waitForExistence(timeout: 5))
+        XCTAssertTrue(icon.isHittable && !sample.frame.intersects(icon.frame))
+        XCTAssertGreaterThanOrEqual(icon.frame.height, 43.9)
+        XCTAssertLessThanOrEqual(sample.frame.maxY, slider.frame.minY)
         XCTAssertFalse(minus.isEnabled)
         for step in [minus, plus] {
             XCTAssertGreaterThanOrEqual(step.frame.width, 44)
@@ -279,6 +287,7 @@ extension Calc84UITests {
         let sizeValue = app.staticTexts["appearance.scaleTitle"].firstMatch
         checkSize("Ultra compact")
         XCTAssertGreaterThan(sizeValue.frame.height, 35, "Preserve accessibility text in a compact sheet")
+        XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "appearance.sample").firstMatch.exists)
         capture("review-studio-accessibility")
         plus.tap()
         checkSize("Extra compact")

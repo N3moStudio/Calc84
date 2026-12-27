@@ -64,6 +64,14 @@ The source is the Calc84 Elsepin Style package, adapted to build 37 at 6e432d283
 - Keep the selection bar at Share, Add to Album and Delete. Each action has one explicit accessible label and a separate full-width tap target within its column. Disable Delete for a locked selection and identify items that stay in a mixed selection. Offer Photo Lock in Details and a monthly grid under Privacy & Access for multiple items. Block deletion, including linked video and preview, and new provider uploads. Keep existing provider choices and favorites. Confirm before unlocking. In Details keep Hide Preview beside Photo Lock. Name each switch in its explanation so covering a thumbnail cannot be mistaken for blocking deletion or uploads.
 - Use a centered system alert for moving items and for permanent deletion. Place neutral Move or Delete first and highlight Cancel as the safe default. The system alert needs a separate tint scope so a pink theme cannot also color the words on a blue Cancel button. Inspect the actual text contrast. Dim disabled Delete in the selection bar. Only Recently Deleted offers irreversible Delete, with an explicit warning. Keep the system material, accessibility sizing and older iOS fallback. Dismiss on lock. Leave system Photos permission prompts for imported originals intact.
 
+## Appearance and browsing
+
+Use the same Appearance view with the public calculator gear and the unlocked Settings directory. Give the selected theme an edge-to-edge sample with a fixed 128 + 36 and 164. Never read an expression, a history entry or a private photo into that sample. Put the current App Icon link on glass over the theme color. Keep the sample compact, let it scroll away and prioritize the size controls over decorative numerals at accessibility sizes.
+
+Use 8 pt internal spacing, 16 pt edges and 24 pt section intervals. Set hierarchy with a rounded result, title, headline, body and secondary text. Keep 44 pt minimum hits, direct size controls, native navigation, the seven existing sizes and the original reset actions. Preserve solid high-contrast alternatives and Reduce Transparency. A theme change stays in the same navigation stack.
+
+All shows the complete active grid in the chosen order. Tapping the current Library tab clears a filter. Switching from another tab preserves the Library position. Keep Hidden available separately from the filters. Draw the media canvas edge to edge, fitting the complete image and using glass for controls. Details stays reachable by swiping and through the options menu as well as by its own information button.
+
 ## Backup and recovery language
 
 Use “Choose Files” and “Choose Backup Files” when the next step is a picker. Keep “Choose Backup File” singular for checking one file. Align the native separator below a centered picker button with the instructions. Keep import and confirmation separate.

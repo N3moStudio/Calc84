@@ -128,6 +128,8 @@ def device_choices():
 
 
 FILTER_SCREENS = ['filter-all', 'filter-photos']
+LIBRARY_FILTERS = ['library-all', 'library-sort', 'library-videos', 'library-added', 'library-details']
+GALLERY_SCREENS = ['gallery-bloom', 'gallery-afterhours', 'gallery-accessibility']
 HIDDEN_SCREENS = ['cover-controls', 'concealed', 'hidden-manager', 'consent']
 BACKUP_SCREENS = ['bloom-default', 'bloom-manual', 'bloom-end']
 STUDIO_SCREENS = ['size-ultra', 'size-extra-compact', 'size-compact', 'size-small', 'size-standard',
@@ -177,7 +179,7 @@ def privacy_cases():
 
 def capture_geometry(log):
     """Keep only approved XCTest window sizes, including the backup journeys."""
-    approved = {*DIRECTORY_SCREENS, *FILTER_SCREENS, *HIDDEN_SCREENS, *WALK_SCREENS, *PALETTE,
+    approved = {*DIRECTORY_SCREENS, *FILTER_SCREENS, *LIBRARY_FILTERS, *HIDDEN_SCREENS, *WALK_SCREENS, *PALETTE,
                 *DEVICE_SCREENS, *STUDIO_SCREENS, *BACKUP_ROUTE_SCREENS, 'resume-backup',
                 'emergency', 'albums', 'search', 'scientific', 'scientific-wide',
                 'delete', 'protected', 'permanent', 'lock', 'icons', 'studio-accessibility'}
@@ -400,6 +402,10 @@ class Review:
             approved = {'review-' + state for state in BACKUP_SCREENS}
         elif name == 'testSettingsAndRecoveryMenusReturnWithoutChangingTheLibrary':
             approved = {'review-' + state for state in DIRECTORY_SCREENS}
+        elif name == 'gallery':
+            approved = {'review-' + state for state in GALLERY_SCREENS}
+        elif name == 'testLibraryFiltersAndViewer':
+            approved = {'review-' + state for state in LIBRARY_FILTERS}
         elif name == 'testReviewScreenshots':
             approved = SCREEN_NAMES
         elif name in WALKS:
@@ -428,7 +434,7 @@ class Review:
             subprocess.run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', result,
                             '--output-path', folder], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
             hashes = export_screens(folder, OUT / 'screens' / group, approved,
-                                    display=None if name in ('components', 'review-layout', 'independent')
+                                    display=None if name in ('components', 'review-layout', 'independent', 'gallery')
                                     else self.report.get('display', {}).get(name, {}))
         except (ValueError, OSError, subprocess.CalledProcessError):
             shutil.rmtree(OUT / 'screens' / group, ignore_errors=True)
@@ -443,7 +449,7 @@ class Review:
         approved = {'review-' + key for key in allow}
         # Native layout tests draw only their own test window or a SwiftUI component.
         # The widget components are not system Lock Screen or Island screenshots.
-        display = None if name in ('bloom', 'components') else self.report.get('display', {}).get(result.stem, {})
+        display = None if name in ('bloom', 'components', 'gallery') else self.report.get('display', {}).get(result.stem, {})
         hashes = export_screens(folder, OUT / 'screens' / name, approved, display=display)
         require(set(hashes) == approved, 'Missing review pictures for ' + name)
         self.report.setdefault('extraScreens', {})[name] = hashes
@@ -574,6 +580,8 @@ class Review:
                     self.record_extra('backup-resume', result, ['resume-backup'])
                 if short == BACKUP_ROUTE:
                     self.record_extra('backup-route', result, BACKUP_ROUTE_SCREENS)
+                if short == 'testLibraryFiltersAndViewer':
+                    self.record_extra('filters', result, LIBRARY_FILTERS)
                 if method == REVIEW:
                     self.record_extra('library', result, [key.removeprefix('review-') for key in SCREEN_NAMES])
                 if short in WALKS:
@@ -696,6 +704,40 @@ class Review:
         simctl('shutdown', self.device)
         failed.extend(self.independent_ui(ui))
         require(not failed, 'Failed privacy checks ' + ', '.join(failed))
+        verify_screens(OUT / 'screens', self.report)
+
+    def combined(self):
+        self.gallery(include_menu=True)
+
+    def gallery(self, *, include_menu=False):
+        app = {APP + '/LibraryGalleryTests/testLibraryGallery'}
+        ui = {REVIEW, UI + '/' + UI + '/testLibraryFiltersAndViewer',
+              UI + '/' + UI + '/testHiddenPreviewConsentEndsAtLock'}
+        if include_menu:
+            ui.update(UI + '/' + UI + '/' + name for name in (
+                'testCalculatorBasicAndScientificKeySizes',
+                'testCalculatorShortTapEvaluatesWhileHoldPreservesAnOrdinaryExpression',
+                'testWalkthroughCalculatorThemeEditingAndReturn'))
+        require(app <= expected(APP) and ui <= expected(UI), 'Missing gallery cases')
+        failed = []
+        try:
+            result = self.xcode('gallery', app)
+            self.record_extra('gallery', result, GALLERY_SCREENS)
+        except GROUP_ERRORS:
+            failed.append('gallery')
+        simctl('shutdown', self.device)
+        failed.extend(self.independent_ui(ui))
+        require(not failed and set(self.report['passed']) == app | ui, 'Gallery checks failed ' + ', '.join(failed))
+        verify_screens(OUT / 'screens', self.report)
+
+    def studio(self):
+        methods = {UI + '/' + UI + '/' + name for name in
+                   ('testStudioSizeThemesAndRelaunch', 'testStudioAccessibilityLayout',
+                    'testStudioIconSelectionAndRelaunch', 'testMediaWalkthrough',
+                    'testSettingsAndRecoveryMenusReturnWithoutChangingTheLibrary', 'testSettingsSearchAndReturnWalkthrough')}
+        require(methods <= expected(UI), 'Missing Appearance or Library walkthroughs')
+        failed = self.independent_ui(methods)
+        require(not failed and set(self.report['passed']) == methods, 'Studio checks failed ' + ', '.join(failed))
         verify_screens(OUT / 'screens', self.report)
 
     def sizing(self):
@@ -887,7 +929,7 @@ class Review:
         try:
             boot(self.device)
             self.xcode('build')
-            if self.phase in ('devices', 'designs', 'appearance', 'setup', 'walkthrough', 'sizing'):
+            if self.phase in ('devices', 'designs', 'appearance', 'setup', 'walkthrough', 'sizing', 'studio'):
                 simctl('shutdown', self.device)
             getattr(self, self.phase)()
             require(self.report['source'] == source_digest(), 'Source changed during native QA')
@@ -1018,7 +1060,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()

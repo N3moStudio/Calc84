@@ -43,6 +43,15 @@ class ReviewTests(unittest.TestCase):
             self.assertTrue(all(s.startswith(target + '/') and s.count('/') == 2 for s in methods))
             print(target, len(methods), 'methods', len({s.split('/')[1] for s in methods}), 'suites')
 
+    def test_gallery_capture_allowlist(self):
+        from review_native import LIBRARY_FILTERS, GALLERY_SCREENS, capture_geometry
+        self.assertIn(APP + '/LibraryGalleryTests/testLibraryGallery', expected(APP))
+        self.assertIn(UI + '/' + UI + '/testLibraryFiltersAndViewer', expected(UI))
+        self.assertEqual(set(GALLERY_SCREENS), {'gallery-bloom', 'gallery-afterhours', 'gallery-accessibility'})
+        self.assertEqual(len(set(LIBRARY_FILTERS)), 5)
+        fake = ' '.join('QA_SCREEN ' + label + ' 440 956 3' for label in LIBRARY_FILTERS + ['private', 'failure-screen'])
+        self.assertEqual(capture_geometry(fake), {k: [440, 956, 3] for k in LIBRARY_FILTERS})
+
     def test_xctest_results(self):
         log = "Test Case '-[Calc84UITests.Calc84UITests testReviewScreenshots]' passed (0.1 seconds)."
         self.assertEqual(passed_cases(log), {'Calc84UITests/testReviewScreenshots'})

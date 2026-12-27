@@ -11,7 +11,9 @@ final class Calc84UITests: XCTestCase {
         if device.orientation != .portrait { device.orientation = .portrait }
     }
     override func tearDownWithError() throws {
-        if !name.contains("testReviewScreenshots"), (testRun?.failureCount ?? 0) > 0 {
+        // These review journeys may fail while a setup credential is on screen.
+        if !name.contains("testReviewScreenshots"), !name.contains("testLibraryFiltersAndViewer"),
+           (testRun?.failureCount ?? 0) > 0 {
             capture("failure-screen")
             print("UI test failed. Keep the diagnostic screenshot local to this simulator.")
         }

@@ -6,9 +6,10 @@
 | Calculator → Settings → Appearance | Choose the same themes, interface size and icons as the unlocked library. No private controls or account details. |
 | Settings search | Backup Reminders and Backup Help open via Backups. Never Upload appears under Cloud Copies. Forgot Code leads to Privacy & Access. Recovery Guide is under About. |
 | Unlocked Library → Settings | Appearance first. Search matches only fixed destination names, theme names and related terms, including provider names and recovery actions. The existing Lock & Return action stays available. |
-| Appearance → Text & spacing | Seven levels saved in the app's personal.studio.interfaceSize.v1 key. Ultra compact is the initial value. Reset to Standard only changes size. |
-| Appearance → App Icon | Division is primary. Folded 84, Four Keys, C Equals, Twin Bars, Split 84 and Original 84 are alternate icons. Both the calculator and Library route use the system selection. |
+| Appearance → Text & spacing | Below a full-width sample, seven levels saved in the app's personal.studio.interfaceSize.v1 key. Ultra compact is the initial value. Reset to Standard only changes size. |
+| Appearance → App Icon | Open the icon picker from the live sample at the top of Appearance. Division is primary. Folded 84, Four Keys, C Equals, Twin Bars, Split 84 and Original 84 are alternate icons. Both the calculator and Library route use the system selection. |
 | Appearance → Theme | Keep all seven choices and add Sand, Alpine and Petal. Keep Bloom as default. Reset Appearance keeps its original theme-only behavior. |
+| Viewer → Show Details | Open the same Details sheet with the info button, the options menu or a swipe. Keep hidden content behind consent. |
 | Library → Hidden | Open the existing Hide Preview manager on Hidden in one tap. Visible lets you cover additional items. The grid stays covered and showing previews still needs confirmation. |
 | Settings → Hide Preview | Open the same manager on Visible. Keep the route in Privacy & Access. |
 | Settings → Photo Lock or Privacy & Access → Photo Lock | Select unlocked or locked items by month. Locking blocks deletion and both providers. Confirm before reapplying saved cloud settings. The same switch is in Details. |
@@ -16,7 +17,7 @@
 | Welcome → Start from Existing Backups | Clear Selection drops just the pending source. Keep queued files and their separate credentials. Require a new source key for a different file, including in Check a Backup. |
 | Backups → Import Backup | After import, View Library closes the sheet and selects Library, including from Transfer to iPhone. Close still returns one step. |
 | Library → Resume Backup | Offer the prepared encrypted export again only after authentication to the same library. Reuse the existing Files picker and cancellation. Disconnect Folder clears its connection status and preserves existing files and recovery checks. |
-| Library | Largest Items and Storage Optimizer stay connected to the vault and its busy state. |
+| Library | Choose All or tap the active Library tab again to clear the gallery filter. Returning from another tab keeps the filter. Sort order, Search and the Albums path stay independent. Largest Items and Storage Optimizer stay connected to the vault and its busy state. |
 | Help | About and its version. Done still dismisses. |
 
 ## Build 37

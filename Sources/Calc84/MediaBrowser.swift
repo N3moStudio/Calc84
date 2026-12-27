@@ -67,28 +67,7 @@ struct MediaBrowser: View {
                         }
                         .padding(.bottom, 12).allowsHitTesting(false).accessibilityHidden(true)
                     }
-                    Calc84GlassGroup { HStack {
-                        Button(action: dismissViewer) { viewerIcon("chevron.down") }
-                            .accessibilityLabel("Close")
-                            .accessibilityIdentifier("media.viewer.close")
-                        Spacer()
-                        Button { previews.clear(); vault.lock(); close() } label: { viewerIcon("lock.fill") }
-                            .accessibilityLabel("Lock & Return to Calculator")
-                        Menu {
-                            Button("Share", systemImage: "square.and.arrow.up") { sheet = .export(current) }
-                            Button(current.favorite == true ? "Remove from Favs" : "Add to Favs", systemImage: "heart") {
-                                vault.update(current, favorite: current.favorite != true)
-                            }.disabled(vault.busy)
-                            Button("Details", systemImage: "info.circle") { sheet = .details(current) }
-                            if allowsDeletion && current.deletedAt == nil {
-                                Divider()
-                                Button("Delete", systemImage: "trash", role: .destructive) {
-                                    deletion = LibraryDeletion(items: [current], generation: vault.generation, permanently: false)
-                                }.disabled(vault.busy || current.isDeletionProtected)
-                            }
-                        } label: { viewerIcon("ellipsis", rotation: .degrees(90)) }
-                            .accessibilityLabel("Snap Options")
-                    }.buttonStyle(MediaOverlayButtonStyle()) }.padding(.horizontal, 14).padding(.top, 6)
+                    viewerControls(for: current)
                 }
             }
         }
@@ -123,6 +102,42 @@ struct MediaBrowser: View {
             }
         }
     }
+
+    private func viewerControls(for item: VaultItem) -> some View {
+        Calc84GlassGroup {
+            HStack(spacing: 8) {
+                Button(action: dismissViewer) { viewerIcon("chevron.down") }
+                    .accessibilityLabel("Close")
+                    .accessibilityIdentifier("media.viewer.close")
+                Spacer(minLength: 0)
+                if item.isVideoPreview || UTType(item.contentType)?.conforms(to: .image) == true {
+                    Button { sheet = .details(item) } label: { viewerIcon("info.circle") }
+                        .accessibilityLabel("Show Details")
+                        .accessibilityIdentifier("media.viewer.details")
+                }
+                Button { previews.clear(); vault.lock(); close() } label: { viewerIcon("lock.fill") }
+                    .accessibilityLabel("Lock & Return to Calculator")
+                Menu {
+                    Button("Share", systemImage: "square.and.arrow.up") { sheet = .export(item) }
+                    Button(item.favorite == true ? "Remove from Favs" : "Add to Favs", systemImage: "heart") {
+                        vault.update(item, favorite: item.favorite != true)
+                    }.disabled(vault.busy)
+                    Button("Details", systemImage: "info.circle") { sheet = .details(item) }
+                    if allowsDeletion && item.deletedAt == nil {
+                        Divider()
+                        Button("Delete", systemImage: "trash", role: .destructive) {
+                            deletion = LibraryDeletion(items: [item], generation: vault.generation, permanently: false)
+                        }.disabled(vault.busy || item.isDeletionProtected)
+                    }
+                } label: { viewerIcon("ellipsis", rotation: .degrees(90)) }
+                    .accessibilityLabel("Snap Options")
+            }
+            .buttonStyle(MediaOverlayButtonStyle())
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
     private func viewerIcon(_ symbol: String, rotation: Angle = .zero) -> some View {
         Image(systemName: symbol).rotationEffect(rotation)
             .frame(width: 44, height: 44).contentShape(Rectangle())

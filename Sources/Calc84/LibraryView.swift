@@ -42,7 +42,11 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private var destinations: some View {
-        let selected = Binding(get: { navigation.selected }, set: { navigation.select($0) })
+        let selected = Binding(get: { navigation.selected }, set: { tab in
+            guard vault.unlocked else { return }
+            let selecting = selectingTabs.contains(navigation.selected)
+            navigation.select(tab, selecting: selecting)
+        })
         if #available(iOS 18.0, *) {
             TabView(selection: selected) {
                 Tab("Library", systemImage: LibraryTab.library.symbol, value: LibraryTab.library) { pane(.library) }
@@ -113,10 +117,13 @@ private struct LibraryPane: View {
     @AppStorage("libraryGlassTint") private var tintValue = GlassTint.plum.rawValue
     private var glassTint: GlassTint { .clear }
 
-    @State private var regularFilter = "All"
+    @State private var searchFilter = "All"
     private var filter: String {
-        get { pageTab == .albums ? navigation.albumPath.last ?? "All" : regularFilter }
-        nonmutating set { regularFilter = newValue }
+        switch pageTab {
+        case .library: navigation.libraryFilter
+        case .albums: navigation.albumPath.last ?? "All"
+        case .search: searchFilter
+        }
     }
     private var filteringUnfiledSnaps: Bool { filter == LibraryQuery.notInAnAlbum }
     @State private var search = ""
@@ -163,7 +170,7 @@ private struct LibraryPane: View {
         {
             guard sheet.wrappedValue, isActive, vault.unlocked, vault.generation == session else { return }
             sheet.wrappedValue = false
-            navigation.select(.library)
+            if navigation.selected != .library { navigation.select(.library) }
         }
     }
 
@@ -587,9 +594,9 @@ private struct LibraryPane: View {
             else if textSize.isAccessibilitySize { stackedFilters }
             else {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 8) {
                         snapCount.fixedSize(horizontal: true, vertical: false)
-                        Spacer(minLength: 0)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         filterButtons
                         hiddenShortcut
                         sortMenu
@@ -597,11 +604,11 @@ private struct LibraryPane: View {
                     stackedFilters
                 }
             }
-        }.padding(.horizontal, 14).padding(.bottom, 6)
+        }.padding(.horizontal, 16).padding(.bottom, 8)
     }
     private var stackedFilters: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 4) {
+            HStack(spacing: 8) {
                 snapCount
                 Spacer(minLength: 0)
                 hiddenShortcut
@@ -611,14 +618,16 @@ private struct LibraryPane: View {
                 filterButtons.fixedSize(horizontal: true, vertical: false)
             }.scrollIndicators(.visible)
                 .accessibilityLabel("Snap filters")
-                .accessibilityHint("Swipe horizontally for Photos, Videos and Favs.")
+                .accessibilityHint(pageTab == .library
+                    ? "Swipe horizontally for All, Photos, Videos and Favs."
+                    : "Swipe horizontally for Photos, Videos and Favs.")
         }
     }
     @ViewBuilder private var hiddenShortcut: some View {
         if pageTab == .library && !selecting {
             Button { managingHidden = true } label: {
                 Text("Hidden").font(.subheadline.weight(.semibold))
-                    .fixedSize().padding(.horizontal, 6).frame(minWidth: 44, minHeight: 44)
+                    .fixedSize().frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
             .foregroundStyle(Calc84Palette.color(.accent, theme: theme))
@@ -669,12 +678,24 @@ private struct LibraryPane: View {
     private var snapCount: some View {
         Group {
             if showingAlbums { countLabel.frame(maxWidth: .infinity, alignment: .leading) }
-            else { Button(action: resetFilter) { countLabel }.buttonStyle(.plain) }
+            else {
+                Button(action: resetFilter) {
+                    countLabel.frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Clears the current filter.")
+            }
         }.frame(minHeight: 44)
             .contextMenu { sortAndFilterOptions }
     }
     private func setFilter(_ value: String) {
-        filter = value
+        guard isActive, vault.unlocked, vault.generation == session, filter != value else { return }
+        switch pageTab {
+        case .library: navigation.libraryFilter = value
+        case .search: searchFilter = value
+        case .albums: return
+        }
         selection = []
     }
     private func resetFilter() {
@@ -688,21 +709,26 @@ private struct LibraryPane: View {
     @ViewBuilder private func filterLabel(_ value: String) -> some View {
         let text = value == "Favorites" ? "Favs" : value
         #if targetEnvironment(simulator) && CALC84_REVIEW_B
-        Image(systemName: value == "Photos" ? "photo" : value == "Videos" ? "video" : "heart")
-            .font(.body.weight(.medium)).dynamicTypeSize(.xSmall ... .xxxLarge)
-            .accessibilityLabel(text)
+        if value == "All" {
+            Text(text).font(.subheadline.weight(.semibold)).fixedSize()
+        } else {
+            Image(systemName: value == "Photos" ? "photo" : value == "Videos" ? "video" : "heart")
+                .font(.body.weight(.medium)).dynamicTypeSize(.xSmall ... .xxxLarge)
+                .accessibilityLabel(text)
+        }
         #else
-        Text(text).font(.subheadline.weight(filter == value ? .bold : .medium))
+        Text(text).font(.subheadline.weight(.semibold))
             .fixedSize(horizontal: true, vertical: true)
         #endif
     }
     private var filterButtons: some View {
-        HStack(spacing: 3) {
-            ForEach(["Photos", "Videos", "Favorites"], id: \.self) { value in
+        let values = pageTab == .library ? ["All", "Photos", "Videos", "Favorites"] : ["Photos", "Videos", "Favorites"]
+        return HStack(spacing: 8) {
+            ForEach(values, id: \.self) { value in
                 let selected = filter == value
                 Button { setFilter(selected ? "All" : value) } label: {
                     filterLabel(value)
-                        .padding(.horizontal, 7).padding(.vertical, 6)
+                        .padding(.horizontal, 4).frame(minWidth: 44, minHeight: 32)
                         .foregroundStyle(Calc84Palette.color(selected ? .onAccent : .text, theme: theme))
                         .background(selected ? Calc84Palette.color(.accent, theme: theme) : Color.clear, in: Capsule())
                         .frame(minWidth: 44, minHeight: 44)
@@ -710,7 +736,7 @@ private struct LibraryPane: View {
                 }
                 .buttonStyle(CalcKeyStyle())
                 .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityHint(selected ? Text("Show all snaps.") : Text("Filter the library."))
+                .accessibilityHint(value == "All" || selected ? Text("Show all snaps.") : Text("Filter the library."))
             }
         }
     }

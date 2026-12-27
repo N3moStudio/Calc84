@@ -124,29 +124,88 @@ struct AppearanceSettingsView: View {
         #if targetEnvironment(simulator) && CALC84_REVIEW_B
         return [GridItem(.flexible())]
         #else
-        return size.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 128), spacing: 12)]
+        return size >= .xxLarge ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 168), spacing: 8)]
         #endif
     }
     var body: some View {
-        ThemedList {
-            StudioSizeSection(surface: Calc84Palette.color(.surface, theme: selectedTheme),
-                              symbolColor: Calc84Palette.color(.secondary, theme: selectedTheme),
-                              valueColor: Calc84Palette.color(.muted, theme: selectedTheme))
-            Section { HomeIconLink() }
-            Section {
-                LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(Calc84Theme.allCases) { choice in
-                        SettingsThemeTile(theme: choice, selected: Calc84Theme(storedValue: theme) == choice) {
-                            theme = choice.rawValue
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                AppearanceSample(theme: selectedTheme)
+                StudioSizeSection(surface: Calc84Palette.color(.surface, theme: selectedTheme),
+                                  symbolColor: Calc84Palette.color(.secondary, theme: selectedTheme),
+                                  valueColor: Calc84Palette.color(.muted, theme: selectedTheme))
+                    .padding(.horizontal, 16)
+                VStack(alignment: .leading, spacing: 8) {
+                    StudioHeading("Theme").accessibilityAddTraits(.isHeader)
+                    LazyVGrid(columns: columns, spacing: 8) {
+                        ForEach(Calc84Theme.allCases) { choice in
+                            SettingsThemeTile(theme: choice, selected: selectedTheme == choice) {
+                                theme = choice.rawValue
+                            }
                         }
                     }
-                }.padding(.vertical, 8)
-            } header: { StudioHeading("Theme") }
-            Section {
-                Button("Reset Appearance") { theme = Calc84Theme.defaultStyle.rawValue }
-                    .buttonStyle(StudioAction(kind: .secondary, radius: CGFloat(selectedTheme.cornerRadius), compact: true, leading: true))
+                    Button("Reset Appearance") { theme = Calc84Theme.defaultStyle.rawValue }
+                        .buttonStyle(StudioAction(kind: .secondary, radius: 16, compact: true))
+                }
+                .padding(.horizontal, 16)
             }
-        }.navigationTitle("Appearance").navigationBarTitleDisplayMode(.inline)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, 24)
+        }
+        .background(Calc84Palette.color(.canvas, theme: selectedTheme))
+        .modifier(StudioPresentation())
+        .preferredColorScheme(selectedTheme.colorMode == "system" ? nil : selectedTheme.colorMode == "dark" ? .dark : .light)
+        .navigationTitle("Appearance").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Public preview shared with the Library. It never receives a calculation or a vault.
+private struct AppearanceSample: View {
+    let theme: Calc84Theme
+    @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.accessibilityReduceTransparency) private var solid
+    @Environment(\.colorSchemeContrast) private var contrast
+    @ScaledMetric(relativeTo: .largeTitle) private var resultSize: CGFloat = 56
+
+    var body: some View {
+        let accent = Calc84Palette.color(.accent, theme: theme)
+        let ink = Calc84Palette.color(.text, theme: theme)
+        let canvas = Calc84Palette.color(.canvas, theme: theme)
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(theme.title).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(Text("Current theme"))
+                    .accessibilityValue(Text(theme.title))
+                    .accessibilityIdentifier("appearance.currentTheme")
+                HomeIconLink()
+            }
+            Spacer(minLength: 0)
+            if !size.isAccessibilitySize {
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text(verbatim: "128 + 36").font(.headline.weight(.medium))
+                    Text(verbatim: "164")
+                        .font(.system(size: resultSize, weight: .regular, design: .rounded))
+                        .monospacedDigit()
+                }
+                .lineLimit(1).minimumScaleFactor(0.65)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Sample calculation")
+                .accessibilityValue("128 plus 36 equals 164")
+                .accessibilityIdentifier("appearance.sample")
+            }
+        }
+        .foregroundStyle(ink)
+        .padding(.horizontal, 24).padding(.vertical, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            canvas
+            if !solid && contrast != .increased {
+                RadialGradient(colors: [accent.opacity(0.23), accent.opacity(0.08), .clear],
+                               center: .topLeading, startRadius: 0, endRadius: 340)
+                LinearGradient(colors: [accent.opacity(0.12), .clear],
+                               startPoint: .topTrailing, endPoint: .bottomLeading)
+            }
+        }
     }
 }
 #endif

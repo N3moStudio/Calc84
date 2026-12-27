@@ -226,18 +226,18 @@ struct StudioSizeSection: View {
         .disabled(next == nil)
     }
     var body: some View {
-        Section {
+        VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 8) {
                 let header = type >= .xxLarge
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
                     : AnyLayout(HStackLayout(spacing: 8))
                 header {
-                    Text("Interface size")
+                    StudioHeading("Interface size").accessibilityAddTraits(.isHeader)
                     if type < .xxLarge { Spacer(minLength: 0) }
                     Text(scale.title).foregroundStyle(valueColor)
                         .accessibilityIdentifier("appearance.scaleTitle")
                 }
-                HStack(spacing: 4) {
+                HStack(spacing: 8) {
                     change(-1, icon: "textformat.size.smaller", title: "Decrease interface size")
                     Slider(value: selection, in: -2...4, step: 1) { Text("Interface size") }
                         .labelsHidden().frame(minHeight: 44)
@@ -254,20 +254,23 @@ struct StudioSizeSection: View {
                         .accessibilityIdentifier("appearance.interfaceScale")
                     change(1, icon: "textformat.size.larger", title: "Increase interface size")
                 }
-            }.padding(.vertical, 4)
+            }
             if scale != .standard {
+                Divider()
                 Button { raw = StudioSize.standard.rawValue } label: {
-                    HStack(spacing: 14) {
-                        StudioIcon(symbol: "arrow.counterclockwise", color: symbolColor)
-                        Text("Reset to Standard").multilineTextAlignment(.leading)
-                    }.studioIconRow()
+                    Label("Reset to Standard", systemImage: "arrow.counterclockwise")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(symbolColor)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(StudioAction(kind: .row))
+                .buttonStyle(StudioTileStyle())
                 .accessibilityIdentifier("appearance.resetScale")
             }
-        } header: { StudioHeading("Text & spacing") }
-        .listRowBackground(surface)
-        .listRowSeparatorTint(Color.primary.opacity(0.10))
+        }
+        .padding(16)
+        .background(surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 }
 #endif

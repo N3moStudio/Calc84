@@ -169,6 +169,9 @@ if not options.device_project:
     fixture.parent.mkdir()
     shutil.copyfile(root / 'Icons/Classic.png', fixture)
     spec['targets']['Calc84UITests']['sources'][-1]['path'] = str(fixture)
+    # Generated contact sheet used only by the disposable gallery test window.
+    spec['targets']['Calc84AppTests']['sources'].append({
+        'path': str(root / 'Tests/Fixtures/Scenery.jpg'), 'buildPhase': 'resources'})
     if options.variant == 'B':
         # Isolate the comparison style to simulator builds only.
         for name in ['Calc84', 'Calc84UITests']:

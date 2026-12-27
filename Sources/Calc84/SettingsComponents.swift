@@ -112,30 +112,27 @@ struct SettingsThemeTile: View {
             swatch
         }
         #else
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 4) {
-                Grid(horizontalSpacing: 3, verticalSpacing: 3) {
-                    ForEach(0..<3, id: \.self) { row in
-                        GridRow {
-                            ForEach(0..<4, id: \.self) { col in
-                                Circle()
-                                    .fill(col == 3 ? accent : ink.opacity(row == 0 ? 0.38 : 0.18))
-                                    .frame(width: 10, height: 10)
-                            }
-                        }
+        HStack(spacing: 8) {
+            if !size.isAccessibilitySize {
+                HStack(spacing: -8) {
+                    let colors = [ink, Calc84Palette.color(.secondary, theme: theme), accent]
+                    ForEach(colors.indices, id: \.self) { index in
+                        Circle().fill(colors[index]).frame(width: 20, height: 20)
+                            .overlay(Circle().strokeBorder(Calc84Palette.color(.canvas, theme: theme), lineWidth: 2))
                     }
-                }.accessibilityHidden(true)
-                Spacer(minLength: 0)
-                swatch
+                }
+                .accessibilityHidden(true)
             }
             Text(theme.title).font(.subheadline.weight(.semibold)).foregroundStyle(ink)
                 .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            swatch
         }
         #endif
     }
     var body: some View {
         Button(action: action) {
-            preview.padding(12).frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+            preview.padding(.horizontal, 12).padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
                 .background(Calc84Palette.color(.canvas, theme: theme), in: RoundedRectangle(cornerRadius: 16))
                 .overlay(RoundedRectangle(cornerRadius: 16)
                     .strokeBorder(accent.opacity(selected ? 1 : 0.25), lineWidth: selected ? 2 : 1))
