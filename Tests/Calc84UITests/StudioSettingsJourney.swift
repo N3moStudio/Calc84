@@ -20,7 +20,13 @@ extension Calc84UITests {
         // the expected label and its identifier together on each UI snapshot.
         let title = app.staticTexts.matching(NSPredicate(
             format: "identifier == %@ AND label == %@", "appearance.scaleTitle", name)).firstMatch
-        XCTAssertTrue(title.waitForExistence(timeout: 12), name, file: file, line: line)
+        if !title.waitForExistence(timeout: 12) {
+            let sizes = ["Ultra compact", "Extra compact", "Compact", "Small", "Standard", "Large", "Largest"]
+            let value = app.staticTexts["appearance.scaleTitle"].firstMatch
+            let stop = value.exists ? sizes.firstIndex(of: value.label) : nil
+            print("QA_SIZE expected=\(sizes.firstIndex(of: name) ?? -1) actual=\(stop ?? -1)")
+            XCTFail(name, file: file, line: line)
+        }
     }
 
     // Limit scroll distance so that a two-column row never passes the viewport in one step.

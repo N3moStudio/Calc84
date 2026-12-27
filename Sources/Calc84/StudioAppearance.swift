@@ -205,11 +205,29 @@ struct StudioSizeSection: View {
     var surface: Color
     var symbolColor: Color
     var valueColor: Color = .secondary
+    // Applying Dynamic Type while a finger is on the slider moves the
+    // track under it. Preview the stop locally and reflow on release.
+    @State private var dragSize: StudioSize?
     private var scale: StudioSize { .read(raw) }
+    private var displayedSize: StudioSize { dragSize ?? scale }
     private var selection: Binding<Double> {
-        Binding(get: { Double(scale.rawValue) }, set: { newValue in
-            if let value = StudioSize(rawValue: Int(newValue.rounded())) { raw = value.rawValue }
+        Binding(get: { Double(displayedSize.rawValue) }, set: { newValue in
+            guard let value = StudioSize(rawValue: Int(newValue.rounded())) else { return }
+            if dragSize != nil {
+                dragSize = value
+            } else {
+                // Adjustments made without a drag, including accessibility actions.
+                raw = value.rawValue
+            }
         })
+    }
+    private func editingChanged(_ editing: Bool) {
+        if editing {
+            dragSize = scale
+        } else if let choice = dragSize {
+            raw = choice.rawValue
+            dragSize = nil
+        }
     }
     private func change(_ step: Int, icon: String, title: LocalizedStringKey) -> some View {
         let next = scale.adjusted(by: step)
@@ -234,13 +252,14 @@ struct StudioSizeSection: View {
                 header {
                     StudioHeading("Interface size").accessibilityAddTraits(.isHeader)
                     if type < .xxLarge { Spacer(minLength: 0) }
-                    Text(scale.title).foregroundStyle(valueColor)
+                    Text(displayedSize.title).foregroundStyle(valueColor)
                         .accessibilityIdentifier("appearance.scaleTitle")
                 }
                 HStack(spacing: 8) {
                     change(-1, icon: "textformat.size.smaller", title: "Decrease interface size")
-                    Slider(value: selection, in: -2...4, step: 1) { Text("Interface size") }
-                        .labelsHidden().frame(minHeight: 44)
+                    Slider(value: selection, in: -2...4, step: 1, onEditingChanged: editingChanged)
+                        .accessibilityLabel("Interface size")
+                        .frame(minHeight: 44)
                         .background {
                             // Raise contrast under the translucent dark track.
                             // Keep the native thumb, stops, and interaction.
@@ -250,7 +269,7 @@ struct StudioSizeSection: View {
                                     .allowsHitTesting(false).accessibilityHidden(true)
                             }
                         }
-                        .accessibilityValue(Text("\(scale.title), \(scale.rawValue - StudioSize.ultraCompact.rawValue + 1) of \(StudioSize.allCases.count)"))
+                        .accessibilityValue(Text("\(displayedSize.title), \(displayedSize.rawValue - StudioSize.ultraCompact.rawValue + 1) of \(StudioSize.allCases.count)"))
                         .accessibilityIdentifier("appearance.interfaceScale")
                     change(1, icon: "textformat.size.larger", title: "Increase interface size")
                 }

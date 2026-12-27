@@ -281,6 +281,8 @@ class Review:
         for heights in re.findall(r'QA_STUDIO_TEXT Ultra=[0-9.]{1,9} Largest=[0-9.]{1,9}', log):
             self.report.setdefault('headingHeights', {})[name] = heights
             print(heights, flush=True)
+        for stop in re.findall(r'QA_SIZE expected=(?:-1|[0-6]) actual=(?:-1|[0-6])\b', log):
+            print(stop, flush=True)
         if motion:
             for control in ('Accessibility', 'Display & Text Size', 'Reduce Transparency'):
                 if 'QA_ACCESS ready ' + control in log:
