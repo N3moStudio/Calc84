@@ -227,10 +227,10 @@ extension Calc84UITests {
         tap("File Password")
         XCTAssertTrue(first.waitForExistence(timeout: 5))
         XCTAssertFalse(save.isEnabled)
-        // The blank chooser is the last allowed capture. No entered
-        // characters or file picker contents are ever exported.
+        // Keep every secure field out of captures, even when empty.
         XCTAssertTrue(second.exists && !app.keyboards.firstMatch.exists)
-        try captureCalculator("file-chooser")
+        XCTAssertTrue(first.isHittable && second.isHittable)
+        XCTAssertFalse(first.frame.intersects(second.frame))
         first.tap(); first.typeText("short")
         second.tap(); second.typeText("short")
         XCTAssertFalse(save.isEnabled)
@@ -257,20 +257,33 @@ extension Calc84UITests {
         confirm.tap()
         XCTAssertTrue(picker.waitForNonExistence(timeout: 30))
         let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Backup saved. Use Check a Backup with")).firstMatch
-        let verified = saved.waitForExistence(timeout: 30)
-        if !verified {
-            XCTAssertFalse(app.staticTexts["Files reported a save, but this copy still needs checking."].exists,
-                           "The provider reported a save but Calc84 could not verify the file.")
+        let requiresCheck = app.staticTexts["Files reported a save, but this copy still needs checking."].firstMatch
+        let cancelled = app.staticTexts["Save cancelled. No new backup was confirmed."].firstMatch
+        let outcome = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            saved.exists || requiresCheck.exists || cancelled.exists
+        }, object: nil)
+        let finished = XCTWaiter.wait(for: [outcome], timeout: 30)
+        print("QA_EXPORT verified=\(saved.exists) check=\(requiresCheck.exists) cancelled=\(cancelled.exists) locked=\(app.buttons["Equals"].firstMatch.exists && app.buttons["Equals"].firstMatch.isHittable)")
+        XCTAssertEqual(finished, .completed)
+        XCTAssertFalse(cancelled.exists)
+        XCTAssertNotEqual(saved.exists, requiresCheck.exists)
+        if requiresCheck.exists {
+            // A write-only provider response alone cannot pass. Require the
+            // warning, then reopen and authenticate the exact exported bytes.
+            let warning = NSPredicate(format: "label CONTAINS %@", "Use Check a Backup with this file’s password")
+            XCTAssertTrue(app.descendants(matching: .any).matching(warning).firstMatch.exists)
         }
-        XCTAssertTrue(verified)
         let selected = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Library-")).firstMatch
         tap("Check a Backup"); tap("Choose Backup File")
         selectSample("Library-", until: selected, atRoot: true)
         let verify = app.secureTextFields["Recovery key or file password"]
         XCTAssertTrue(verify.waitForExistence(timeout: 8))
-        verify.tap(); verify.typeText(sample)
+        verify.tap(); verify.typeText(sample + "\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 8))
         tap("Check Backup")
-        XCTAssertTrue(app.staticTexts["Recovery test passed"].waitForExistence(timeout: 30))
+        let proof = app.staticTexts["This file matches your latest Files export. Your library is unchanged."]
+        XCTAssertTrue(proof.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Recovery test passed")).firstMatch.exists)
         back()
         tap("Import Backup"); tap("Choose Backup Files")
         selectSample("Library-", until: selected, atRoot: true)

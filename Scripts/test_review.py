@@ -226,8 +226,8 @@ class ReviewTests(unittest.TestCase):
     def test_backup_captures_retain_only_approved_window_geometry(self):
         from review_native import BACKUP_ROUTE_SCREENS, capture_geometry, check_capture
         import struct
-        states = ['resume-backup', 'file-protection', 'file-chooser', *BACKUP_ROUTE_SCREENS]
-        log = '\n'.join('QA_SCREEN ' + state + ' 440 956 3' for state in states + ['unexpected', 'file-password', 'failure-screen'])
+        states = ['resume-backup', 'file-protection', *BACKUP_ROUTE_SCREENS]
+        log = '\n'.join('QA_SCREEN ' + state + ' 440 956 3' for state in states + ['unexpected', 'file-password', 'file-chooser', 'failure-screen'])
         display = capture_geometry(log)
         self.assertEqual(display, {state: [440, 956, 3] for state in states})
         header = b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' + struct.pack('>II', 1320, 2868)

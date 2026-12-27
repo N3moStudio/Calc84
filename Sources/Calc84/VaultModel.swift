@@ -76,6 +76,10 @@ final class VaultModel: ObservableObject {
     private var backupPreparation: Task<Void, Never>?
     private var backupVerification: Task<Void, Never>?
     private var backupCheck: Task<Bool, Never>?
+    // An export can be writable without allowing immediate read-back. Keep
+    // only the expected digest for an explicit check during this session.
+    // This never marks a destination as saved or replaces provider evidence.
+    private var lastFilesExportDigest: String?
     private var manualBackupTask: Task<Void, Never>?
     private var manualRun: ManualBackupRun?
     private var retainedBackup: OwnedBackupArchive?
@@ -329,6 +333,7 @@ final class VaultModel: ObservableObject {
             retainedBackup?.discard(); retainedBackup = nil
         }
         backupActivity = nil
+        lastFilesExportDigest = nil
         automaticBackupPending = false
         replacementTask?.cancel()
         setupTask?.cancel(); importTask?.cancel(); automaticBackupTask?.cancel(); automaticFolderWakeTask?.cancel()
@@ -369,6 +374,7 @@ final class VaultModel: ObservableObject {
         }
     }
     func changed() {
+        lastFilesExportDigest = nil
         if !UserDefaults.standard.bool(forKey: "libraryNeedsBackup") {
             UserDefaults.standard.set(true, forKey: "libraryNeedsBackup")
         }
@@ -1062,6 +1068,7 @@ final class VaultModel: ObservableObject {
     }
 
     private func offerArchive(_ archive: OwnedBackupArchive, token: UUID) -> PreparedBackup {
+        lastFilesExportDigest = nil
         let request = PreparedBackup(url: archive.url, digest: archive.digest, generation: generation,
                                      operationToken: token, archive: archive)
         let title = archive.usesFilePassword
@@ -1151,6 +1158,9 @@ final class VaultModel: ObservableObject {
         // Acquire provider access before returning to the picker callback.
         let selection = destination.map { BackupSelection($0) }
         let valid = request.generation == generation && unlocked
+        if valid, destination != nil {
+            lastFilesExportDigest = request.digest.map { String(format: "%02x", $0) }.joined()
+        }
         let run = valid && destination != nil ? beginManualBackup(token: request.operationToken) : nil
         backupVerification = Task {
             var succeeded = false
@@ -1242,9 +1252,13 @@ final class VaultModel: ObservableObject {
             guard ticket == generation else { return false }
             recordRecoveryTest(source: "Files", snapshot: url.lastPathComponent + " · SHA-256 " + digest, library: "Contained in the tested archive")
             recordRecoveryEvidence(source: "Files", snapshotID: digest, items: count)
-            status = verification.metadataRecovered
-                ? "\(count) items verified using the spare recovery catalog. Create a fresh backup to replace this damaged copy."
-                : "\(count) items verified. Your current library is unchanged."
+            if verification.metadataRecovered {
+                status = "\(count) items verified using the spare recovery catalog. Create a fresh backup to replace this damaged copy."
+            } else if digest == lastFilesExportDigest {
+                status = "This file matches your latest Files export. Your library is unchanged."
+            } else {
+                status = "\(count) items verified. Your current library is unchanged."
+            }
             finishBackupActivity(operationToken, title: status)
             return true
         } catch {

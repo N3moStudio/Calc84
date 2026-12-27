@@ -92,7 +92,7 @@ PALETTE = ['palette-' + name for name in
 PALETTE_TEST = UI + '/' + UI + '/testCompactPalettesAndSizing'
 BACKUP_ROUTE = 'testBackupQueueAndNestedImportsReturnToLibrary'
 PASSWORD_ROUTE = 'testFilePasswordExportCheckAndImport'
-PASSWORD_SCREENS = ['file-protection', 'file-chooser']
+PASSWORD_SCREENS = ['file-protection']
 BACKUP_ROUTE_SCREENS = ['overlap-review', 'overlap-complete', 'overlap-library']
 PRIVACY = {UI + '/' + UI + '/' + name for name in (
     'testDoubleEqualsBlocksAcrossLaunchAndNeverAuthenticates',
@@ -301,6 +301,7 @@ class Review:
                                   r'QA_ALBUM field=(?:true|false) hasText=(?:true|false) placeholder=(?:true|false)|'
                                   r'QA_DETAILS bar=\d{1,4} row=-?\d{1,4} ready=(?:true|false)|'
                                   r'QA_TAB line=\d{1,4} arrived=(?:true|false) library=(?:true|false) albums=(?:true|false) search=(?:true|false)|'
+                                  r'QA_EXPORT verified=(?:true|false) check=(?:true|false) cancelled=(?:true|false) locked=(?:true|false)|'
                                   r'QA_BOUNDS line=\d{1,4} x=-?\d{1,4} y=-?\d{1,4} w=\d{1,4} h=\d{1,4}|'
                                   r'QA_TARGET line=\d{1,4} exists=(?:true|false) enabled=(?:true|false) hit=(?:true|false)|'
                                   r'QA_FILTER selected=(?:true|false) all=(?:true|false) photos=(?:true|false) reset=(?:true|false)', log):
@@ -783,6 +784,9 @@ class Review:
         require(not failed and set(self.report['passed']) == app | ui, 'Failed checks ' + ', '.join(failed))
         verify_screens(OUT / 'screens', self.report)
 
+    def filecheck(self):
+        self.check_essentials(('PasswordBackupModelTests', 'BackupUpdateGuidanceTests'), (PASSWORD_ROUTE,))
+
     def filepass(self):
         self.check_essentials(('PasswordBackupModelTests', 'BackupUpdateGuidanceTests'),
                               (PASSWORD_ROUTE, 'testManualBackupAcrossBackground', BACKUP_ROUTE))
@@ -1162,7 +1166,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'organize', 'coverage', 'filepass', 'essentials', 'albums', 'locksettings', 'cloudmanager', 'sizeinput'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'organize', 'coverage', 'filepass', 'essentials', 'albums', 'locksettings', 'cloudmanager', 'sizeinput', 'filecheck'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()

@@ -22,7 +22,7 @@ final class PasswordBackupModelTests: XCTestCase {
         let root = try workingDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let defaults = UserDefaults.standard
-        let keys = ["lastRecoveryTest", "lastRecoveryTestIdentity", RecoveryEvidenceStore.key]
+        let keys = ["lastRecoveryTest", "lastRecoveryTestIdentity", RecoveryEvidenceStore.key, "libraryNeedsBackup"]
         let prior = keys.map { defaults.object(forKey: $0) }
         defer { for (key, value) in zip(keys, prior) { defaults.set(value, forKey: key) } }
 
@@ -72,6 +72,15 @@ final class PasswordBackupModelTests: XCTestCase {
         XCTAssertEqual(evidence.items, 1)
         XCTAssertEqual(try CloudBackup.hash(copy), digest)
         XCTAssertFalse(vault.status.contains(password))
+        XCTAssertTrue(vault.status.hasPrefix("This file matches your latest Files export."))
+        // Comparing an authenticated copy to the export is not proof the
+        // destination is external. It must not silently record a Files save.
+        XCTAssertEqual(defaults.string(forKey: "lastBackupDigest"), lastSave)
+        vault.changed()
+        let checkedAgain = await vault.verifyBackup(url: copy, recovery: password)
+        XCTAssertTrue(checkedAgain)
+        XCTAssertFalse(vault.status.contains("matches your latest Files export"))
+        XCTAssertEqual(defaults.string(forKey: "lastBackupDigest"), lastSave)
         let current = try await engine.identifier()
         let originalBytes = try await engine.contents(id: original.id)
         XCTAssertEqual(current, libraryID)
