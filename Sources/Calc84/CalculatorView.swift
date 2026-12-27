@@ -124,8 +124,10 @@ struct CalculatorView: View {
             }.foregroundStyle(ink)
                 .tint(ink)
                 .background { canvas.ignoresSafeArea() }
-                // Keep focus inside the menu without announcing an alert.
-                // Its backdrop intercepts taps without disabling key gestures.
+                // Group the entire calculator first. Hiding a transparent Group
+                // alone leaves individual keys in the accessibility hierarchy.
+                // Keep the overlay outside this group and its key gestures live.
+                .accessibilityElement(children: showingMode ? .ignore : .contain)
                 .accessibilityHidden(showingMode)
                 .overlayPreferenceValue(ModeAnchor.self) { anchor in
                     if showingMode, let anchor {
@@ -740,7 +742,7 @@ struct CalculatorView: View {
     }
 
     private func emergencyAction() {
-        guard EmergencyAccess.enabled, scenePhase == .active, !access else { return }
+        guard EmergencyAccess.enabled, scenePhase == .active, !access, !showingMode else { return }
         finishPair(discard: true)
         vault.toggleEmergencyBlock()
     }

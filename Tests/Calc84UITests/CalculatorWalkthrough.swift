@@ -111,6 +111,9 @@ extension Calc84UITests {
         try captureCalculator("walk-calculator-history")
         tap("Done")
         XCTAssertTrue(history.waitForNonExistence(timeout: 6))
+        let eight = app.buttons["8"].firstMatch
+        XCTAssertTrue(eight.isHittable)
+        let keyCenter = eight.frame
         tap("Calculator mode")
         let basic = app.buttons["Basic Calculator"].firstMatch
         XCTAssertTrue(basic.waitForExistence(timeout: 5))
@@ -118,10 +121,13 @@ extension Calc84UITests {
         XCTAssertTrue(app.buttons["Scientific Calculator"].isHittable)
         XCTAssertTrue(app.buttons["Use Radians"].isHittable)
         XCTAssertFalse(app.alerts.firstMatch.exists, "The mode menu must not present an alert")
-        XCTAssertFalse(app.buttons["Equals"].exists, "Focus must stay inside the menu")
-        XCTAssertTrue(app.buttons["Close calculator menu"].exists)
         try captureCalculator("walk-calculator-menu")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.36)).tap()
+        XCTAssertTrue(app.buttons["Close calculator menu"].exists)
+        XCTAssertTrue(app.buttons["Equals"].waitForNonExistence(timeout: 5), "Focus must stay inside the menu")
+        XCTAssertFalse(eight.exists)
+        // An outside tap on a known digit must dismiss the panel without typing.
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: keyCenter.midX - app.frame.minX, dy: keyCenter.midY - app.frame.minY)).tap()
         XCTAssertTrue(basic.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Equals"].isHittable)
         XCTAssertEqual(display.value as? String, "164")
