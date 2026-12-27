@@ -306,7 +306,7 @@ class Review:
                                   r'QA_TARGET line=\d{1,4} exists=(?:true|false) enabled=(?:true|false) hit=(?:true|false)|'
                                   r'QA_FILTER selected=(?:true|false) all=(?:true|false) photos=(?:true|false) reset=(?:true|false)', log):
             print(measure, flush=True)
-        for marker in ('QA_RETURN_LOCKED', 'QA_RETURN_REVIEW', 'QA_PICKER_LOCKED',
+        for marker in ('QA_EXPORT_NO_CALLBACK', 'QA_RETURN_LOCKED', 'QA_RETURN_REVIEW', 'QA_PICKER_LOCKED',
                        'QA_PICKER_NO_TILE', 'QA_PICKER_NOT_PRESENTED', 'QA_PICKER_REAUTH'):
             if marker in log:
                 print(marker, flush=True)
@@ -790,6 +790,10 @@ class Review:
         require(not failed and set(self.report['passed']) == app | ui, 'Failed checks ' + ', '.join(failed))
         verify_screens(OUT / 'screens', self.report)
 
+    def imports(self):
+        self.check_essentials(('PasswordBackupModelTests', 'BackupUpdateGuidanceTests'),
+                              (PASSWORD_ROUTE, 'testManualBackupAcrossBackground', 'testMediaWalkthrough'))
+
     def filecheck(self):
         self.check_essentials(('PasswordBackupModelTests', 'BackupUpdateGuidanceTests'),
                               (PASSWORD_ROUTE, 'testManualBackupAcrossBackground'))
@@ -1173,7 +1177,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'organize', 'coverage', 'filepass', 'essentials', 'albums', 'locksettings', 'cloudmanager', 'sizeinput', 'filecheck', 'lockalbums'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'organize', 'coverage', 'filepass', 'essentials', 'albums', 'locksettings', 'cloudmanager', 'sizeinput', 'filecheck', 'lockalbums', 'imports'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()

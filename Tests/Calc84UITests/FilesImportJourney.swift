@@ -260,15 +260,18 @@ extension Calc84UITests {
         let requiresCheck = app.staticTexts["Files reported a save, but this copy still needs checking."].firstMatch
         let cancelled = app.staticTexts["Save cancelled. No new backup was confirmed."].firstMatch
         let failed = app.staticTexts["Files couldn’t save the backup."].firstMatch
+        let dismissed = app.staticTexts["Save not confirmed. If you saved a file, use Check a Backup."].firstMatch
         let outcome = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            saved.exists || requiresCheck.exists || cancelled.exists || failed.exists
+            saved.exists || requiresCheck.exists || cancelled.exists || failed.exists || dismissed.exists
         }, object: nil)
         let finished = XCTWaiter.wait(for: [outcome], timeout: 30)
         print("QA_EXPORT verified=\(saved.exists) check=\(requiresCheck.exists) cancelled=\(cancelled.exists) locked=\(app.buttons["Equals"].firstMatch.exists && app.buttons["Equals"].firstMatch.isHittable)")
         XCTAssertEqual(finished, .completed)
         XCTAssertFalse(failed.exists)
         XCTAssertFalse(cancelled.exists)
-        XCTAssertNotEqual(saved.exists, requiresCheck.exists)
+        let missingCallback = dismissed.exists
+        if missingCallback { print("QA_EXPORT_NO_CALLBACK") }
+        XCTAssertEqual([saved, requiresCheck, dismissed].filter { $0.exists }.count, 1)
         if requiresCheck.exists {
             // A write-only provider response alone cannot pass. Require the
             // warning, then reopen and authenticate the exact exported bytes.
@@ -286,6 +289,8 @@ extension Calc84UITests {
         let proof = app.staticTexts["This file matches your latest Files export. Your library is unchanged."]
         XCTAssertTrue(proof.waitForExistence(timeout: 30))
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Recovery test passed")).firstMatch.exists)
+        // A file that opens cannot by itself prove the picker delivered its URL.
+        // Keep this outcome for a distinct assertion after import and relaunch.
         back()
         tap("Import Backup"); tap("Choose Backup Files")
         selectSample("Library-", until: selected, atRoot: true)
@@ -315,6 +320,7 @@ extension Calc84UITests {
         app.terminate(); app.launch()
         enter("963852"); holdEquals()
         XCTAssertTrue(app.buttons["2 Snaps"].waitForExistence(timeout: 15))
+        XCTAssertFalse(missingCallback, "Files closed after Save without delivering the export destination")
     }
 
     func testBackupQueueAndNestedImportsReturnToLibrary() throws {

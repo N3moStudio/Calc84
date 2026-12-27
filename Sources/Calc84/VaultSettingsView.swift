@@ -233,21 +233,27 @@ final class BackupSaveSession: NSObject, Identifiable, UIDocumentPickerDelegate 
         super.init()
     }
 
-    private func finish(_ destination: URL?, failed: Bool = false) {
+    private func finish(_ outcome: VaultModel.FilesOutcome) {
         guard let vault, vault.unlocked, request.generation == vault.generation,
               vault.pendingBackup?.id == id else { return }
         self.vault = nil
         // Take the security scope before returning from the actual callback.
-        vault.finishBackupExport(request, destination: destination, saveFailed: failed)
+        vault.finishBackupExport(request, outcome: outcome)
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        guard urls.count == 1 else { finish(nil, failed: true); return }
-        finish(urls[0])
+        guard urls.count == 1 else { finish(.failed); return }
+        finish(.picked(urls[0]))
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-        finish(nil)
+        finish(.cancelled)
+    }
+
+    // An interactive swipe can close Files without invoking the picker
+    // delegate. Retire only this request. A delivered result always wins.
+    func presentationEnded() {
+        finish(.dismissed)
     }
 }
 
@@ -315,7 +321,13 @@ struct BackupSettingsView: View {
             guard !Task.isCancelled else { return }
             presentReadyBackup()
         }
-        .sheet(item: $sheet) { session in
+        .sheet(item: $sheet, onDismiss: {
+            guard sheet == nil, let owner = activeExport else { return }
+            Task { @MainActor in
+                await Task.yield()
+                owner.presentationEnded()
+            }
+        }) { session in
             BackupSavePicker(session: session)
         }
         .onChange(of: vault.pendingBackup?.id) { _, next in

@@ -226,7 +226,7 @@ class ReviewTests(unittest.TestCase):
     def test_model_phases_keep_the_phone_booted_until_the_app_checks_finish(self):
         from unittest.mock import patch
         from review_native import Review
-        for phase in ('albums', 'lockalbums', 'cloudmanager', 'filecheck'):
+        for phase in ('albums', 'lockalbums', 'cloudmanager', 'filecheck', 'imports'):
             with self.subTest(phase=phase), tempfile.TemporaryDirectory() as tmp:
                 session = Review.__new__(Review)
                 session.device, session.phase = 'synthetic', phase

@@ -589,21 +589,30 @@ final class Calc84UITests: XCTestCase {
         }
     }
 
-    private func openPhotosFromLibrary(line: UInt = #line) {
-        tap("Add to Library", line: line)
-        let sheet = app.navigationBars["Add to Library"].firstMatch
-        let route = app.buttons["Photos & Videos"].firstMatch
-        XCTAssertTrue(sheet.waitForExistence(timeout: 5), line: line)
-        var last = CGRect.zero
-        let presented = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            guard route.exists, route.isEnabled, route.isHittable else { return false }
-            let frame = route.frame
-            defer { last = frame }
-            return !frame.isEmpty && frame == last && frame.midY > sheet.frame.maxY
-        }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [presented], timeout: 5), .completed, line: line)
-        route.tap()
-        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5), line: line)
+    private func openPhotosFromLibrary() {
+        tap("Add to Library")
+        // Resolve the actual row, as tap() does. A system image can add a
+        // second label and the sheet title need not be a navigation bar.
+        let routes = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Photos & Videos"))
+        XCTAssertTrue(routes.firstMatch.waitForExistence(timeout: 10))
+        let deadline = ProcessInfo.processInfo.systemUptime + 5
+        var previous = CGRect.zero
+        repeat {
+            let controls = routes.allElementsBoundByIndex.filter { $0.isHittable && $0.isEnabled }
+            if controls.count == 1, let route = controls.first {
+                let frame = route.frame
+                if !frame.isEmpty && frame == previous {
+                    route.tap()
+                    XCTAssertTrue(routes.firstMatch.waitForNonExistence(timeout: 5))
+                    return
+                }
+                previous = frame
+            } else {
+                previous = .zero
+            }
+            Thread.sleep(forTimeInterval: 0.15)
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        XCTFail("A single visible Photos route did not settle")
     }
 
     func importSeededPhoto() throws {

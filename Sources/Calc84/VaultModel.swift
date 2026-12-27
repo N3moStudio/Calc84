@@ -1152,15 +1152,32 @@ final class VaultModel: ObservableObject {
         }
     }
 
-    func finishBackupExport(_ request: PreparedBackup, destination url: URL?, saveFailed: Bool = false) {
+    enum FilesOutcome {
+        case picked(URL), cancelled, dismissed, failed
+    }
+
+    func finishBackupExport(_ request: PreparedBackup, destination: URL?) {
+        finishBackupExport(request, outcome: destination.map(FilesOutcome.picked) ?? .cancelled)
+    }
+
+    func finishBackupExport(_ request: PreparedBackup, outcome: FilesOutcome) {
         guard pendingBackup?.id == request.id else { return }
         pendingBackup = nil
-        let destination = saveFailed ? nil : url
+        let destination: URL?
+        switch outcome {
+        case .picked(let url): destination = url
+        case .cancelled, .dismissed, .failed: destination = nil
+        }
         // Acquire provider access before returning to the picker callback.
         let selection = destination.map { BackupSelection($0) }
         let valid = request.generation == generation && unlocked
-        if valid, destination != nil {
-            lastFilesExportDigest = request.digest.map { String(format: "%02x", $0) }.joined()
+        if valid {
+            switch outcome {
+            case .picked, .dismissed:
+                lastFilesExportDigest = request.digest.map { String(format: "%02x", $0) }.joined()
+            case .cancelled, .failed:
+                lastFilesExportDigest = nil
+            }
         }
         let run = valid && destination != nil ? beginManualBackup(token: request.operationToken) : nil
         backupVerification = Task {
@@ -1174,11 +1191,14 @@ final class VaultModel: ObservableObject {
             }
             guard valid else { return }
             guard let destination, let run else {
-                if saveFailed {
+                switch outcome {
+                case .failed, .picked:
                     finishBackupActivity(request.operationToken, title: "Files couldn’t save the backup.",
                         error: "No new backup was confirmed. Check the destination or try another folder.")
-                } else {
+                case .cancelled:
                     finishBackupActivity(request.operationToken, title: "Save cancelled. No new backup was confirmed.")
+                case .dismissed:
+                    finishBackupActivity(request.operationToken, title: "Save not confirmed. If you saved a file, use Check a Backup.")
                 }
                 return
             }

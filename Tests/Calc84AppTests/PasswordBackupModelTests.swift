@@ -56,6 +56,7 @@ final class PasswordBackupModelTests: XCTestCase {
         let picker = UIDocumentPickerViewController(forExporting: [request.url], asCopy: true)
         picker.delegate = owner
         owner.documentPicker(picker, didPickDocumentsAt: [copy])
+        owner.presentationEnded()
         owner.documentPickerWasCancelled(picker)
         try await drain(vault)
         XCTAssertNotNil(vault.backupActivity?.error)
@@ -121,6 +122,15 @@ final class PasswordBackupModelTests: XCTestCase {
         try await drain(vault)
         XCTAssertEqual(vault.backupActivity?.title, "Save cancelled. No new backup was confirmed.")
         XCTAssertNil(vault.backupActivity?.error)
+        let third = await vault.prepareBackupForFiles()
+        let dismissed = try XCTUnwrap(third)
+        let sheet = BackupSaveSession(request: dismissed, vault: vault)
+        sheet.presentationEnded()
+        sheet.documentPicker(picker, didPickDocumentsAt: [request.url])
+        try await drain(vault)
+        XCTAssertNil(vault.pendingBackup)
+        XCTAssertEqual(vault.backupActivity?.title, "Save not confirmed. If you saved a file, use Check a Backup.")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dismissed.url.path))
         XCTAssertEqual(UserDefaults.standard.string(forKey: "lastBackupDigest"), before)
     }
 
