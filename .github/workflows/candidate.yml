@@ -96,6 +96,19 @@ jobs:
           path: |
             .build/review/${{ matrix.phase }}.json
             .build/review/screens/*/review-*.png
+            !.build/review/screens/gallery/**
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 2
+
+      # Full resolution gallery and component captures together exceed
+      # the review workspace's per-download limit. Preserve their paths.
+      - name: Keep the media gallery separate
+        if: ${{ !cancelled() && matrix.phase == 'media' && hashFiles('.build/review/screens/gallery/review-*.png') != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Candidate-${{ github.run_id }}-${{ github.sha }}-gallery
+          path: .build/review/**/gallery/review-*.png
           if-no-files-found: error
           include-hidden-files: true
           retention-days: 2
