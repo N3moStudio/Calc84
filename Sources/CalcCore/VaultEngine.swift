@@ -88,7 +88,9 @@ public actor VaultEngine {
     public func export(to: URL, progress: @Sendable (BackupProgress) -> Void = { _ in }) throws {
         try repository.exportBackup(to: to, progress: progress)
     }
-    public func backupExport() throws -> VaultBackupExport { try repository.backupExport() }
+    public func backupExport(password: String? = nil) throws -> VaultBackupExport {
+        try repository.backupExport(password: password)
+    }
     public func cloudPreferences() throws -> CloudPreferences { try repository.cloudPreferences() }
     public func setCloudLock(ids: Set<UUID>, enabled: Bool) throws -> CloudPreferences {
         try repository.setCloudLock(ids: ids, enabled: enabled)

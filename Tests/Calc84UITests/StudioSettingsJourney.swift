@@ -64,6 +64,8 @@ extension Calc84UITests {
         XCTAssertTrue(icon.waitForExistence(timeout: 5))
         XCTAssertEqual(icon.label, "App Icon")
         XCTAssertTrue(icon.isHittable)
+        XCTAssertEqual(slider.label, "Interface size")
+        XCTAssertTrue(slider.isEnabled && slider.isHittable)
         XCTAssertGreaterThanOrEqual(icon.frame.height, 43.9)
         XCTAssertLessThanOrEqual(icon.frame.maxY, slider.frame.minY)
         XCTAssertFalse(minus.isEnabled)
@@ -103,8 +105,8 @@ extension Calc84UITests {
                 let frame = slider.frame
                 if !frame.isEmpty, previous == frame, slider.isHittable,
                    minus.isEnabled == (fraction > 0), plus.isEnabled {
-                    // Anchor the gesture to one window snapshot. Slider-relative
-                    // coordinates can move as the value changes Dynamic Type.
+                    // Drag continuously from the thumb to the physical edge.
+                    // Changing the stored size must only reflow on release.
                     let origin = app.coordinate(withNormalizedOffset: .zero)
                     let inset = min(19, frame.width / 2)
                     let x = frame.minX + inset + fraction * (frame.width - 2 * inset)
@@ -313,7 +315,7 @@ extension Calc84UITests {
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         field.tap()
         field.typeText("replace key")
-        let privacy = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Privacy & Access")).firstMatch
+        let privacy = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Code & Recovery")).firstMatch
         XCTAssertTrue(privacy.waitForExistence(timeout: 6))
         XCTAssertTrue(card.waitForNonExistence(timeout: 6))
         field.typeText(" qzx\n")

@@ -73,12 +73,12 @@ extension Calc84UITests {
         exporter.terminate()
     }
 
-    private func selectSample(_ name: String, until destination: XCUIElement, line: UInt = #line) {
-        openSampleDownloads(app)
+    private func selectSample(_ name: String, until destination: XCUIElement, atRoot: Bool = false, line: UInt = #line) {
+        if atRoot { openLocalRoot(app) } else { openSampleDownloads(app) }
         let cell = fileCell(name, in: app)
         XCTAssertTrue(cell.waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(cell.isEnabled)
-        capture("files-select-" + name)
+        if !atRoot { capture("files-select-" + name) }
         // Files can reflow as previews arrive. Let the named cell settle
         // clear of the navigation bar before selecting it.
         let picker = filesNavigation(app)
@@ -176,7 +176,7 @@ extension Calc84UITests {
         tap("Choose Backup Files")
         selectSample("Orchard-sample.calc84backup", until: app.staticTexts["Orchard-sample.calc84backup"])
         func authenticate() {
-            let key = app.secureTextFields["Backup recovery key"]
+            let key = app.secureTextFields["Backup key or file password"]
             key.tap(); key.typeText("orchard-rain-test-key")
             tap("Review Backup")
             XCTAssertTrue(app.staticTexts["Orchard-rain-47.txt"].waitForExistence(timeout: 30), app.debugDescription)
@@ -209,6 +209,87 @@ extension Calc84UITests {
         capture("files-relaunched-library")
     }
 
+    /// Use a fresh simulator and its local Files provider. The export is the
+    /// only Library- file at the root. Never capture the entered password.
+    func testFilePasswordExportCheckAndImport() throws {
+        openDisposableLibrary()
+        try importSeededPhoto()
+        tap("Keep Originals")
+        XCTAssertTrue(app.buttons["1 Snap"].waitForExistence(timeout: 10))
+        tap("Settings"); tap("Backups"); tap("Create Backup")
+        XCTAssertTrue(app.navigationBars["Create Backup"].waitForExistence(timeout: 8))
+        let save = app.buttons["backup.saveToFiles"]
+        let first = app.secureTextFields["backup.password"]
+        let second = app.secureTextFields["backup.repeatPassword"]
+        XCTAssertFalse(first.exists)
+        XCTAssertTrue(save.isEnabled)
+        try captureCalculator("file-protection")
+        tap("File Password")
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertFalse(save.isEnabled)
+        first.tap(); first.typeText("short")
+        second.tap(); second.typeText("short")
+        XCTAssertFalse(save.isEnabled)
+        tap("Recovery Key")
+        XCTAssertTrue(first.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(save.isEnabled)
+        tap("File Password")
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertFalse(save.isEnabled)
+        let sample = "violet meadow pond"
+        first.tap(); first.typeText(sample)
+        second.tap(); second.typeText(sample + "x")
+        XCTAssertFalse(save.isEnabled)
+        second.typeText(XCUIKeyboardKey.delete.rawValue + "\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(save.isEnabled && save.isHittable)
+        save.tap()
+        let picker = filesNavigation(app)
+        XCTAssertTrue(picker.waitForExistence(timeout: 60))
+        openLocalRoot(app)
+        let confirm = app.buttons["Save"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 10))
+        XCTAssertTrue(confirm.isHittable && confirm.isEnabled)
+        confirm.tap()
+        XCTAssertTrue(picker.waitForNonExistence(timeout: 30))
+        let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Backup saved. Use Check a Backup with")).firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 30))
+        let selected = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Library-")).firstMatch
+        tap("Check a Backup"); tap("Choose Backup File")
+        selectSample("Library-", until: selected, atRoot: true)
+        let verify = app.secureTextFields["Recovery key or file password"]
+        XCTAssertTrue(verify.waitForExistence(timeout: 8))
+        verify.tap(); verify.typeText(sample)
+        tap("Check Backup")
+        XCTAssertTrue(app.staticTexts["Recovery test passed"].waitForExistence(timeout: 30))
+        back()
+        tap("Import Backup"); tap("Choose Backup Files")
+        selectSample("Library-", until: selected, atRoot: true)
+        let key = app.secureTextFields["Backup key or file password"]
+        XCTAssertTrue(key.waitForExistence(timeout: 8))
+        key.tap(); key.typeText(sample)
+        tap("Review Backup")
+        let apply = app.buttons["backup.apply"]
+        XCTAssertTrue(apply.waitForExistence(timeout: 30))
+        XCTAssertFalse(apply.isEnabled)
+        let skip = app.switches["backup.skip"].firstMatch
+        XCTAssertEqual(skip.value as? String, "1")
+        (skip.switches.firstMatch.exists ? skip.switches.firstMatch : skip).tap()
+        let incoming = app.buttons.matching(NSPredicate(format: "value == %@", "Not selected")).firstMatch
+        XCTAssertTrue(incoming.waitForExistence(timeout: 8))
+        XCTAssertTrue(incoming.isEnabled && incoming.isHittable)
+        incoming.tap()
+        XCTAssertEqual(apply.label, "Import 1 item")
+        XCTAssertTrue(apply.isEnabled)
+        apply.tap()
+        XCTAssertTrue(app.buttons["View Library"].waitForExistence(timeout: 30))
+        tap("View Library")
+        XCTAssertTrue(app.buttons["2 Snaps"].waitForExistence(timeout: 10))
+        app.terminate(); app.launch()
+        enter("963852"); holdEquals()
+        XCTAssertTrue(app.buttons["2 Snaps"].waitForExistence(timeout: 15))
+    }
+
     func testBackupQueueAndNestedImportsReturnToLibrary() throws {
         saveSamples()
         app.launch()
@@ -218,7 +299,7 @@ extension Calc84UITests {
         let restore = app.switches["Start from Existing Backups"].firstMatch
         revealSetup(restore)
         (restore.switches.firstMatch.exists ? restore.switches.firstMatch : restore).tap()
-        let sourceKey = app.secureTextFields["Source recovery key or original password"]
+        let sourceKey = app.secureTextFields["Source recovery key or file password"]
         let add = app.buttons["Add Backup to Setup"]
         let clear = app.buttons["Clear Selection"]
         func choose(_ name: String) {
@@ -278,7 +359,7 @@ extension Calc84UITests {
             tap("Choose Backup Files")
             let archive = "\(sample)-sample.calc84backup"
             selectSample(archive, until: app.staticTexts[archive])
-            let key = app.secureTextFields["Backup recovery key"]
+            let key = app.secureTextFields["Backup key or file password"]
             key.tap()
             key.typeText("orchard-rain-test-key")
             tap("Review Backup")

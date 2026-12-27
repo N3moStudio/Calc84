@@ -38,6 +38,27 @@ enum StudioSize: Int, CaseIterable, Sendable {
         guard step == -1 || step == 1 else { return nil }
         return Self(rawValue: rawValue + step)
     }
+
+    // Persist the original -2...4 values. Use zero-based stops on the control
+    // so halfway positions round consistently on both sides of Compact.
+    var stop: Int { rawValue - Self.ultraCompact.rawValue }
+    var announcement: String { "\(title), \(stop + 1) of \(Self.allCases.count)" }
+
+    static func nearestStop(_ position: Float) -> Self {
+        guard position.isFinite else { return .ultraCompact }
+        let bounded = min(max(position, 0), Float(Self.largest.stop))
+        return read(Int(bounded.rounded()) + Self.ultraCompact.rawValue)
+    }
+
+    static func released(at x: CGFloat, travel: ClosedRange<CGFloat>, reversed: Bool, value: Float) -> Self {
+        // A finger can reach an edge before the last valueChanged callback.
+        // In the interior use UIKit's thumb value, preserving the grab offset.
+        if travel.lowerBound < travel.upperBound {
+            if x <= travel.lowerBound { return reversed ? .largest : .ultraCompact }
+            if x >= travel.upperBound { return reversed ? .ultraCompact : .largest }
+        }
+        return nearestStop(value)
+    }
 }
 
 // Each app supplies only fixed directory titles and synonyms. No personal contents are indexed.
@@ -52,6 +73,7 @@ struct StudioQuery {
 
 #if os(iOS)
 import SwiftUI
+import UIKit
 
 extension StudioSize {
     func relative(to original: DynamicTypeSize) -> DynamicTypeSize {
@@ -198,6 +220,105 @@ struct StudioAction: ButtonStyle {
     }
 }
 
+final class StudioSizeControl: UISlider {
+    var preview: ((StudioSize?) -> Void)?
+    var commit: ((StudioSize) -> Void)?
+    private var committed = StudioSize.ultraCompact
+    private var dragging = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        minimumValue = 0
+        maximumValue = Float(StudioSize.largest.stop)
+        isContinuous = true
+        accessibilityIdentifier = "appearance.interfaceScale"
+        accessibilityLabel = String(localized: "Interface size")
+        addTarget(self, action: #selector(moved), for: .valueChanged)
+        display(.ultraCompact)
+    }
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+    func display(_ size: StudioSize) {
+        guard !dragging else { return }
+        committed = size
+        setValue(Float(size.stop), animated: false)
+        accessibilityValue = size.announcement
+    }
+
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        dragging = true
+        guard super.beginTracking(touch, with: event) else {
+            dragging = false
+            return false
+        }
+        return true
+    }
+
+    @objc private func moved() {
+        let size = StudioSize.nearestStop(value)
+        if dragging {
+            accessibilityValue = size.announcement
+            preview?(size)
+        } else {
+            apply(size)
+        }
+    }
+
+    override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+        let x = touch?.location(in: self).x
+        super.endTracking(touch, with: event)
+        guard dragging else { return }
+        dragging = false
+        guard let x else { apply(.nearestStop(value)); return }
+        let track = trackRect(forBounds: bounds)
+        let start = thumbRect(forBounds: bounds, trackRect: track, value: minimumValue).midX
+        let end = thumbRect(forBounds: bounds, trackRect: track, value: maximumValue).midX
+        apply(.released(at: x, travel: min(start, end)...max(start, end),
+                        reversed: effectiveUserInterfaceLayoutDirection == .rightToLeft, value: value))
+    }
+
+    override func cancelTracking(with event: UIEvent?) {
+        super.cancelTracking(with: event)
+        guard dragging else { return }
+        dragging = false
+        display(committed)
+        preview?(nil)
+    }
+
+    private func apply(_ size: StudioSize) {
+        let changed = size != committed
+        display(size)
+        preview?(nil)
+        if changed { commit?(size) }
+    }
+
+    override func accessibilityIncrement() {
+        if isEnabled, !dragging, let next = committed.adjusted(by: 1) { apply(next) }
+    }
+    override func accessibilityDecrement() {
+        if isEnabled, !dragging, let next = committed.adjusted(by: -1) { apply(next) }
+    }
+}
+
+private struct StudioSizeSlider: UIViewRepresentable {
+    let size: StudioSize
+    let preview: (StudioSize?) -> Void
+    let commit: (StudioSize) -> Void
+
+    func makeUIView(context: Context) -> StudioSizeControl { StudioSizeControl(frame: .zero) }
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: StudioSizeControl, context: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite else { return nil }
+        return CGSize(width: width, height: max(44, uiView.intrinsicContentSize.height))
+    }
+    func updateUIView(_ control: StudioSizeControl, context: Context) {
+        control.preview = preview
+        control.commit = commit
+        control.isEnabled = context.environment.isEnabled
+        control.tintColor = Calc84Palette.ui(.accent, theme: context.environment.calc84Theme)
+        control.display(size)
+    }
+}
+
 struct StudioSizeSection: View {
     @AppStorage(StudioSize.preference, store: .standard) private var raw = StudioSize.ultraCompact.rawValue
     @Environment(\.dynamicTypeSize) private var type
@@ -210,25 +331,6 @@ struct StudioSizeSection: View {
     @State private var dragSize: StudioSize?
     private var scale: StudioSize { .read(raw) }
     private var displayedSize: StudioSize { dragSize ?? scale }
-    private var selection: Binding<Double> {
-        Binding(get: { Double(displayedSize.rawValue) }, set: { newValue in
-            guard let value = StudioSize(rawValue: Int(newValue.rounded())) else { return }
-            if dragSize != nil {
-                dragSize = value
-            } else {
-                // Adjustments made without a drag, including accessibility actions.
-                raw = value.rawValue
-            }
-        })
-    }
-    private func editingChanged(_ editing: Bool) {
-        if editing {
-            dragSize = scale
-        } else if let choice = dragSize {
-            raw = choice.rawValue
-            dragSize = nil
-        }
-    }
     private func change(_ step: Int, icon: String, title: LocalizedStringKey) -> some View {
         let next = scale.adjusted(by: step)
         return Button {
@@ -257,9 +359,8 @@ struct StudioSizeSection: View {
                 }
                 HStack(spacing: 8) {
                     change(-1, icon: "textformat.size.smaller", title: "Decrease interface size")
-                    Slider(value: selection, in: -2...4, step: 1, onEditingChanged: editingChanged)
-                        .accessibilityLabel("Interface size")
-                        .frame(minHeight: 44)
+                    StudioSizeSlider(size: scale, preview: { dragSize = $0 }, commit: { raw = $0.rawValue })
+                        .frame(maxWidth: .infinity, minHeight: 44)
                         .background {
                             // Raise contrast under the translucent dark track.
                             // Keep the native thumb, stops, and interaction.
@@ -269,8 +370,6 @@ struct StudioSizeSection: View {
                                     .allowsHitTesting(false).accessibilityHidden(true)
                             }
                         }
-                        .accessibilityValue(Text("\(displayedSize.title), \(displayedSize.rawValue - StudioSize.ultraCompact.rawValue + 1) of \(StudioSize.allCases.count)"))
-                        .accessibilityIdentifier("appearance.interfaceScale")
                     change(1, icon: "textformat.size.larger", title: "Increase interface size")
                 }
             }

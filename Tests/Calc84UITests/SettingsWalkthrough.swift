@@ -27,8 +27,8 @@ extension Calc84UITests {
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         XCTAssertTrue(card.isHittable)
         let originalAppearance = card.label
-        for (name, purpose) in [("Backups", "Files"), ("Cloud Copies", "MEGA or Koofr"),
-                                ("Privacy & Access", "emergency lock"), ("Hide Preview", "before viewing"),
+        for (name, purpose) in [("Backups", "Files"), ("Cloud Backups", "MEGA or Koofr"),
+                                ("Code & Recovery", "emergency lock"), ("Hide Preview", "before viewing"),
                                 ("Photo Lock", "Block deletion")] {
             let destination = row(name)
             XCTAssertTrue(destination.waitForExistence(timeout: 5), name)
@@ -36,7 +36,7 @@ extension Calc84UITests {
         }
         try captureCalculator("walkthrough-settings")
 
-        visit("Privacy & Access")
+        visit("Code & Recovery")
         XCTAssertTrue(emergency.waitForExistence(timeout: 8))
         XCTAssertEqual(emergency.value as? String, "0")
         XCTAssertFalse(app.switches["privacy.publicMath"].firstMatch.exists)
@@ -47,7 +47,7 @@ extension Calc84UITests {
             XCTAssertTrue(link.waitForExistence(timeout: 8))
             link.tap()
             XCTAssertTrue(app.staticTexts[emptyState].waitForExistence(timeout: 8))
-            returnTo("Privacy & Access")
+            returnTo("Code & Recovery")
         }
         returnTo("Settings")
 
@@ -60,7 +60,8 @@ extension Calc84UITests {
         reveal(row("About"))
         visit("About")
         let size = app.descendants(matching: .any).matching(identifier: "settings.librarySize").firstMatch
-        XCTAssertTrue(size.waitForExistence(timeout: 8))
+        XCTAssertFalse(size.exists)
+        XCTAssertFalse(app.staticTexts["Library size"].exists)
         XCTAssertTrue(row("Recovery guide").waitForExistence(timeout: 8))
         try captureCalculator("walkthrough-about")
         visit("Recovery guide", title: "Recovery Guide")
@@ -76,10 +77,17 @@ extension Calc84UITests {
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         XCTAssertTrue(card.waitForExistence(timeout: 8))
         field.tap()
+        field.typeText("ocr")
+        let indexing = app.buttons["settings.textSearch"]
+        XCTAssertTrue(indexing.waitForExistence(timeout: 6))
+        XCTAssertTrue(indexing.isHittable)
+        XCTAssertTrue(card.waitForNonExistence(timeout: 5))
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3))
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
         field.typeText("backup")
         let backups = row("Backups")
-        let cloud = row("Cloud Copies")
-        let privacy = row("Privacy & Access")
+        let cloud = row("Cloud Backups")
+        let privacy = row("Code & Recovery")
         XCTAssertTrue(card.waitForNonExistence(timeout: 5))
         XCTAssertTrue(backups.exists && cloud.exists)
         XCTAssertFalse(privacy.exists)
@@ -97,7 +105,7 @@ extension Calc84UITests {
         field.typeText("hide preview\n")
         XCTAssertTrue(backups.waitForNonExistence(timeout: 5))
         XCTAssertTrue(privacy.isHittable)
-        visit("Privacy & Access")
+        visit("Code & Recovery")
         XCTAssertTrue(app.buttons["privacy.hidePreview"].waitForExistence(timeout: 8))
         XCTAssertEqual(emergency.value as? String, "0")
         back()

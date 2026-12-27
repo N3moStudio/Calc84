@@ -4,8 +4,8 @@
 | Location | Behavior and owner |
 | --- | --- |
 | Calculator → Settings → Appearance | Choose the same themes, interface size and icons as the unlocked library. No private controls or account details. |
-| Settings search | Backup Reminders and Backup Help open via Backups. Never Upload appears under Cloud Copies. Forgot Code leads to Privacy & Access. Recovery Guide is under About. |
-| Unlocked Library → Settings | Appearance first, followed by Backup & restore, Privacy, Library and Help. Search matches only fixed destination names, theme names and related terms, including provider names and recovery actions. The existing Lock & Return action stays available. |
+| Settings search | Backup Reminders and Backup Help open via Backups. Never Upload appears under Cloud Backups. Forgot Code leads to Code & Recovery. Recovery Guide is under About. |
+| Unlocked Library → Settings | Appearance first, followed by Backup & restore, Privacy, Library and Help. Cloud Backups names MEGA and Koofr. Code & Recovery opens the calculator code, replacement key and emergency Double Equals. Photo Indexing opens directly and is searchable as OCR. Search matches only fixed destination names, theme names and related terms, including provider names and recovery actions. The existing Lock & Return action stays available. |
 | Appearance → Interface size | Seven levels saved in the app’s personal.studio.interfaceSize.v1 key. A drag previews the size name and applies the layout when released. Ultra compact is the initial value. Reset to Standard only changes size. |
 | Appearance → App Icon | The first row shows the selected icon and opens the icon picker. The arithmetic preview has been removed. Division is primary. Folded 84, Four Keys, C Equals, Twin Bars, Split 84 and Original 84 are alternate icons. Both the calculator and Library route use the system selection. |
 | Appearance → Theme | Keep all seven choices and add Sand, Alpine and Petal. Keep Bloom as default. Reset Appearance keeps its original theme-only behavior. |
@@ -14,20 +14,21 @@
 | Albums → Utilities | Expand or collapse the automatic groups. Only the expanded state is saved locally. Recently Deleted remains visible when Utilities is collapsed. |
 | Library → select snaps → Add to Album | Choose existing albums or type a new name. Expand Tags to add searchable words. Remove changes memberships or tags and leaves the originals in Library. Covered selections show no membership or tag summary. |
 | Library → Hidden | When the Library has hidden previews, open the existing Hide Preview manager on Hidden in one tap. Visible lets you cover additional items. The grid stays covered and showing previews still needs confirmation. |
-| Settings → Hide Preview | Open the same manager on Visible. Keep the route in Privacy & Access. |
-| Settings → Photo Lock or Privacy & Access → Photo Lock | Select unlocked or locked items by month. Locking blocks deletion and both providers. Confirm before reapplying saved cloud settings. The same switch is in Details. |
-| Backups and Privacy | Backups describes the Files archive. Cloud Copies names MEGA and Koofr. Privacy & Access describes code and key settings. The three destinations retain their pages and checks. Connecting a folder requires a separate backup action. Check a Backup verifies a chosen file before an update. |
+| Settings → Hide Preview | Open the same manager on Visible. Keep the route in Code & Recovery. |
+| Settings → Photo Lock or Code & Recovery → Photo Lock | Select unlocked or locked items by month. Locking blocks deletion and both providers. Confirm before reapplying saved cloud settings. The same switch is in Details. |
+| Backups and Privacy | Backups describes the Files archive. Cloud Backups names MEGA and Koofr. Code & Recovery describes code and key settings. The three destinations retain their pages and checks. Connecting a folder requires a separate backup action. Check a Backup verifies a chosen file before an update. |
 | Welcome → Start from Existing Backups | Clear Selection drops just the pending source. Keep queued files and their separate credentials. Require a new source key for a different file, including in Check a Backup. |
+| Backups → Create Backup | Recovery Key is selected by default. File Password uses an independent credential only for that encrypted Files export. Require an exact repeat and at least 14 characters. Never save it in the app. A forgotten password cannot be reset on an exported file. Cloud, connected folder, live key and calculator code stay unchanged. Check a Backup, Import Backup and fresh setup accept the credential for each source file. |
 | Backups → Import Backup | After import, View Library closes the sheet and selects Library, including from Transfer to iPhone. Close still returns one step. |
 | Library → Resume Backup | Offer the prepared encrypted export again only after authentication to the same library. Reuse the existing Files picker and cancellation. Disconnect Folder clears its connection status and preserves existing files and recovery checks. |
 | Library → Hold an item → Protect | Apply Hide Preview, Photo Lock or Cloud Lock to one or several items. Confirm before showing previews, unlocking or clearing both provider exclusions. The Files archive still contains the whole library. Share, Add to Album and Delete remain the three bottom actions. |
-| Library | The round + opens import. Outlined Photos, Videos and Favs match the earlier Library. While filtering, choose All or tap the active Library tab again to clear the filter. Returning from another tab keeps the filter. Sort order, Search and the Albums path stay independent. Largest Items and Storage Optimizer stay connected to the vault and its busy state. |
-| Help | Open How to Save a Backup, How to Import from Files, How Cloud Copies Work, Recovery Key and Restore after reinstalling directly. Backups → Backup Help links to the same guides. About retains its version, support, recovery guide, privacy and notices. |
-| About and Storage Optimizer → Library size | Count the encrypted files belonging to the library, including thumbnails, Live Photo motion and Recently Deleted. Hide resource limits, routine free capacity and provider forecasts. Retain import estimates, low-space warnings, capacity checks and errors. |
+| Library | The round + opens import. Outlined Photos, Videos and Favs match the earlier Library. While filtering, choose All or tap the active Library tab again to clear the filter. Returning from another tab keeps the filter. Sort order, Search and the Albums path stay independent. Library Tools groups Largest Items and Find Exact Copies, both connected to the vault and its busy state. |
+| Help | Backup Help groups the five guides. Matching guides open directly from Settings search. Backups → Backup Help links to the same guides. About retains its version, support, recovery guide, privacy and notices. |
+| Space checks | Omit storage totals, limits and estimates. Show an actionable warning only when space is insufficient. Keep all capacity checks, duplicate review and export safeguards. |
 
 ## Build 37
 
-- Privacy & Access → Replace Recovery Key requires the current personal calculator code and an external verified archive. Existing backups still use their original keys.
+- Code & Recovery → Replace Recovery Key requires the current personal calculator code and an external verified archive. Existing backups still use their original keys.
 - Backups → Import Backup keeps authenticated sources in one review until cancellation, import or lock. Exact matches share a row. The Library original always stays.
 - Library → import progress and per-item cloud activity respect current accounts, receipts and exclusions. Photo selection remains separate from backup review.
 
@@ -56,12 +57,12 @@ device before approving layout. Source checks alone do not verify those states.
 
 | Location | Added control | Behavior |
 | --- | --- | --- |
-| Settings | Storage Optimizer | Review library size, exact duplicates and potential savings. No automatic removal. |
+| Settings | Library Tools | Review large files and exact duplicates. No automatic removal. |
 | Backups | Transfer to iPhone | Send an encrypted portable archive with AirDrop. The recovery key travels separately. |
 | Backups → Backup Status | Backup health and Require Cloud Backup Before Deletion | Per-item coverage. The optional deletion check uses the local preference requireCloudCopyBeforePhotoDeletion and starts off. |
-| Cloud Copies → How Cloud Copies Work | Matching page titles and a separate explanation for each upload mode | Photo Lock and Never Upload continue to block new transfers. Saved remote copies remain in place. |
-| Cloud Copies → Approved account | Test Connection | Confirm the account before testing an isolated encrypted sample. |
-| Cloud Copies → Restore Items or Test Recovery | Choose Items to Restore | Authenticate a snapshot, then choose items or albums to import into the open library. |
+| Cloud Backups → How Cloud Backups Work | Matching page titles and a separate explanation for each upload mode | Photo Lock and Never Upload continue to block new transfers. Saved remote copies remain in place. |
+| Cloud Backups → Approved account | Test Connection | Confirm the account before testing an isolated encrypted sample. |
+| Cloud Backups → Restore Items or Test Recovery | Choose Items to Restore | Authenticate a snapshot, then choose items or albums to import into the open library. |
 
 Existing backup and recovery controls remain available. Gallery additions
 include date navigation, smart albums and capture metadata editing.
@@ -70,7 +71,7 @@ include date navigation, smart albums and capture metadata editing.
 
 The MEGA and Koofr detail pages add **Allow Backups**. Each approval belongs
 to a single sign-in and library in the existing device-only Keychain entry.
-Cloud Copies, provider details and Backup Status only offer upload actions
+Cloud Backups, provider details and Backup Status only offer upload actions
 for approved destinations. Existing selections, exclusions, recovery and
 disconnect remain available while uploads are paused.
 
@@ -85,11 +86,11 @@ selection count, above the export actions. No saved preferences or permissions c
 
 ## December 12 cloud destinations
 
-Cloud Copies and Cloud Recovery offer MEGA and Koofr. Each has its own Keychain
+Cloud Backups and Cloud Recovery offer MEGA and Koofr. Each has its own Keychain
 entry, receipt, manual selection, automatic policy and Never Upload list. Koofr
-starts empty. Cloud Copies and Cloud Recovery offer only those two sign-ins.
+starts empty. Cloud Backups and Cloud Recovery offer only those two sign-ins.
 The existing Connected Folder picker also
-opens from Cloud Copies, with explicit full-library coverage and remote sync limits.
+opens from Cloud Backups, with explicit full-library coverage and remote sync limits.
 Files credentials stay with the system file provider. The version label now scrolls with the setup form so it cannot cover the saved-key switch.
 
 ## December 3 setup validation and keyboard correction
@@ -174,7 +175,7 @@ All model/store names below remain the production implementations. “Unchanged�
 | Scientific buttons / degrees | Calculator Settings (medium sheet, expanding for Appearance) → Calculator | calculator.scientific and session-only degrees | The mode menu and switch share one preference. An unset preference opens Scientific. A saved Basic or Scientific selection takes precedence. Angles, history and working values are never restored from disk. |
 | Calculator mode menu/history/clear/evaluation/hold Equals | Calculator → anchored mode panel, Basic and Scientific with current selection and angle action | CalculatorView, Calculator, DeviceAccess/VaultCode | Outside settings adoption; half-second hold, evaluated-entry guard, throttling, history and lock preserved |
 | App name/icon/version | Calculator Settings/About → larger appearance card + About identity; calculator version retained below controls | AppBrand, bundled Calc84Icon | Branding and identity unchanged; no icon-switch or signing behavior added |
-| Backups / Cloud Copies / Privacy & Access | Settings → Library group | Existing NavigationLinks and environment objects | Native push/Back/edge-swipe; no nested stacks |
+| Backups / Cloud Backups / Code & Recovery | Settings → Library group | Existing NavigationLinks and environment objects | Native push/Back/edge-swipe; no nested stacks |
 | About/help | Settings → About in Help group | AboutView, AppBrand | Same help destinations and URLs |
 | Done | Settings/Calculator Settings toolbar → unchanged | Existing dismiss/Boolean closures | Dismisses original presentation; does not reconstruct settings state |
 | Lock & Return to Calculator | Settings → dedicated bottom row | `vault.lock(); dismiss()` | Clears private state and closes original sheet |
@@ -197,13 +198,13 @@ All model/store names below remain the production implementations. “Unchanged�
 | Recovery Key / Test a Backup & Key | Backup Center → Backup Help → Recovery Key | RecoveryKeyHelpView, RecoveryTestView | No viewable key introduced; old/new key semantics and test action preserved |
 | Restore after reinstalling | Backup Center → Backup Help → same instructions | Existing informational destination | All original recovery/update/key guidance retained |
 | Backup progress/errors | Backup Center and folder operation → visible status sections | vault.busy/status/message | Remains visible on overview and connected-folder page; existing settings alert and picker cancellation retained |
-| Change Calculator Code | Privacy & Access → same detail | ChangeCodeView drafts; `vault.changeCode`, DeviceAccess Keychain | Current/new/repeat fields, valid-code/busy gates, save, dismiss, secret cleanup unchanged |
-| Photo Indexing toggle / scan / pause / clear damaged index | Privacy & Access → same detail | `vault.textSearch`, encrypted PrivateSearchIndex, existing enabled preference | Original state/task owner, busy/power/unlocked gates, errors, post-import scheduling; no data sent to providers |
-| Private storage/export-location guidance | Privacy & Access → same grouped information | Existing static text | Keep actual privacy limitations |
-| Cloud Back Up Now / Pause / progress/error | Cloud Copies → unchanged | CloudBackupModel | Existing connection/busy gates, retries, pause and job ownership preserved |
-| MEGA / Koofr connection and saved status | Cloud Copies → same provider rows with shared row label | cloud.connected/receipts, CloudCredentials Keychain | Check approval for each account and library |
-| Allow cellular data | Cloud Copies → unchanged | cloudUseCellular, `cloud.connectionChanged()` | Immediate preference semantics and busy gate preserved |
-| Cloud “How it works” | Cloud Copies long footer → How Cloud Copies Work detail | Existing text | Full eligibility, foreground, retention, verification and free-space guidance retained |
+| Change Calculator Code | Code & Recovery → same detail | ChangeCodeView drafts; `vault.changeCode`, DeviceAccess Keychain | Current/new/repeat fields, valid-code/busy gates, save, dismiss, secret cleanup unchanged |
+| Photo Indexing toggle / scan / pause / clear damaged index | Code & Recovery → same detail | `vault.textSearch`, encrypted PrivateSearchIndex, existing enabled preference | Original state/task owner, busy/power/unlocked gates, errors, post-import scheduling; no data sent to providers |
+| Private storage/export-location guidance | Code & Recovery → same grouped information | Existing static text | Keep actual privacy limitations |
+| Cloud Back Up Now / Pause / progress/error | Cloud Backups → unchanged | CloudBackupModel | Existing connection/busy gates, retries, pause and job ownership preserved |
+| MEGA / Koofr connection and saved status | Cloud Backups → same provider rows with shared row label | cloud.connected/receipts, CloudCredentials Keychain | Check approval for each account and library |
+| Allow cellular data | Cloud Backups → unchanged | cloudUseCellular, `cloud.connectionChanged()` | Immediate preference semantics and busy gate preserved |
+| Cloud “How it works” | Cloud Backups long footer → How Cloud Backups Work detail | Existing text | Full eligibility, foreground, retention, verification and free-space guidance retained |
 | Provider sign-in | Provider detail → unchanged | Email/password/appKey/OTP drafts, CloudBackupModel/Keychain | MEGA app-key link and warning, secure fields, sign-in gates, secret cleanup, failures unchanged |
 | Provider backup / Recheck All / Test Recovery | Connected provider detail → unchanged | `cloud.backup`, CloudRestoreView | Provider-specific verification, busy gates, recovery key and test-only restrictions |
 | Provider disconnect | Provider detail → unchanged | `cloud.disconnect` | Destructive confirmation retained; existing remote objects untouched |
@@ -243,7 +244,7 @@ No setting/action moved or removed. Existing cloud connections and recovery copi
 
 ## Backup operation feedback (December 2026)
 
-- Backups keeps one short Files destination hint and an estimate; Space Details expands the working-space explanation. LiveContainer destination guidance lives in Backup Help.
+- Backups shows a warning when more space is required. LiveContainer destination guidance lives in Backup Help.
 - Backup Activity is scoped to the current backup operation. It reports checked items, archive payload bytes, digest bytes and destination readback, with Cancel Backup while work is active.
 - The model owns backup preparation. Help, Status and Done leave it running; a prepared archive is offered by the visible Backups page on return. Lock cancels the worker and keeps the operation gate held until cleanup ends.
 - Files cancellation never records backup success. A saved provider copy is marked verified only after readback; interrupted readback directs the person to Check a Backup.
@@ -253,5 +254,5 @@ No setting/action moved or removed. Existing cloud connections and recovery copi
 | Location | Owner and behavior |
 | --- | --- |
 | Details → Hide Preview | Optional encrypted item flag. Confirm before making a preview visible. Independent of Photo Lock. |
-| Privacy & Access → Hide Preview | Use the same month grid as Photo Lock for batch changes. Hidden media always has a synthetic cover outside the viewer. |
-| Setup and Privacy & Access → Double Equals | Local opt-in. An independent preference controls public display of completed math. Neither permission grants library access. |
+| Code & Recovery → Hide Preview | Use the same month grid as Photo Lock for batch changes. Hidden media always has a synthetic cover outside the viewer. |
+| Setup and Code & Recovery → Double Equals | Local opt-in. An independent preference controls public display of completed math. Neither permission grants library access. |

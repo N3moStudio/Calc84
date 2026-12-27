@@ -93,7 +93,7 @@ final class Calc84UITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Nothing Deleted"].waitForExistence(timeout: 10))
         libraryTabBar.buttons["Library"].tap()
         XCTAssertTrue(photo.waitForExistence(timeout: 10))
-        tap("Settings"); tap("Privacy & Access")
+        tap("Settings"); tap("Code & Recovery")
         let lockSettings = app.buttons["privacy.photoLock"]
         reveal(lockSettings); lockSettings.tap()
         XCTAssertTrue(app.navigationBars["Photo Lock"].waitForExistence(timeout: 10))
@@ -255,7 +255,7 @@ final class Calc84UITests: XCTestCase {
     }
 
     private func verifyPersonalCodeRequired() {
-        tap("Settings"); tap("Privacy & Access")
+        tap("Settings"); tap("Code & Recovery")
         XCTAssertFalse(app.switches["access.backup-code"].exists)
         tap("Change Calculator Code")
         XCTAssertTrue(app.secureTextFields["Current calculator code"].waitForExistence(timeout: 5))
@@ -509,6 +509,9 @@ final class Calc84UITests: XCTestCase {
         // Exercise the real scene and both presentation-dismissal callbacks. A
         // model-only lock test cannot catch a view accidentally locking twice.
         tap("Create Backup")
+        XCTAssertTrue(app.navigationBars["Create Backup"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.secureTextFields["backup.password"].exists)
+        tap("Save to Files")
         let save = app.buttons["Save"].firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 60), "Prepared archive must open the system Save picker")
         XCTAssertTrue(save.isHittable)
@@ -948,18 +951,17 @@ final class Calc84UITests: XCTestCase {
         libraryTab.tap(); tap("Settings")
         capture("04-settings")
         XCTAssertFalse(app.buttons["Storage"].exists)
-        tap("Largest Items")
+        tap("Library Tools"); tap("Largest Items")
         XCTAssertTrue(app.staticTexts["No Items"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Find Exact Duplicates"].exists)
         capture("largest-items-empty")
         back()
-        tap("Storage Optimizer")
         tap("Find Exact Copies")
         XCTAssertTrue(app.navigationBars["Exact Copies"].waitForExistence(timeout: 10))
         back(); back()
-        let privacy = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Privacy & Access")).firstMatch
+        let privacy = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Code & Recovery")).firstMatch
         if !privacy.isHittable { app.swipeDown() }
-        tap("Privacy & Access"); tap("Photo Indexing")
+        tap("Code & Recovery"); tap("Photo Indexing")
         let indexing = app.switches["Photo Indexing"]
         XCTAssertTrue(indexing.waitForExistence(timeout: 5))
         let indexingToggle = indexing.switches.firstMatch.exists ? indexing.switches.firstMatch : indexing
@@ -1030,7 +1032,7 @@ final class Calc84UITests: XCTestCase {
         XCTAssertTrue(app.buttons["Add to Library"].isHittable,
                       "Dismissing a system alert must restore usable library controls")
         capture("populated-library")
-        tap("Settings"); tap("Largest Items")
+        tap("Settings"); tap("Library Tools"); tap("Largest Items")
         let largestItem = app.switches.matching(NSPredicate(format: "identifier BEGINSWITH %@", "largest.select.")).firstMatch
         XCTAssertTrue(largestItem.waitForExistence(timeout: 10))
         let largestToggle = largestItem.switches.firstMatch.exists ? largestItem.switches.firstMatch : largestItem
@@ -1045,7 +1047,7 @@ final class Calc84UITests: XCTestCase {
         tap("Clear Selection")
         XCTAssertEqual(largestItem.value as? String, "0")
         capture("largest-items-populated")
-        back(); tap("Done")
+        back(); back(); tap("Done")
         XCTAssertTrue(app.buttons["1 Snap"].waitForExistence(timeout: 10))
         let importedPhoto = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Photo, ")).firstMatch
         XCTAssertTrue(importedPhoto.waitForExistence(timeout: 10))

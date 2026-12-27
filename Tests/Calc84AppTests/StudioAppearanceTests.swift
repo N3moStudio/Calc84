@@ -34,6 +34,59 @@ final class StudioAppearanceTests: XCTestCase {
         XCTAssertEqual(StudioSize.read(-99), .ultraCompact)
     }
 
+    func testSizeSliderReleaseUsesBothEndsAndSevenStops() {
+        let travel: ClosedRange<CGFloat> = 19...253
+        for (index, size) in StudioSize.allCases.enumerated() {
+            XCTAssertEqual(size.stop, index)
+            XCTAssertEqual(StudioSize.nearestStop(Float(index)), size)
+            XCTAssertEqual(StudioSize.released(at: 136, travel: travel, reversed: false, value: Float(index)), size)
+            XCTAssertEqual(StudioSize.released(at: 136, travel: travel, reversed: true, value: Float(index)), size)
+            if index < 6 {
+                XCTAssertEqual(StudioSize.nearestStop(Float(index) + 0.49), size)
+                XCTAssertEqual(StudioSize.nearestStop(Float(index) + 0.51), size.adjusted(by: 1))
+            }
+        }
+        // The physical edge must win even when the last value is one stop short.
+        for x: CGFloat in [-10, 1, 19] {
+            XCTAssertEqual(StudioSize.released(at: x, travel: travel, reversed: false, value: 1), .ultraCompact)
+            XCTAssertEqual(StudioSize.released(at: x, travel: travel, reversed: true, value: 5), .largest)
+        }
+        for x: CGFloat in [253, 271, 290] {
+            XCTAssertEqual(StudioSize.released(at: x, travel: travel, reversed: false, value: 5), .largest)
+            XCTAssertEqual(StudioSize.released(at: x, travel: travel, reversed: true, value: 1), .ultraCompact)
+        }
+        XCTAssertEqual(StudioSize.nearestStop(-1), .ultraCompact)
+        XCTAssertEqual(StudioSize.nearestStop(7), .largest)
+        XCTAssertEqual(StudioSize.nearestStop(.nan), .ultraCompact)
+    }
+
+    @MainActor
+    func testNativeSizeSliderAdjustsOneStepAndAnnouncesItsPosition() {
+        let slider = StudioSizeControl(frame: CGRect(x: 0, y: 0, width: 272, height: 44))
+        XCTAssertEqual(slider.accessibilityIdentifier, "appearance.interfaceScale")
+        XCTAssertEqual(slider.minimumValue, 0)
+        XCTAssertEqual(slider.maximumValue, 6)
+        var changes: [StudioSize] = []
+        slider.commit = { changes.append($0) }
+        slider.accessibilityDecrement()
+        XCTAssertTrue(changes.isEmpty)
+        for (index, size) in StudioSize.allCases.enumerated() {
+            XCTAssertEqual(slider.value, Float(index))
+            XCTAssertEqual(slider.accessibilityValue, "\(size.title), \(index + 1) of 7")
+            slider.accessibilityIncrement()
+        }
+        XCTAssertEqual(changes, Array(StudioSize.allCases.dropFirst()))
+        slider.accessibilityDecrement()
+        XCTAssertEqual(changes.last, .large)
+        slider.display(.small)
+        XCTAssertEqual(slider.value, 3)
+        XCTAssertEqual(changes.last, .large, "Updating the control from preferences must be silent")
+        slider.isEnabled = false
+        slider.accessibilityIncrement()
+        XCTAssertEqual(slider.value, 3)
+        XCTAssertEqual(changes.count, 7)
+    }
+
     func testInstalledIconCatalogAndPreviews() throws {
         XCTAssertEqual(HomeIcon.installed(nil), .division)
         XCTAssertEqual(HomeIcon.installed("unrecognized"), .division)
@@ -90,12 +143,12 @@ final class StudioAppearanceTests: XCTestCase {
             XCTAssertTrue(query.matchesBackups, text)
             XCTAssertFalse(query.matchesCloudCopies, text)
         }
-        for text in ["Library size", "Originals and resources", "Stored resources", "Support & source", "guide recovery",
+        for text in ["Support & source", "guide recovery",
                      "Privacy", "Third-party notices"] {
             XCTAssertTrue(StudioQuery(text).matchesAbout, text)
         }
         XCTAssertFalse(StudioQuery("recovery guide").matchesBackups)
-        for text in ["forgot code", "Forgot Your Calculator Code?", "replace key", "photo lock", "hide preview",
+        for text in ["Code & Recovery", "forgot code", "Forgot Your Calculator Code?", "replace key", "photo lock", "hide preview",
                      "Emergency access block", "Double Equals", "Show completed math publicly", "public math",
                      "Live Activity", "Lock Screen", "Dynamic Island", "Private storage"] {
             XCTAssertTrue(StudioQuery(text).matchesPrivacy, text)
@@ -108,8 +161,16 @@ final class StudioAppearanceTests: XCTestCase {
             XCTAssertTrue(StudioQuery(text).matchesCloudCopies, text)
         }
         XCTAssertTrue(StudioQuery("Lock & Return to Calculator").matchesCalculatorLock)
+        XCTAssertTrue(StudioQuery("File Password").matchesBackups)
+        XCTAssertTrue(StudioQuery("Cloud Backups").matchesCloudCopies)
+        XCTAssertTrue(StudioQuery("How Cloud Backups Work").matchesCloudCopies)
+        XCTAssertTrue(StudioQuery("Code & Recovery").matchesPrivacy)
+        XCTAssertTrue(StudioQuery("Library Tools").matchesStorageOptimizer)
         XCTAssertTrue(StudioQuery("Find Exact Copies").matchesStorageOptimizer)
-        XCTAssertTrue(StudioQuery("Library size").matchesStorageOptimizer)
+        for text in ["Library size", "Originals and resources", "Stored resources"] {
+            XCTAssertFalse(StudioQuery(text).matchesAbout)
+            XCTAssertFalse(StudioQuery(text).matchesStorageOptimizer)
+        }
         for guide in BackupGuide.allCases {
             XCTAssertTrue(guide.matches(StudioQuery("help")))
             XCTAssertTrue(guide.matches(StudioQuery(guide.rawValue)))

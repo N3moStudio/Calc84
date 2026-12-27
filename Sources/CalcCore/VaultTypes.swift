@@ -122,10 +122,22 @@ public enum VaultCode {
             (48...57).contains($0) || (65...70).contains($0)
         }
     }
-    public static func normalizeRecovery(_ text: String) -> String {
+    /// File passwords are used byte-for-byte. Exclude every value the existing
+    /// v2 reader would interpret as a formatted recovery key.
+    public static func validBackupPassword(_ password: String) -> Bool {
+        guard password.utf8.count <= 1024, password.count >= 14,
+              password.unicodeScalars.first?.properties.isWhitespace == false,
+              password.unicodeScalars.last?.properties.isWhitespace == false,
+              password.rangeOfCharacter(from: .newlines) == nil else { return false }
+        return compactRecovery(password) == nil
+    }
+    private static func compactRecovery(_ text: String) -> String? {
         let compact = text.filter { !$0.isWhitespace && $0 != "-" }
-        if compact.count == 64 && compact.allSatisfy(\.isHexDigit) { return compact.uppercased() }
-        return text // Existing 0.1 passwords must remain byte-for-byte compatible.
+        guard compact.count == 64 && compact.allSatisfy(\.isHexDigit) else { return nil }
+        return compact
+    }
+    public static func normalizeRecovery(_ text: String) -> String {
+        compactRecovery(text)?.uppercased() ?? text // Keep legacy passwords byte-for-byte compatible.
     }
     public static func verifier(_ code: String, salt: Data) throws -> Data {
         try VaultCrypto.derive(password: code, salt: salt, rounds: VaultCrypto.rounds).withUnsafeBytes { Data($0) }

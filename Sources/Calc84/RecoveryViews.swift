@@ -51,10 +51,10 @@ struct RecoveryTestView: View {
             BackupInputSection(input: backupInput, enabled: !vault.busy)
             SharedBackupSection(input: backupInput)
             Section {
-                Text("Use this backup’s recovery key or original password to check that your photos can be restored. This check needs temporary space and leaves your library unchanged.")
-                SecureField("Recovery key or original password", text: $secret.text,
+                Text("Check that this file opens with its recovery key or password. Nothing is added to your library.")
+                SecureField("Recovery key or file password", text: $secret.text,
                             prompt: Text("Key or password").foregroundColor(Calc84Palette.color(.muted, theme: theme)))
-                    .accessibilityLabel("Recovery key or original password")
+                    .accessibilityLabel("Recovery key or file password")
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .disabled(vault.busy || backupInput.working || backupInput.backup == nil)
                 Button("Check Backup") {

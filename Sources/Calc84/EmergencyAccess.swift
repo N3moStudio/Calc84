@@ -34,7 +34,7 @@ struct EmergencyAccessSection: View {
         } footer: {
             VStack(alignment: .leading, spacing: 8) {
                 Text("When Double Equals is on, two quick taps on = block access to your library, even after a restart. Pause, then tap = twice again to remove the block. You’ll still need your code.")
-                Text("Repeating = during math can trigger the block. You can turn off Double Equals in Privacy & Access.")
+                Text("Repeating = during math can trigger the block. You can turn off Double Equals in Code & Recovery.")
                 Text("A Live Activity can show Calc84 on the Lock Screen, Dynamic Island and paired displays. If you allow public math, others can see completed equations and answers.")
             }
             .font(.footnote)

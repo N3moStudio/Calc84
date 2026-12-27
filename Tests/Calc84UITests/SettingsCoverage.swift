@@ -18,8 +18,8 @@ extension Calc84UITests {
                 }
                 if name == "optimizer" || name == "about" {
                     let size = app.descendants(matching: .any).matching(identifier: "settings.librarySize").firstMatch
-                    XCTAssertTrue(size.waitForExistence(timeout: 10))
-                    XCTAssertTrue(size.label.hasPrefix("Library size") && size.frame.intersects(app.frame))
+                    XCTAssertFalse(size.exists)
+                    XCTAssertFalse(app.staticTexts["Library size"].exists)
                     XCTAssertFalse(app.staticTexts["Stored resources"].exists)
                     XCTAssertFalse(app.staticTexts["Originals and resources"].exists)
                     XCTAssertFalse(app.staticTexts["MEGA forecast"].exists)
@@ -41,7 +41,7 @@ extension Calc84UITests {
         visit("Recovery Key", capture: "key-guide"); back()
         visit("Restore after reinstalling", title: "Restore Your Library", capture: "restore-guide"); back()
         back(); back()
-        visit("Cloud Copies", capture: "copies")
+        visit("Cloud Backups", capture: "copies")
         for provider in ["MEGA","Koofr"] {
             let destination = app.buttons["cloud.service." + provider]
             reveal(destination)
@@ -50,14 +50,14 @@ extension Calc84UITests {
             XCTAssertTrue(app.textFields["Email"].exists)
             back()
         }
-        visit("How Cloud Copies Work", capture: "cloud-guide")
+        visit("How Cloud Backups Work", capture: "cloud-guide")
         for start in ["In Manual selection", "Automatic mode", "Photo Lock and Never Upload"] {
             let explanation = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch
             XCTAssertTrue(explanation.waitForExistence(timeout: 5))
         }
         back()
         back()
-        visit("Privacy & Access", capture: "access")
+        visit("Code & Recovery", capture: "access")
         visit("Photo Indexing", capture: "indexing"); back()
         visit("Replace Recovery Key", capture: "replace")
         let generate = app.buttons["replacement.generate"]
@@ -71,18 +71,22 @@ extension Calc84UITests {
         XCTAssertTrue(save.waitForNonExistence(timeout: 8))
         visit("Forgot Your Calculator Code?", title: "Recovery Key", capture: "code-guide")
         back(); back()
+        visit("Photo Indexing"); back()
+        visit("Library Tools", capture: "optimizer")
         visit("Largest Items", capture: "largest-items"); back()
-        visit("Storage Optimizer", capture: "optimizer"); back()
-        // Each guide also opens directly from the main Help section.
+        visit("Find Exact Copies", title: "Exact Copies"); back()
+        back()
+        visit("Backup Help")
         for (label, title) in [("How to Save a Backup", "How to Save a Backup"),
                                ("How to Import from Files", "Import from Files"),
-                               ("How Cloud Copies Work", "How Cloud Copies Work"),
+                               ("How Cloud Backups Work", "How Cloud Backups Work"),
                                ("Recovery Key", "Recovery Key"),
                                ("Restore after reinstalling", "Restore Your Library")] {
             visit(label, title: title)
             back()
-            XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 8))
+            XCTAssertTrue(app.navigationBars["Backup Help"].waitForExistence(timeout: 8))
         }
+        back()
         visit("About", capture: "about")
         visit("Recovery guide", title: "Recovery Guide", capture: "recovery-guide"); back()
         visit("Privacy", capture: "privacy-guide"); back()

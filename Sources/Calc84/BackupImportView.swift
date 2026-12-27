@@ -165,9 +165,9 @@ struct BackupImportView: View {
                     }
                     if !review.readyToImport {
                         Section {
-                            SecureField("Backup recovery key", text: $key,
+                            SecureField("Backup key or file password", text: $key,
                                         prompt: Text("Key or password").foregroundColor(Calc84Palette.color(.muted, theme: theme)))
-                                .accessibilityLabel("Backup recovery key")
+                                .accessibilityLabel("Backup key or file password")
                                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                                 .disabled(input.working || review.working || review.recoveryReport != nil || vault.busy)
                             Button("Review Backup") {
@@ -178,11 +178,11 @@ struct BackupImportView: View {
                                 Button("Recover Intact Files") {
                                     if let backup = input.backup { review.prepare(backup, key: key, recoverIntact: true); key = "" }
                                 }.disabled(input.backup == nil || key.isEmpty || input.working || review.working || vault.busy)
-                                Text("Re-enter this backup’s key to check for intact files. You’ll review what can be recovered before anything is added.")
+                                Text("Re-enter the key or password to check for intact files. You’ll review what can be recovered before anything is added.")
                                     .font(.footnote).fixedSize(horizontal: false, vertical: true)
                             }
-                        } header: { Text("Recovery Key") } footer: {
-                            Text("Use this backup’s recovery key or original password. Review the items before adding them. Your current library keeps its own key.")
+                        } header: { Text("Open this backup") } footer: {
+                            Text("Enter the recovery key or password used to create this file. Review the items before adding them.")
                         }
                     }
                     if let report = review.recoveryReport, !review.working {

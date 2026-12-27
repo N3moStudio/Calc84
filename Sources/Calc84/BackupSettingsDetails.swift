@@ -28,11 +28,11 @@ struct BackupUpdateGuidance: View {
             let current = !changed && vault.cloud.backupHealth(for: vault).currentFilesCopy
             switch BackupUpdateStep(currentFilesCopy: current, digest: digest, evidence: evidence) {
             case .create:
-                Text("**Before updating Calc84**, use Create Backup to save a copy in a separate Files folder outside the app. Then use Check a Backup with that file and its recovery key.")
+                Text("**Before updating**, save a backup outside Calc84. Use Check a Backup to make sure you can open it.")
             case .check:
-                Text("**Before updating Calc84**, use Check a Backup to test your latest Files copy with its recovery key.")
+                Text("**Before updating**, check the saved file with its key or password.")
             case .checked:
-                Text("Your latest Files backup passed a recovery check. **Before updating Calc84**, confirm you still have the file and its recovery key outside the app.")
+                Text("Your latest backup passed. Keep the file and its key or password in separate places.")
             }
         }
     }
@@ -196,7 +196,7 @@ struct BackupRemindersSettingsView: View {
 enum BackupGuide: String, CaseIterable {
     case save = "How to Save a Backup"
     case files = "How to Import from Files"
-    case cloud = "How Cloud Copies Work"
+    case cloud = "How Cloud Backups Work"
     case key = "Recovery Key"
     case restore = "Restore after reinstalling"
 
@@ -257,15 +257,16 @@ private struct SaveBackupGuide: View {
     var body: some View {
         ThemedList {
             Section("Save a copy") {
-                Text("In Backups, tap Create Backup. Save the encrypted file in a separate folder in Files. Connecting a folder is optional.")
+                Text("Tap Create Backup. Choose Recovery Key or set a File Password, then tap Save to Files. Pick a folder outside Calc84.")
+                Text("A file password only opens that file. If you forget it and can still open your library, make a new backup. Replacing the recovery key won’t change an old file.")
                 Text("In LiveContainer, choose a folder outside Calc84 and LiveContainer so the backup survives removal of the app or its container.")
             }
             Section("Before updating") {
-                Text("Save a fresh copy. Use Check a Backup with that file and its recovery key or original password. Keep the key and the backup in separate safe places.")
+                Text("Save a fresh copy. Use Check a Backup with that file and its recovery key or file password. Keep the key and the backup in separate safe places.")
                 Text("If you use a cloud folder, wait for your provider to finish uploading the file.")
             }
             Section("While the file is being prepared") {
-                Text("You can read Help or check Backup Status. Return to Backups to save the file. Tapping Cancel Backup or locking the library stops preparation.")
+                Text("You can read Help or check Backup Status. Return to Backups to save the file. Cancel Backup stops preparation. After a lock, sign in again to resume a ready file.")
                 Text("Calc84 needs temporary space on this phone. The folder you choose also needs room for the finished backup.")
             }
         }.navigationTitle("How to Save a Backup").navigationBarTitleDisplayMode(.inline)
@@ -278,7 +279,7 @@ private struct RestoreLibraryHelpView: View {
             Section("Restore your library") {
                 Text("1. Before deleting anything, save a backup outside the app and test that exact file. Wait for your Files provider to finish uploading.")
                 Text("2. On a fresh install, tap AC and hold Equals. Turn on Start from Existing Backups and tap Choose Backup File.")
-                Text("3. Select your file. Enter its recovery key or original password and tap Add Backup to Setup.")
+                Text("3. Select your file. Enter its recovery key or file password and tap Add Backup to Setup.")
                 Text("4. Save and confirm your new recovery key. Choose a calculator code and tap Create Library from Backups.")
                 Text("5. Check your photos, videos and dates. Reconnect your backup folder if you used one.")
             }

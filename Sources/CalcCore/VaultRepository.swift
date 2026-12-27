@@ -675,15 +675,23 @@ public final class VaultRepository {
 
     /// Capture authenticated metadata and read-only export authority without
     /// keeping this repository unlocked while the background worker runs.
-    public func backupExport() throws -> VaultBackupExport {
+    public func backupExport(password: String? = nil) throws -> VaultBackupExport {
         guard let header, let key, let manifest else { throw VaultError.locked }
+        try Task.checkCancellation()
+        if let password, !VaultCode.validBackupPassword(password) { throw VaultError.invalidPassword }
         let index = try Self.read(root.appendingPathComponent("index.enc"), limit: VaultLimits.manifestBytes)
         let committed = try Self.decodeManifest(index, header: header, key: key)
         guard committed.version == manifest.version, committed.items == manifest.items,
               committed.cloudPreferences == manifest.cloudPreferences,
               committed.albumPreferences == manifest.albumPreferences else { throw VaultError.changed }
         let resources = Dictionary(uniqueKeysWithValues: manifest.items.map { ($0.id, assetURL($0.id)) })
-        return VaultBackupExport(header: header, key: key, index: index, items: manifest.items, resources: resources)
+        let wrapper = try password.map { password in
+            let salt = VaultCrypto.random(32)
+            return (salt: salt, key: try VaultCrypto.derive(password: password, salt: salt, rounds: VaultCrypto.rounds))
+        }
+        try Task.checkCancellation()
+        return VaultBackupExport(header: header, key: key, index: index, items: manifest.items,
+                                 resources: resources, passwordWrapper: wrapper)
     }
 
     // Kept for interoperability fixtures; all app exports use the new container.
@@ -1217,7 +1225,7 @@ public final class VaultRepository {
         return Data(hash.finalize()).base64EncodedString()
     }
     private func assetURL(_ id: UUID) -> URL { root.appendingPathComponent(id.uuidString + ".enc") }
-    private static func context(_ header: VaultHeader, _ item: String) -> String { "Calc84/v\(header.version)/\(header.id.uuidString)/\(item)" }
+    static func context(_ header: VaultHeader, _ item: String) -> String { "Calc84/v\(header.version)/\(header.id.uuidString)/\(item)" }
     private func persist(_ next: VaultManifest, key: SymmetricKey, header: VaultHeader) throws {
         try LibraryOrganization.validate(next)
         let encoded = try JSONEncoder().encode(next)

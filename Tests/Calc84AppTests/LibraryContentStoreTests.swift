@@ -1,5 +1,6 @@
 import XCTest
 import Combine
+import UIKit
 import CalcCore
 @testable import Calc84
 
@@ -104,6 +105,67 @@ final class LibraryContentStoreTests: XCTestCase {
         query.unprotected = [b.id]
         store.update(items: items, query: query)
         XCTAssertEqual(store.visibleSelection(chosen), [b.id])
+    }
+
+    func testOnDevicePhotoTextSearchFindsSyntheticImageAndClearsOnHideAndLock() async throws {
+        @MainActor func png(_ words: String) -> Data {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            let size = CGSize(width: 1600, height: 480)
+            return UIGraphicsImageRenderer(size: size, format: format).pngData { context in
+                UIColor.white.setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+                let text = NSAttributedString(string: words, attributes: [
+                    .font: UIFont.systemFont(ofSize: 144, weight: .semibold), .foregroundColor: UIColor.black
+                ])
+                text.draw(at: CGPoint(x: (size.width - text.size().width) / 2, y: (size.height - text.size().height) / 2))
+            }
+        }
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let defaults = UserDefaults.standard
+        let keys = [LibraryTextSearch.enabledKey, "libraryNeedsBackup"]
+            + CloudProvider.backupProviders.map { "cloudReceipt." + $0.rawValue }
+        let prior = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, prior) { defaults.set(value, forKey: key) } }
+        let engine = VaultEngine(root: root)
+        _ = try await engine.create(password: VaultCode.generateRecovery())
+        let vault = VaultModel(engine: engine)
+        vault.unlocked = true
+        defer { if vault.unlocked { vault.lock() } }
+        let first = try await engine.add(data: png("Orchard Garden"), name: "01.png", contentType: "public.png")
+        let target = try XCTUnwrap(first.first?.id)
+        // Keep another indexed photo visible so lock must clear a nonempty index.
+        vault.items = try await engine.add(data: png("Mountain Lake"), name: "02.png", contentType: "public.png")
+        let control = try XCTUnwrap(vault.items.first { $0.id != target }?.id)
+        let index = vault.textSearch
+        let store = LibraryContentStore()
+        let query = LibraryQuery(filter: "All", search: "orchard", dateSource: .captured, newestFirst: true)
+        store.update(items: vault.items, query: query)
+        XCTAssertTrue(store.visible.isEmpty)
+
+        index.scan(vault: vault)
+        guard index.running else { return XCTFail("Photo indexing did not start") }
+        for _ in 0..<600 where index.running { try await Task.sleep(nanoseconds: 100_000_000) }
+        guard !index.running, index.error == nil else { return XCTFail("Photo indexing did not finish successfully") }
+        store.update(items: vault.items, query: query, recognizedText: index.index.entries)
+        XCTAssertTrue(store.visible.map(\.id) == [target], "Only the image containing the word should match")
+
+        guard await vault.setPreviewHidden([target], enabled: true) else { return XCTFail("Could not hide the photo") }
+        XCTAssertTrue(vault.items.contains { $0.id == target && $0.isPreviewHidden })
+        XCTAssertTrue(index.index.entries[target] == nil)
+        // The grid may receive the visibility change before its cached text updates.
+        store.update(items: vault.items, query: query)
+        XCTAssertTrue(store.visible.isEmpty)
+        store.update(items: vault.items, query: query, recognizedText: index.index.entries)
+        XCTAssertTrue(store.visible.isEmpty)
+        XCTAssertTrue(index.index.entries[control]?.isEmpty == false)
+        vault.lock()
+        XCTAssertTrue(index.index.entries.isEmpty)
+        XCTAssertFalse(index.index.enabled)
+        XCTAssertFalse(index.running)
     }
 
     func testUnreadablePhotosWaitForRetryWithoutBlockingNewImports() async throws {

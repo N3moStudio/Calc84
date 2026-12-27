@@ -1,0 +1,150 @@
+import XCTest
+import CalcCore
+@testable import Calc84
+
+@MainActor
+final class PasswordBackupModelTests: XCTestCase {
+    private func workingDirectory() throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return root
+    }
+
+    private func drain(_ vault: VaultModel) async throws {
+        for _ in 0..<400 {
+            if !vault.busy { return }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTFail("Backup did not release its operation gate")
+    }
+
+    func testPasswordFileChecksOnlyWithItsPasswordAndRecordsItsExactDigest() async throws {
+        let root = try workingDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let defaults = UserDefaults.standard
+        let keys = ["lastRecoveryTest", "lastRecoveryTestIdentity", RecoveryEvidenceStore.key]
+        let prior = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, prior) { defaults.set(value, forKey: key) } }
+
+        let recovery = VaultCode.generateRecovery()
+        let password = "sample file " + UUID().uuidString
+        let engine = VaultEngine(root: root.appendingPathComponent("library"))
+        _ = try await engine.create(password: recovery)
+        let libraryID = try await engine.identifier()
+        let bytes = Data("Synthetic document".utf8)
+        let vault = VaultModel(engine: engine, backupRuntime: { ForegroundBackupRuntime() })
+        vault.items = try await engine.add(data: bytes, name: "document.txt", contentType: "public.plain-text")
+        vault.unlocked = true
+        let original = try XCTUnwrap(vault.items.first)
+        let prepared = await vault.prepareBackupForFiles(password: password)
+        let request = try XCTUnwrap(prepared)
+        XCTAssertTrue(request.archive.usesFilePassword)
+        XCTAssertEqual(request.archive.libraryID, libraryID)
+        XCTAssertTrue(vault.busy)
+        XCTAssertFalse(request.url.path.contains(password))
+        XCTAssertFalse(try XCTUnwrap(vault.backupActivity).title.contains(password))
+        let copy = root.appendingPathComponent("copy.calc84backup")
+        try BackupCopy.copy(request.url, to: copy, expected: request.digest)
+        let digest = try CloudBackup.hash(copy)
+        // The external-provider boundary is real. This local test copy must
+        // never be accepted as a completed save in Files.
+        let lastSave = defaults.string(forKey: "lastBackupDigest")
+        vault.finishBackupExport(request, destination: copy)
+        try await drain(vault)
+        XCTAssertNotNil(vault.backupActivity?.error)
+        XCTAssertEqual(defaults.string(forKey: "lastBackupDigest"), lastSave)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copy.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: request.url.path))
+
+        let originalChecks = RecoveryEvidenceStore.load()
+        for wrong in ["", recovery, password + "-different"] {
+            let accepted = await vault.verifyBackup(url: copy, recovery: wrong)
+            XCTAssertFalse(accepted)
+            XCTAssertFalse(vault.busy)
+            XCTAssertFalse(try XCTUnwrap(vault.message).contains(password))
+            XCTAssertEqual(RecoveryEvidenceStore.load(), originalChecks)
+        }
+        let verified = await vault.verifyBackup(url: copy, recovery: password)
+        XCTAssertTrue(verified)
+        XCTAssertNil(vault.message)
+        let evidence = try XCTUnwrap(RecoveryEvidenceStore.load().last)
+        XCTAssertTrue(evidence.matchesFiles(digest: digest))
+        XCTAssertEqual(evidence.items, 1)
+        XCTAssertEqual(try CloudBackup.hash(copy), digest)
+        XCTAssertFalse(vault.status.contains(password))
+        let current = try await engine.identifier()
+        let originalBytes = try await engine.contents(id: original.id)
+        XCTAssertEqual(current, libraryID)
+        XCTAssertEqual(originalBytes, bytes)
+    }
+
+    func testInvalidPasswordNeverFallsBackAndNextDefaultUsesLibraryKey() async throws {
+        let root = try workingDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let recovery = VaultCode.generateRecovery()
+        let engine = VaultEngine(root: root.appendingPathComponent("library"))
+        _ = try await engine.create(password: recovery)
+        let vault = VaultModel(engine: engine, backupRuntime: { ForegroundBackupRuntime() })
+        vault.unlocked = true
+        for invalid in ["", "short", recovery, " leading spaces are invalid"] {
+            let prepared = await vault.prepareBackupForFiles(password: invalid)
+            XCTAssertNil(prepared)
+            XCTAssertNil(vault.pendingBackup)
+            XCTAssertFalse(vault.busy)
+            XCTAssertNotNil(vault.backupActivity?.error)
+        }
+        let password = "cancelled file " + UUID().uuidString
+        let first = await vault.prepareBackupForFiles(password: password)
+        let old = try XCTUnwrap(first)
+        vault.cancelBackup()
+        try await drain(vault)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.url.path))
+        let second = await vault.prepareBackupForFiles()
+        let ready = try XCTUnwrap(second)
+        XCTAssertFalse(ready.archive.usesFilePassword)
+        vault.finishBackupExport(old, destination: nil)
+        XCTAssertEqual(vault.pendingBackup?.id, ready.id)
+        let restored = VaultRepository(root: root.appendingPathComponent("ordinary"))
+        XCTAssertThrowsError(try restored.restore(from: ready.url, password: password))
+        try restored.restore(from: ready.url, password: recovery)
+        XCTAssertEqual(try restored.identifier(), ready.archive.libraryID)
+        vault.cancelBackup()
+        try await drain(vault)
+    }
+
+    func testPasswordFileResumesOnlyAfterReauthenticationOfItsLiveLibrary() async throws {
+        let root = try workingDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let engine = VaultEngine(root: root.appendingPathComponent("library"))
+        _ = try await engine.create(password: VaultCode.generateRecovery())
+        let credential = try await engine.credential()
+        let access = DeviceAccess(service: "test.password-backup." + UUID().uuidString)
+        let vault = VaultModel(engine: engine, deviceAccess: access, backupRuntime: { ForegroundBackupRuntime() })
+        vault.unlocked = true
+        let password = "resumed file " + UUID().uuidString
+        vault.startBackupForFiles(password: password)
+        for _ in 0..<400 where vault.pendingBackup == nil { try await Task.sleep(for: .milliseconds(25)) }
+        let old = try XCTUnwrap(vault.pendingBackup)
+        try await access.enroll(code: "876543", credential: credential)
+        vault.lock(forBackground: true)
+        XCTAssertNil(vault.pendingBackup)
+        XCTAssertFalse(vault.unlocked)
+        let entered = await vault.enter(code: "876543")
+        try await access.forget(for: credential.id)
+        XCTAssertTrue(entered)
+        let fresh = try XCTUnwrap(vault.pendingBackup)
+        XCTAssertNotEqual(old.id, fresh.id)
+        XCTAssertNotEqual(old.generation, fresh.generation)
+        XCTAssertEqual(fresh.digest, old.digest)
+        XCTAssertTrue(fresh.archive.usesFilePassword)
+        XCTAssertEqual(fresh.archive.libraryID, credential.id)
+        vault.finishBackupExport(old, destination: nil)
+        XCTAssertEqual(vault.pendingBackup?.id, fresh.id)
+        let restored = VaultRepository(root: root.appendingPathComponent("restored"))
+        try restored.restore(from: fresh.url, password: password)
+        XCTAssertNotEqual(try restored.identifier(), credential.id)
+        vault.cancelBackup()
+        try await drain(vault)
+        vault.lock()
+    }
+}

@@ -205,7 +205,7 @@ struct PrivateSearchSettings: View {
             Section {
                 Toggle("Photo Indexing", isOn: Binding(get: { search.index.enabled }, set: { search.setEnabled($0, vault: vault) }))
                     .disabled(vault.busy)
-                Text("Read words in photos and screenshots on this phone. The saved search index is encrypted and only available while your library is unlocked.")
+                Text("Find words in photos and screenshots from Search. Text stays encrypted on this phone.")
                     .font(.footnote).foregroundStyle(Calc84Palette.color(.muted))
             }
             Section {
@@ -221,7 +221,7 @@ struct PrivateSearchSettings: View {
                     if !search.index.enabled { Button("Clear Damaged Index") { search.setEnabled(false, vault: vault) }.disabled(vault.busy) }
                 }
             } footer: {
-                Text("Indexing stops when you leave the app, lock the library, enable Low Power Mode, or the phone gets hot. New photos are indexed automatically after imports finish. Recognition can miss text; try a shorter word. This local index is rebuilt after a restore and is never sent to any backup provider.")
+                Text("New photos are checked automatically while the library is open. Indexing pauses for Low Power Mode or heat. After a restore, Calc84 reads the photos again.")
             }
         }.navigationTitle("Photo Indexing").navigationBarTitleDisplayMode(.inline)
             .task { await search.load(vault: vault) }

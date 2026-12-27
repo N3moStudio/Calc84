@@ -106,7 +106,7 @@ private struct BackupHealthItems: View {
         ThemedList {
             if group != .protected {
                 Section {
-                    NavigationLink("Manage Cloud Copies") { CloudBackupView() }
+                    NavigationLink("Manage Cloud Backups") { CloudBackupView() }
                     if !cloud.backupConnections.isEmpty {
                         Button("Back Up Now") { cloud.backup(vault: vault) }.disabled(vault.busy)
                     }

@@ -9,24 +9,43 @@ import Crypto
 /// mutation or unlock API. The worker releases this value (including its key)
 /// before offering the completed, encrypted archive to the UI.
 public struct VaultBackupExport: Sendable {
+    /// The live library that owns this operation, even for an independent archive.
     public let libraryID: UUID
     private let header: VaultHeader
     private let key: SymmetricKey
     private let index: Data
     private let items: [VaultItem]
     private let resources: [UUID: URL]
+    private let passwordWrapper: (salt: Data, key: SymmetricKey)?
 
-    init(header: VaultHeader, key: SymmetricKey, index: Data, items: [VaultItem], resources: [UUID: URL]) {
+    init(header: VaultHeader, key: SymmetricKey, index: Data, items: [VaultItem], resources: [UUID: URL],
+         passwordWrapper: (salt: Data, key: SymmetricKey)? = nil) {
         libraryID = header.id
         self.header = header; self.key = key; self.index = index
         self.items = items; self.resources = resources
+        self.passwordWrapper = passwordWrapper
     }
 
-    /// Copy encrypted resources into an operation-owned snapshot before checking
+    /// Only the fresh file key is wrapped by a custom password. Re-seal the
+    /// authenticated manifest bytes intact, including legacy metadata.
+    private func archiveIdentity() throws -> (header: VaultHeader, key: SymmetricKey, index: Data) {
+        guard let wrapper = passwordWrapper else { return (header, key, index) }
+        var archive = VaultHeader(version: 2, id: UUID(), salt: wrapper.salt, rounds: VaultCrypto.rounds)
+        let fileKey = SymmetricKey(data: VaultCrypto.random(32))
+        archive.wrappedKey = try VaultCrypto.seal(fileKey.withUnsafeBytes { Data($0) }, key: wrapper.key,
+            context: VaultRepository.context(archive, "key"))
+        try archive.validate()
+        let manifest = try VaultCrypto.open(index, key: key, context: VaultRepository.context(header, "manifest"))
+        let sealed = try VaultCrypto.seal(manifest, key: fileKey, context: VaultRepository.context(archive, "manifest"))
+        return (archive, fileKey, sealed)
+    }
+
+    /// Stage encrypted resources into an operation-owned snapshot before checking
     /// and assembling it. Source removal or damage fails closed; originals are
     /// never changed. Callers retain their mutation gate through this operation.
     public func write(to destination: URL, progress: @Sendable (BackupProgress) -> Void = { _ in }) throws {
         try Task.checkCancellation()
+        let archive = try archiveIdentity()
         let fm = FileManager.default
         let stage = destination.deletingLastPathComponent().appendingPathComponent("snapshot-" + UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: stage, withIntermediateDirectories: false)
@@ -44,20 +63,42 @@ public struct VaultBackupExport: Sendable {
             try Task.checkCancellation()
             guard let source = resources[item.id] else { throw VaultError.invalidBackup }
             let target = stage.appendingPathComponent(item.id.uuidString)
-            try Self.copyCiphertext(source, to: target) { count in
-                progress(.init(stage: .copyingSnapshot, completed: copied + count, total: total))
+            if passwordWrapper != nil {
+                try reencrypt(item, source: source, to: target, fileHeader: archive.header, fileKey: archive.key)
+            } else {
+                try Self.copyCiphertext(source, to: target) { count in
+                    progress(.init(stage: .copyingSnapshot, completed: copied + count, total: total))
+                }
             }
             copied += Int64(try target.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+            if passwordWrapper != nil { progress(.init(stage: .copyingSnapshot, completed: copied, total: total)) }
             snapshot[item.id] = target
         }
         for (offset, item) in items.enumerated() {
             try Task.checkCancellation()
-            try VaultRepository.authenticateResource(item, at: snapshot[item.id]!, key: key, header: header)
+            try VaultRepository.authenticateResource(item, at: snapshot[item.id]!, key: archive.key, header: archive.header)
             progress(.init(stage: .checkingItems, completed: Int64(offset + 1), total: Int64(items.count)))
         }
-        let prepared = try Calc84BackupArchive.prepare(header: JSONEncoder().encode(header), index: index,
-            resources: snapshot, orderedIDs: items.map(\.id), key: key, progress: progress)
+        let prepared = try Calc84BackupArchive.prepare(header: JSONEncoder().encode(archive.header), index: archive.index,
+            resources: snapshot, orderedIDs: items.map(\.id), key: archive.key, progress: progress)
         try Calc84BackupArchive.write(prepared, sources: snapshot, to: destination, progress: progress)
+    }
+
+    private func reencrypt(_ item: VaultItem, source: URL, to destination: URL,
+                           fileHeader: VaultHeader, fileKey: SymmetricKey) throws {
+        let oldContext = VaultRepository.context(header, item.id.uuidString)
+        let newContext = VaultRepository.context(fileHeader, item.id.uuidString)
+        if item.storageVersion == 2 {
+            try VaultStream.reencrypt(source, to: destination, size: item.byteCount, sourceKey: key,
+                                      sourceContext: oldContext, key: fileKey, context: newContext)
+        } else {
+            // Legacy single-record resources stay in their original bounded format.
+            let sealed = try VaultRepository.read(source, limit: VaultLimits.memoryBytes + 28)
+            let data = try VaultCrypto.open(sealed, key: key, context: oldContext)
+            guard data.count == item.byteCount else { throw VaultError.invalidBackup }
+            try Task.checkCancellation()
+            try VaultRepository.write(VaultCrypto.seal(data, key: fileKey, context: newContext), to: destination)
+        }
     }
 
     private static func copyCiphertext(_ source: URL, to destination: URL, progress: (Int64) -> Void) throws {

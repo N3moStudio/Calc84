@@ -71,7 +71,7 @@ private struct AccessView: View {
                     Image(systemName: "lock.square.stack").font(.system(size: 40, weight: .medium))
                         .foregroundStyle(CalcTheme.accent).accessibilityHidden(true)
                     Text(creating ? "A space of your own." : "Recover access.").font(.largeTitle.bold())
-                    Text(creating ? "Your calculator code opens this library. To restore it on another phone, you need a backup and its recovery key."
+                    Text(creating ? "Your calculator code opens this library. To restore it on another phone, you need a backup and its key or password."
                          : "Enter your recovery key or original password to set a new calculator code and keep your photos.")
                         .foregroundStyle(Calc84Palette.color(.muted))
                 }.padding(.vertical, 12)
@@ -96,7 +96,7 @@ private struct AccessView: View {
                 BackupInputSection(input: backupInput, enabled: !vault.busy)
                 if let backup = backupInput.backup {
                     Section {
-                        SecureField("Source recovery key or original password", text: $sourceKey.text)
+                        SecureField("Source recovery key or file password", text: $sourceKey.text)
                             .focused($focusedField, equals: .sourceRecovery)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                         Button("Add Backup to Setup") {
@@ -105,8 +105,8 @@ private struct AccessView: View {
                             clearSelectedBackup()
                         }.disabled(sourceKey.key(for: backup) == nil || vault.busy || backups.count >= 32)
                         Button("Clear Selection", action: clearSelectedBackup)
-                    } header: { Text("This backup’s old key") } footer: {
-                        Text("This key only reads this source. Your new key below protects the new library. Every source is checked before setup completes.")
+                    } header: { Text("Open this backup") } footer: {
+                        Text("Use the recovery key or password for this file. Your new recovery key protects the new library.")
                     }.disabled(vault.busy || backupInput.working || backupInput.isChoosing)
                 }
                 if !backups.isEmpty {
@@ -120,7 +120,7 @@ private struct AccessView: View {
                             }
                         }
                         StorageEstimateView(bytes: backups.reduce(Int64(0)) { $0 + Int64((try? $1.backup.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }, copies: 2)
-                                Text("You can choose another backup above, with its own old key, or finish setup now. To add more later, use Import Backup. All additions use the new library's key.")
+                        Text("Add another file with its own key or password, or finish setup now.")
                             .font(.footnote).foregroundStyle(Calc84Palette.color(.muted))
                     }
                 }

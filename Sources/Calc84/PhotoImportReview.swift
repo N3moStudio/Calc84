@@ -152,7 +152,7 @@ struct PhotoImportReviewView: View {
                 }
             }
             if let notice = cloud.error { Text(notice).font(.footnote) }
-            Button("Manage Cloud Copies") { showingCloud = true }.disabled(vault.busy)
+            Button("Manage Cloud Backups") { showingCloud = true }.disabled(vault.busy)
         }
     }
 

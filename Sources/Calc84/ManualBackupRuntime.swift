@@ -89,16 +89,22 @@ final class OwnedBackupArchive: Sendable {
     let directory: URL
     let url: URL
     let digest: Data
+    // Resume and Files coverage belong to the live library, even when the
+    // archive was created with its own identity and password.
     let libraryID: UUID
-    init(directory: URL, url: URL, digest: Data, libraryID: UUID) {
+    let usesFilePassword: Bool
+    init(directory: URL, url: URL, digest: Data, libraryID: UUID, usesFilePassword: Bool) {
         self.directory = directory; self.url = url; self.digest = digest; self.libraryID = libraryID
+        self.usesFilePassword = usesFilePassword
     }
     func discard() { try? FileManager.default.removeItem(at: directory) }
     deinit { discard() }
 
-    static func create(engine: VaultEngine, progress: @escaping @Sendable (BackupProgress) -> Void) async throws -> OwnedBackupArchive {
+    static func create(engine: VaultEngine, password: String? = nil,
+                       progress: @escaping @Sendable (BackupProgress) -> Void) async throws -> OwnedBackupArchive {
         try Task.checkCancellation()
-        let authority = try await engine.backupExport()
+        let usesFilePassword = password != nil
+        let authority = try await engine.backupExport(password: password)
         try Task.checkCancellation()
         let work = Task.detached(priority: .utility) {
             let directory = try TemporaryFiles.fresh(extension: "export")
@@ -113,7 +119,8 @@ final class OwnedBackupArchive: Sendable {
             }
             try Task.checkCancellation()
             succeeded = true
-            return OwnedBackupArchive(directory: directory, url: url, digest: digest, libraryID: authority.libraryID)
+            return OwnedBackupArchive(directory: directory, url: url, digest: digest, libraryID: authority.libraryID,
+                                      usesFilePassword: usesFilePassword)
         }
         return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
     }

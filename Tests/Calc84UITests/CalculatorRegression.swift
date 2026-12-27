@@ -7,7 +7,7 @@ extension Calc84UITests {
 
     func testDoubleEqualsBlocksAcrossLaunchAndNeverAuthenticates() throws {
         openDisposableLibrary()
-        tap("Settings"); tap("Privacy & Access")
+        tap("Settings"); tap("Code & Recovery")
         let option = app.switches["privacy.doubleEquals"].firstMatch
         reveal(option)
         XCTAssertEqual(option.value as? String, "0")

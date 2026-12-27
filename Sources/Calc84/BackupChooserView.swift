@@ -150,7 +150,7 @@ struct BackupInputSection: View {
             if let backup = input.backup {
                 Label(backup.displayName, systemImage: "doc.badge.checkmark")
                     .font(.subheadline).textSelection(.enabled)
-                Text("Enter this backup’s recovery key or original password below.")
+                Text("Enter this backup’s recovery key or file password below.")
                     .font(.footnote).foregroundStyle(Calc84Palette.color(.muted))
                 StorageEstimateView(bytes: Int64((try? backup.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0))
             }

@@ -19,55 +19,15 @@ extension LibraryStorageReport {
     }
 }
 
-struct LibrarySizeSection: View {
-    @EnvironmentObject private var vault: VaultModel
-    @State private var bytes: Int64?
-    @State private var error: String?
-    @State private var measurement = UUID()
-
-    var body: some View {
-        Section {
-            if let bytes {
-                LabeledContent("Library size", value: storageSize(bytes))
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("settings.librarySize")
-            } else if let error {
-                Text(error)
-                Button("Retry Measurement") { measurement = UUID() }
-            } else {
-                ProgressView("Measuring library size…")
-            }
-        } footer: {
-            Text("Includes previews and items in Recently Deleted.")
-        }
-        .onChange(of: vault.items) { _, _ in bytes = nil; measurement = UUID() }
-        .task(id: measurement) {
-            guard vault.unlocked else { return }
-            let ticket = vault.generation
-            error = nil
-            do {
-                let report = try await vault.engine.storageReport()
-                guard !Task.isCancelled, vault.unlocked, ticket == vault.generation else { return }
-                if let total = report.librarySize(for: Set(vault.items.map(\.id))) {
-                    bytes = total
-                } else {
-                    error = "Couldn’t measure every file in the library."
-                }
-            } catch {
-                guard !Task.isCancelled, vault.unlocked, ticket == vault.generation else { return }
-                self.error = error.localizedDescription
-            }
-        }
-    }
-}
-
 struct StorageOptimizerView: View {
     @EnvironmentObject private var vault: VaultModel
 
     var body: some View {
         ThemedList {
-            LibrarySizeSection()
             Section {
+                NavigationLink { LargestItemsView() } label: {
+                    SettingsRow("Largest Items", symbol: "arrow.down.to.line", detail: "Review large photos, videos and files")
+                }.disabled(vault.busy || !vault.unlocked)
                 NavigationLink {
                     ExactCopiesView()
                 } label: {
@@ -78,7 +38,7 @@ struct StorageOptimizerView: View {
                 if vault.busy { Text("Wait for the current library operation to finish before scanning.") }
             }
         }
-        .navigationTitle("Storage Optimizer").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Library Tools").navigationBarTitleDisplayMode(.inline)
     }
 }
 

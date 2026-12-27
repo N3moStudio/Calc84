@@ -80,11 +80,11 @@ struct CloudBackupView: View {
                         .onChange(of: cellular) { _, _ in cloud.connectionChanged() }
                 }.disabled(vault.busy)
                 Section {
-                    NavigationLink { CloudCopyHelpView() } label: { SettingsRow("How Cloud Copies Work", symbol: "questionmark.circle") }
+                    NavigationLink { CloudCopyHelpView() } label: { SettingsRow("How Cloud Backups Work", symbol: "questionmark.circle") }
                 }
             }
         }
-        .navigationTitle(restoring ? "Cloud Recovery" : "Cloud Copies").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(restoring ? "Cloud Recovery" : "Cloud Backups").navigationBarTitleDisplayMode(.inline)
         .onAppear { cloud.refresh() }
     }
     private func summary(_ provider: CloudProvider) -> String {
@@ -110,7 +110,7 @@ struct CloudCopyHelpView: View {
             Section("Saved copies") {
                 Text("Calc84 keeps older recovery catalogs and files. They can use extra cloud space. Changes from two phones aren’t merged.")
             }
-        }.navigationTitle("How Cloud Copies Work").navigationBarTitleDisplayMode(.inline)
+        }.navigationTitle("How Cloud Backups Work").navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -313,8 +313,8 @@ struct CloudRestoreView: View {
                         Text(issue).font(.footnote).foregroundStyle(Calc84Palette.color(.muted))
                     }
                 } header: { Text("Unlock the source backup") } footer: {
-                    Text(testOnly ? "Test Recovery checks the entire backup with its existing key. It does not add items or change any key. Allow up to three times the backup size in free storage."
-                         : "Keep both keys: the old key for the source, and the new key for future backups. Allow up to three times the backup size in free storage while it is checked and copied.")
+                    Text(testOnly ? "Test Recovery checks the entire backup with its existing key. It does not add items or change any key."
+                         : "Keep both keys: the old key for the source, and the new key for future backups.")
                 }
             }
             Section {

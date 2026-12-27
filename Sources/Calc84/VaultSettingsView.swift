@@ -8,14 +8,14 @@ extension StudioQuery {
     private static let backupFileActions = "Choose Backup Files Check a Backup"
 
     var matchesBackups: Bool {
-        matches("Backups Create Backup Import Backup \(Self.backupFileActions) Transfer to iPhone Space Details " +
+        matches("Backups Create Backup File Password Import Backup \(Self.backupFileActions) Transfer to iPhone Space Details " +
                 "Add from Backup Review Backup Review Import " +
                 "Back Up to Connected Folder Automatic Daily Backup Backup Status Backup Health " +
                 "Require Cloud Backup Before Deletion Private Backup Reminders Backup Help How to Import from Files " +
                 "Restore after reinstalling export recovery AirDrop update updating")
     }
     var matchesCloudCopies: Bool {
-        let common = "How Cloud Copies Work backups MEGA Koofr sync Never Upload Back Up Now iCloud Drive & Files " +
+        let common = "How Cloud Backups Work Cloud Copies MEGA Koofr sync Never Upload Back Up Now iCloud Drive & Files " +
                      "Allow cellular data Upload mode Manual selection Automatic " +
                      "Restore Items or Test Recovery Test Connection Allow Backups"
         let choose = "Choose Items to Restore"
@@ -28,19 +28,19 @@ extension StudioQuery {
         return matches("\(common) \(choose) \(recheck)")
     }
     var matchesPrivacy: Bool {
-        matches("Privacy & Access Change Calculator Code Forgot Your Calculator Code? Replace Recovery Key " +
+        matches("Privacy & Access Code & Recovery Reset Key Change Calculator Code Forgot Your Calculator Code? Replace Recovery Key " +
                 "Photo Indexing Photo Lock Hide Preview protected deletion security Private storage " +
                 "Emergency access block Double Equals Show completed math publicly Live Activity Lock Screen Dynamic Island")
     }
     var matchesAbout: Bool {
-        matches("Help About version Library size Storage Originals and resources Stored resources Support & source " +
+        matches("Help About version Support & source " +
                 "Recovery Guide Privacy Third-party notices")
     }
     var matchesCalculatorLock: Bool {
         matches("Lock & Return to Calculator")
     }
     var matchesStorageOptimizer: Bool {
-        matches("Library size Storage Optimizer duplicates space Find Exact Copies")
+        matches("Library Tools Storage Optimizer duplicates space Find Exact Copies")
     }
 }
 
@@ -67,8 +67,8 @@ struct VaultSettingsView: View {
         let hidePreview = query.matches("Hide Preview Hidden thumbnails")
         let photoLock = query.matches("Photo Lock Locked deletion protection")
         let protection = privacy || hidePreview || photoLock
-        let largest = query.matches("Library Largest Items size storage files photos videos")
-        let optimize = query.matchesStorageOptimizer
+        let indexing = query.matches("Photo Indexing Search Text OCR words in photos")
+        let tools = query.matchesStorageOptimizer || query.matches("Library Tools Largest Items size storage files photos videos")
         let about = query.matchesAbout
         let guides = BackupGuide.allCases.filter { $0.matches(query) }
         return ThemedList {
@@ -77,12 +77,12 @@ struct VaultSettingsView: View {
                 Section {
                     if backups {
                         NavigationLink { BackupSettingsView(onViewLibrary: onViewLibrary) } label: {
-                            SettingsRow("Backups", symbol: "externaldrive", detail: "Save or check a full copy in Files")
+                            SettingsRow("Backups", symbol: "externaldrive", detail: "Export, import or check a backup in Files")
                         }
                     }
                     if cloud {
                         NavigationLink { CloudBackupView() } label: {
-                            SettingsRow("Cloud Copies", symbol: "icloud", detail: "Back up selected items to MEGA or Koofr")
+                            SettingsRow("Cloud Backups", symbol: "cloud", detail: "Choose what to send to MEGA or Koofr")
                         }
                     }
                 } header: { StudioHeading("Backup & restore") }
@@ -91,7 +91,7 @@ struct VaultSettingsView: View {
                 Section {
                     if privacy {
                         NavigationLink { PrivacyAccessView() } label: {
-                            SettingsRow("Privacy & Access", symbol: "lock", detail: "Manage your code, key and emergency lock")
+                            SettingsRow("Code & Recovery", symbol: "key", detail: "Your code, recovery key and = = emergency lock")
                         }
                     }
                     if hidePreview {
@@ -106,29 +106,35 @@ struct VaultSettingsView: View {
                     }
                 } header: { StudioHeading("Privacy") }
             }
-            if largest || optimize {
+            if indexing || tools {
                 Section {
-                    if largest {
-                        NavigationLink { LargestItemsView() } label: {
-                            SettingsRow("Largest Items", symbol: "arrow.down.to.line", detail: "Review your largest photos, videos and files")
-                        }
+                    if indexing {
+                        NavigationLink { PrivateSearchSettings(search: vault.textSearch) } label: {
+                            SettingsRow("Photo Indexing", symbol: "text.viewfinder", detail: "Search for words in photos on this phone")
+                        }.accessibilityIdentifier("settings.textSearch")
                     }
-                    if optimize {
+                    if tools {
                         NavigationLink { StorageOptimizerView() } label: {
-                            SettingsRow("Storage Optimizer", symbol: "externaldrive.badge.checkmark", detail: "Check library size and find exact copies")
+                            SettingsRow("Library Tools", symbol: "square.on.square", detail: "Find duplicates and large files")
                         }.disabled(vault.busy)
                     }
                 } header: { StudioHeading("Library") }
             }
             if !guides.isEmpty || about {
                 Section {
-                    BackupGuideLinks(guides: guides)
+                    if query.isEmpty {
+                        NavigationLink { BackupHelpSettingsView() } label: {
+                            SettingsRow("Backup Help", symbol: "questionmark.circle")
+                        }
+                    } else {
+                        BackupGuideLinks(guides: guides)
+                    }
                     if about {
                         NavigationLink { AboutView() } label: { SettingsRow("About", symbol: "info.circle", value: AppBrand.version) }
                     }
                 } header: { StudioHeading("Help") }
             }
-            if !(look || backups || cloud || protection || largest || optimize || about || !guides.isEmpty) && !query.matchesCalculatorLock {
+            if !(look || backups || cloud || protection || indexing || tools || about || !guides.isEmpty) && !query.matchesCalculatorLock {
                 ContentUnavailableView.search(text: search).listRowBackground(Color.clear)
                     .accessibilityIdentifier("settings.noResults")
             }
@@ -168,12 +174,11 @@ struct PrivacyAccessView: View {
                 }
             } header: { StudioHeading("Library privacy") }
             EmergencyAccessSection()
-            Section("Private storage") {
-                Text("Keep an external backup before deleting this app.")
+            Section("Sharing") {
                 Text("Exported files are unencrypted and may include location.")
             }
 
-        }.navigationTitle("Privacy & Access").navigationBarTitleDisplayMode(.inline)
+        }.navigationTitle("Code & Recovery").navigationBarTitleDisplayMode(.inline)
     }
 }
 struct RecoveryKeyHelpView: View {
@@ -185,7 +190,7 @@ struct RecoveryKeyHelpView: View {
                 Text("Enter the current recovery key or original password and confirm a new personal code.")
             }
             Section("Restore after reinstalling") {
-                Text("To restore your library after reinstalling, you need an encrypted backup and the recovery key or original password for that backup.")
+                Text("To restore your library after reinstalling, you need an encrypted backup and the recovery key or file password used for that backup.")
             }
             Section("Keep your key") {
                 Text("Use the latest recovery key saved for this library. If you can still unlock, use Replace Recovery Key to save and verify a new backup. Starting a new library from a backup in version 0.7.0 or later gives it a new key. Earlier restored libraries keep their original key. Updates do not change existing keys.")
@@ -215,13 +220,13 @@ struct BackupSettingsView: View {
     var body: some View {
         ThemedList {
             Section {
-                Button {
-                    vault.startBackupForFiles()
-                } label: { SettingsRow("Create Backup", symbol: "square.and.arrow.down", detail: "Save an encrypted copy to Files") }
-                .disabled(vault.busy)
+                NavigationLink {
+                    CreateFileBackupView()
+                } label: { SettingsRow("Create Backup", symbol: "square.and.arrow.down", detail: "Use your recovery key or a file password") }
+                    .disabled(vault.busy)
                 NavigationLink { BackupImportView(onViewLibrary: onViewLibrary) } label: { SettingsRow("Import Backup", symbol: "externaldrive.badge.plus", detail: "Add items to this library") }
                     .disabled(vault.busy)
-                NavigationLink { RecoveryTestView() } label: { SettingsRow("Check a Backup", symbol: "checkmark.shield", detail: "Verify a file and key without importing") }
+                NavigationLink { RecoveryTestView() } label: { SettingsRow("Check a Backup", symbol: "checkmark.shield", detail: "Test a file without importing") }
                     .disabled(vault.busy)
                 NavigationLink { OfflineTransferView(onViewLibrary: onViewLibrary) } label: {
                     SettingsRow("Transfer to iPhone", symbol: "square.and.arrow.up", detail: "Send an encrypted backup with AirDrop")
@@ -229,7 +234,7 @@ struct BackupSettingsView: View {
             } footer: {
                 VStack(alignment: .leading, spacing: 12) {
                     BackupUpdateGuidance()
-                    StorageEstimateView(bytes: vault.items.reduce(Int64(0)) { $0 + Int64($1.byteCount) }, copies: 3, showEstimate: false)
+                    StorageEstimateView(bytes: vault.items.reduce(Int64(0)) { $0 + Int64($1.byteCount) }, copies: 3)
                 }
             }
             BackupActivitySection()

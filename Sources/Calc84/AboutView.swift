@@ -6,16 +6,15 @@ struct AboutView: View {
     var body: some View {
         ThemedList {
             Section { Calc84Identity() }
-            LibrarySizeSection()
             Section {
                 Link(destination: AppBrand.support) { SettingsRow("Support & source", symbol: "arrow.up.right.square") }
                 NavigationLink {
                     ThemedList {
                         Section {
                             Text("Enter your calculator code and hold Equals to open your library.")
-                            Text("Before updating or removing Calc84, save a backup outside the app. Use Check a Backup to verify the file and key. Keep them in separate safe places.")
+                            Text("Before updating or removing Calc84, save a backup outside the app. Use Check a Backup to verify the file with its key or password. Keep them in separate safe places.")
                             Text("On a fresh install, tap AC and hold Equals. For a file, turn on Start from Existing Backups. For MEGA or Koofr, tap Restore from Cloud.")
-                            Text("Use the recovery key or original password for that backup. You can still open older backup formats.")
+                            Text("Use the recovery key or file password for that backup. You can still open older backup formats.")
                         }
                     }
                         .navigationTitle("Recovery Guide").navigationBarTitleDisplayMode(.inline)
@@ -35,7 +34,7 @@ struct AboutView: View {
             } header: {
                 StudioHeading("Help")
             } footer: {
-                Text("Keep a checked backup outside Calc84 and store its recovery key separately.")
+                Text("Keep a checked backup outside Calc84 and store its key or password separately.")
             }
         }.navigationTitle("About").navigationBarTitleDisplayMode(.inline)
     }

@@ -840,11 +840,13 @@ final class VaultModel: ObservableObject {
             return false
         }
     }
-    func startBackupForFiles() {
-        guard unlocked, !busy, backupPreparation == nil else { return }
+    func startBackupForFiles(password: String? = nil) {
+        guard unlocked, !interrupted, !busy, backupPreparation == nil else { return }
+        let ticket = generation
         backupPreparation = Task {
             defer { backupPreparation = nil }
-            _ = await prepareBackupForFiles()
+            guard ticket == generation, !Task.isCancelled else { return }
+            _ = await prepareBackupForFiles(password: password)
         }
     }
 
@@ -1046,12 +1048,13 @@ final class VaultModel: ObservableObject {
         if releaseGate { endOperation(run.token) }
     }
 
-    private func createManualArchive(_ run: ManualBackupRun) async throws -> OwnedBackupArchive {
+    private func createManualArchive(_ run: ManualBackupRun, password: String? = nil) async throws -> OwnedBackupArchive {
         try requireCurrent(run)
+        guard unlocked, !interrupted else { throw CancellationError() }
         // Snapshot + archive + a possible provider copy, plus fixed metadata room.
         try StoragePreflight.require(bytes: items.reduce(Int64(0)) { $0 + Int64($1.byteCount) } * 3)
         let report = manualProgress(run)
-        let work = Task { try await OwnedBackupArchive.create(engine: engine, progress: report) }
+        let work = Task { try await OwnedBackupArchive.create(engine: engine, password: password, progress: report) }
         run.cancelWork = { work.cancel() }
         let archive = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
         try requireCurrent(run)
@@ -1061,7 +1064,10 @@ final class VaultModel: ObservableObject {
     private func offerArchive(_ archive: OwnedBackupArchive, token: UUID) -> PreparedBackup {
         let request = PreparedBackup(url: archive.url, digest: archive.digest, generation: generation,
                                      operationToken: token, archive: archive)
-        backupActivity = BackupActivity(id: token, title: "Ready to save. Return to Backups to choose a destination.")
+        let title = archive.usesFilePassword
+            ? "Ready to save. Return to Backups and keep the file password separately."
+            : "Ready to save. Return to Backups to choose a destination."
+        backupActivity = BackupActivity(id: token, title: title)
         backupActivity?.running = false; backupActivity?.acceptsProgress = false
         pendingBackup = request
         return request
@@ -1078,11 +1084,20 @@ final class VaultModel: ObservableObject {
 
     /// The operation gate prevents library changes until a ready file is saved,
     /// cancelled, or hidden for the next authenticated session.
-    func prepareBackupForFiles() async -> PreparedBackup? {
-        guard unlocked, !busy else { return nil }
+    func prepareBackupForFiles(password: String? = nil) async -> PreparedBackup? {
+        guard unlocked, !interrupted, !busy, !Task.isCancelled else { return nil }
+        // Only an explicit nil selects the normal recovery key. Never silently
+        // fall back to it when the requested file password is missing or invalid.
+        if let password, !VaultCode.validBackupPassword(password) {
+            let guidance = password.utf8.count > 1024
+                ? "Choose a shorter file password. The limit is 1,024 UTF-8 bytes."
+                : "Use at least 14 characters. Avoid leading or trailing spaces, line breaks and recovery keys."
+            backupActivity = BackupActivity(id: UUID(), title: "Backup not created.", running: false, error: guidance)
+            return nil
+        }
         let run = beginManualBackup()
         do {
-            let archive = try await createManualArchive(run)
+            let archive = try await createManualArchive(run, password: password)
             try requireCurrent(run)
             if unlocked {
                 endManualBackup(run, success: true, releaseGate: false)
@@ -1164,11 +1179,17 @@ final class VaultModel: ObservableObject {
                 try requireCurrent(run)
                 recordBackup(destination, digest: request.digest.map { String(format: "%02x", $0) }.joined(), libraryID: request.archive.libraryID)
                 succeeded = true
-                finishBackupActivity(run.token, title: "Backup saved. Use Check a Backup to test it. Keep the recovery key separately.")
+                let title = request.archive.usesFilePassword
+                    ? "Backup saved. Use Check a Backup with this file’s password. Keep the password separately."
+                    : "Backup saved. Use Check a Backup to test it. Keep the recovery key separately."
+                finishBackupActivity(run.token, title: title)
             } catch {
                 // A provider callback is not proof of read-back. Never delete its copy.
+                let guidance = request.archive.usesFilePassword
+                    ? "Use Check a Backup with this file’s password to confirm the saved file."
+                    : "Use Check a Backup to confirm the saved file."
                 finishBackupActivity(run.token, title: "Files reported a save, but this copy still needs checking.",
-                    error: "Use Check a Backup to confirm the saved file."
+                    error: guidance
                         + (run.cancelled || Task.isCancelled ? " Verification was cancelled." : "\n\n" + error.localizedDescription))
             }
         }
@@ -1185,21 +1206,30 @@ final class VaultModel: ObservableObject {
         RecoveryEvidenceStore.save(Array(records.suffix(40)))
     }
     func verifyBackup(url: URL, recovery: String) async -> Bool {
-        guard unlocked, !busy, backupCheck == nil else { return false }
-        let work = Task { await performBackupCheck(url: url, recovery: recovery) }
+        guard unlocked, !interrupted, !busy, backupCheck == nil else { return false }
+        let ticket = generation
+        let work = Task {
+            guard ticket == generation else { return false }
+            return await performBackupCheck(url: url, recovery: recovery)
+        }
         backupCheck = work
         defer { backupCheck = nil }
         return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
     }
 
     private func performBackupCheck(url: URL, recovery: String) async -> Bool {
-        guard unlocked, !busy else { return false }
+        guard unlocked, !interrupted, !busy else { return false }
         let operationToken = beginOperation(); let ticket = generation
+        message = nil
         backupActivity = BackupActivity(id: operationToken, title: "Checking backup", cancellable: true)
         defer { endOperation(operationToken) }
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         do {
+            try Task.checkCancellation()
+            // Older passwords remain valid exactly as entered. Only new file
+            // creation applies the current password requirements.
+            guard !recovery.isEmpty else { throw VaultError.invalidPassword }
             let bytes = Int64(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
             try StoragePreflight.require(bytes: bytes * 2)
             let verification = try await engine.verifyBackupDetails(from: url, password: recovery)
@@ -1223,7 +1253,13 @@ final class VaultModel: ObservableObject {
                     finishBackupActivity(operationToken, title: "Backup check cancelled.")
                     return false
                 }
-                message = error.localizedDescription
+                if recovery.isEmpty {
+                    message = "Enter this backup’s recovery key or file password."
+                } else if error as? VaultError == .wrongPasswordOrDamaged {
+                    message = "Check this backup’s recovery key or file password. The file may also be damaged."
+                } else {
+                    message = error.localizedDescription
+                }
                 finishBackupActivity(operationToken, title: "Backup check not completed.", error: message)
             }
             return false
