@@ -589,8 +589,25 @@ final class Calc84UITests: XCTestCase {
         }
     }
 
+    private func openPhotosFromLibrary(line: UInt = #line) {
+        tap("Add to Library", line: line)
+        let sheet = app.navigationBars["Add to Library"].firstMatch
+        let route = app.buttons["Photos & Videos"].firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5), line: line)
+        var last = CGRect.zero
+        let presented = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard route.exists, route.isEnabled, route.isHittable else { return false }
+            let frame = route.frame
+            defer { last = frame }
+            return !frame.isEmpty && frame == last && frame.midY > sheet.frame.maxY
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [presented], timeout: 5), .completed, line: line)
+        route.tap()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5), line: line)
+    }
+
     func importSeededPhoto() throws {
-        tap("Add to Library"); tap("Photos & Videos")
+        openPhotosFromLibrary()
         try selectSeededPhoto()
         // Exercise the actual iOS read/write permission prompt. The restore
         // tests also check the resulting PhotoKit authorization independently.
@@ -613,7 +630,7 @@ final class Calc84UITests: XCTestCase {
                 print("QA_PICKER_REAUTH")
                 enter("963852"); holdEquals()
                 XCTAssertTrue(app.buttons["Add to Library"].waitForExistence(timeout: 10))
-                tap("Add to Library"); tap("Photos & Videos")
+                openPhotosFromLibrary()
                 try selectSeededPhoto()
             }
         }
