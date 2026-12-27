@@ -144,6 +144,7 @@ private struct LibraryPane: View {
     @State private var removeReceived = false
     @State private var selection = Set<UUID>()
     @State private var deletion: LibraryDeletion?
+    @State private var protection: ProtectionRequest?
     @State private var albumSheet = false
     @State private var exportSelection: LibraryExportSelection?
     private var style: GalleryStyle { .clearGlass }
@@ -189,7 +190,10 @@ private struct LibraryPane: View {
                         .toolbar(selecting ? .hidden : .visible, for: .tabBar)
                         .toolbar {
                             ToolbarItemGroup(placement: .topBarTrailing) {
-                                if selecting { Button("Cancel") { selection = []; selecting = false } }
+                                if selecting {
+                                    protectSelection
+                                    Button("Cancel") { selection = []; selecting = false }
+                                }
                                 else {
                                     Button("Lock", systemImage: "lock.fill") { vault.lock(); close() }
                                     Button("Settings", systemImage: "gearshape") { settings = true }
@@ -245,6 +249,9 @@ private struct LibraryPane: View {
         .sheet(item: $exportSelection) { selection in
             ExportMediaView(items: selection.items).environmentObject(vault)
         }
+        .sheet(item: $protection) { request in
+            SelectionProtectionSheet(request: request)
+        }
         .sheet(isPresented: $albumSheet) { albumEditor }
         .sheet(isPresented: $files) {
             NavigationStack { SharedFilesImportView(onViewLibrary: viewLibraryAfterImport($files)) }
@@ -298,7 +305,7 @@ private struct LibraryPane: View {
         }
         .libraryDeletionAlert($deletion) { selection = []; selecting = false }
         .onReceive(vault.privacyInterruption) { _ in cancelAdd() }
-        .onChange(of: vault.unlocked) { _, unlocked in if !unlocked { cancelAdd(); managingHidden = false; selection = []; search = "" } }
+        .onChange(of: vault.unlocked) { _, unlocked in if !unlocked { cancelAdd(); protection = nil; managingHidden = false; selection = []; search = "" } }
         .confirmationDialog("Remove the received copy?", isPresented: $removeReceived, titleVisibility: .visible) {
             Button("Remove Received Copy", role: .destructive) { shared.discard() }
         } message: { Text("The original backup in Files stays where it is. You can choose it again with the Files picker.") }
@@ -480,6 +487,7 @@ private struct LibraryPane: View {
                 if !textSize.isAccessibilitySize { headerTitle }
                 Spacer(minLength: 0)
                 if selecting {
+                    protectSelection
                     Button("Cancel") { selection = []; selecting = false }
                         .font(.body.weight(.semibold)).fixedSize(horizontal: true, vertical: false).frame(minHeight: 44)
                 } else { headerActions }
@@ -493,15 +501,27 @@ private struct LibraryPane: View {
             .dynamicTypeSize(.xSmall ... .xxxLarge)
             .frame(width: 44, height: 44).contentShape(Rectangle())
     }
+    @ViewBuilder private var protectSelection: some View {
+        if filter != "Recently Deleted" {
+            Button {
+                guard vault.unlocked, isActive, session == vault.generation, !selection.isEmpty,
+                      selection == content.visibleSelection(selection) else { return }
+                protection = ProtectionRequest(ids: selection, session: session)
+            } label: {
+                ViewThatFits(in: .horizontal) {
+                    Text("Protect").font(.body.weight(.semibold)).fixedSize()
+                    Image(systemName: "shield")
+                }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Protect")
+            .accessibilityHint("Hide previews, prevent deletion or block cloud uploads.")
+            .accessibilityIdentifier("library.protect")
+            .disabled(vault.busy || selection.isEmpty)
+        }
+    }
     @ViewBuilder private var headerActions: some View {
         let add = Button { adding = true } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "plus").fontWeight(.bold)
-                Text("Add").fontWeight(.semibold)
-            }
-            .font(.body).dynamicTypeSize(.xSmall ... .xxxLarge)
-            .fixedSize().padding(.horizontal, 14).frame(minHeight: 44)
-            .contentShape(Capsule())
+            librarySymbol("plus")
         }
         .accessibilityLabel("Add to Library").disabled(vault.busy)
         let settingsButton = Button { settings = true } label: { librarySymbol("gearshape") }
@@ -514,7 +534,7 @@ private struct LibraryPane: View {
         }.modifier(Calc84Glass(tint: glassTint, shape: Capsule(), interactive: false))
         #else
         add.foregroundStyle(Calc84Palette.color(.onAccent, theme: theme))
-            .background(Calc84Palette.color(.accent, theme: theme).opacity(vault.busy ? 0.45 : 1), in: Capsule())
+            .background(Calc84Palette.color(.accent, theme: theme).opacity(vault.busy ? 0.45 : 1), in: Circle())
         settingsButton.modifier(Calc84Glass(tint: glassTint, shape: Circle()))
         #endif
     }
@@ -619,13 +639,13 @@ private struct LibraryPane: View {
                 filterButtons.fixedSize(horizontal: true, vertical: false)
             }.scrollIndicators(.visible)
                 .accessibilityLabel("Snap filters")
-                .accessibilityHint(pageTab == .library
+                .accessibilityHint(pageTab == .library && filter != "All"
                     ? "Swipe horizontally for All, Photos, Videos and Favs."
                     : "Swipe horizontally for Photos, Videos and Favs.")
         }
     }
     @ViewBuilder private var hiddenShortcut: some View {
-        if pageTab == .library && !selecting {
+        if pageTab == .library && !selecting && content.hasHiddenPreviews {
             Button { managingHidden = true } label: {
                 Text("Hidden").font(.subheadline.weight(.semibold))
                     .fixedSize().frame(minWidth: 44, minHeight: 44)
@@ -723,16 +743,18 @@ private struct LibraryPane: View {
         #endif
     }
     private var filterButtons: some View {
-        let values = pageTab == .library ? ["All", "Photos", "Videos", "Favorites"] : ["Photos", "Videos", "Favorites"]
-        return HStack(spacing: 0) {
+        let values = pageTab == .library && filter != "All"
+            ? ["All", "Photos", "Videos", "Favorites"] : ["Photos", "Videos", "Favorites"]
+        return HStack(spacing: Calc84Layout.filterSpacing) {
             ForEach(values, id: \.self) { value in
                 let selected = filter == value
                 Button { setFilter(selected ? "All" : value) } label: {
                     filterLabel(value)
-                        .padding(.horizontal, 8).frame(minWidth: 44, minHeight: 32)
-                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 9).padding(.vertical, 6)
+                        .fixedSize(horizontal: true, vertical: true)
                         .foregroundStyle(Calc84Palette.color(selected ? .onAccent : .text, theme: theme))
-                        .background(selected ? Calc84Palette.color(.accent, theme: theme) : Color.clear, in: Capsule())
+                        .background(Calc84Palette.color(selected ? .accent : .surface, theme: theme), in: Capsule())
+                        .overlay { Capsule().strokeBorder(Calc84Palette.color(.text, theme: theme).opacity(selected ? 0 : 0.22)) }
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }

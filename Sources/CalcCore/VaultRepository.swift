@@ -338,8 +338,29 @@ public final class VaultRepository {
         cleanAlbumCovers(&next)
         try persist(next, key: key, header: header); manifest = next
     }
-    public func setAlbumPreference(_ value: AlbumPreference, name: String) throws {
+    private enum NewAlbumError: LocalizedError {
+        case duplicate, invalidName, full
+        var errorDescription: String? {
+            switch self {
+            case .duplicate: return "This album already exists. Choose another name."
+            case .invalidName: return "Use an album name of 1 to 100 characters."
+            case .full: return "A library can have up to 500 saved album preferences."
+            }
+        }
+    }
+    public func setAlbumPreference(_ value: AlbumPreference, name: String, createOnly: Bool = false) throws {
         guard let key, let header, var next = manifest else { throw VaultError.locked }
+        if createOnly {
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard (1...100).contains(trimmed.count) else { throw NewAlbumError.invalidName }
+            // Check inside the same write as creation. An album may already
+            // exist through membership alone, before it has any preferences.
+            guard next.albumPreferences?[trimmed] == nil,
+                  !next.items.contains(where: { $0.visible && $0.albumNames.contains(trimmed) }) else {
+                throw NewAlbumError.duplicate
+            }
+            guard (next.albumPreferences?.count ?? 0) < 500 else { throw NewAlbumError.full }
+        }
         guard let clean = LibraryOrganization.names([name]).first else { throw VaultError.missing }
         var preferences = next.albumPreferences ?? [:]; preferences[clean] = value
         next.albumPreferences = preferences
@@ -435,6 +456,31 @@ public final class VaultRepository {
         try preferences.validate(items: next.items)
         next.cloudPreferences = preferences
         try persist(next, key: key, header: header); manifest = next
+    }
+
+    /// Update both provider exclusions in one encrypted manifest commit. The
+    /// user's manual selections, account modes and Photo Lock are independent.
+    @discardableResult
+    public func setCloudLock(ids: Set<UUID>, enabled: Bool) throws -> CloudPreferences {
+        guard let key, let header, var next = manifest else { throw VaultError.locked }
+        let active = Set(next.items.lazy.filter { $0.visible && $0.deletedAt == nil }.map(\.id))
+        guard !ids.isEmpty, ids.isSubset(of: active) else { throw VaultError.missing }
+        var preferences = next.cloudPreferences ?? .init()
+        for provider in CloudProvider.backupProviders {
+            if enabled {
+                preferences[provider].blocked.formUnion(ids)
+            } else {
+                // Clearing a mixed selection could undo a service-specific exclusion.
+                guard ids.isSubset(of: preferences[provider].blocked) else { throw VaultError.changed }
+                preferences[provider].blocked.subtract(ids)
+            }
+        }
+        try preferences.validate(items: next.items)
+        next.cloudPreferences = preferences
+        try Task.checkCancellation()
+        try persist(next, key: key, header: header)
+        manifest = next
+        return preferences
     }
 
     public func cloudPlan(provider: CloudProvider) throws -> CloudPlan {
@@ -821,6 +867,7 @@ public final class VaultRepository {
         let destination = VaultRepository(root: transaction.appendingPathComponent("destination"))
         defer { destination.lock() }
         try destination.create(password: recovery)
+        var emptyAlbums: [String: AlbumPreference] = [:]
         for (index, input) in sources.enumerated() {
             try Task.checkCancellation()
             let source = VaultRepository(root: transaction.appendingPathComponent("source-\(index)"))
@@ -833,13 +880,38 @@ public final class VaultRepository {
             if !roots.isEmpty {
                 _ = try destination.importBackup(source, selected: Set(roots.map(\.id)), includingDeleted: true)
             }
+            // Only full setup can restore independent empty albums. Determine
+            // emptiness from the authenticated source, never an item selection.
+            let occupied = Set(source.items.flatMap(\.albumNames))
+            for (name, preference) in try source.albumPreferences()
+                where preference.coverID == nil && !occupied.contains(name) && emptyAlbums[name] == nil {
+                emptyAlbums[name] = preference
+            }
             progress(index + 1, sources.count)
         }
+        try Task.checkCancellation()
+        try destination.restoreEmptyAlbums(emptyAlbums)
         try Task.checkCancellation()
         // Rename on the same volume publishes the complete new library at once.
         // A competing/existing destination makes this fail without overwriting it.
         try fm.moveItem(at: destination.root, to: root)
         header = destination.header; key = destination.key; manifest = destination.manifest
+    }
+
+    private func restoreEmptyAlbums(_ emptyAlbums: [String: AlbumPreference]) throws {
+        guard !emptyAlbums.isEmpty else { return }
+        guard let key, let header, var next = manifest else { throw VaultError.locked }
+        // A populated album or an already remapped cover from any source wins.
+        let occupied = Set(next.items.flatMap(\.albumNames))
+        var preferences = next.albumPreferences ?? [:]
+        for (name, preference) in emptyAlbums where !occupied.contains(name) && preferences[name] == nil {
+            preferences[name] = preference
+        }
+        guard preferences.count > (next.albumPreferences?.count ?? 0) else { return }
+        guard preferences.count <= 500 else { throw NewAlbumError.full }
+        next.albumPreferences = preferences
+        try persist(next, key: key, header: header)
+        manifest = next
     }
 
 

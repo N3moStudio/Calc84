@@ -103,6 +103,13 @@ final class LibraryToolsTests: XCTestCase {
         let repo = try library(), photo = try item(repo)
         try repo.organize(ids: [photo.id], albums: ["Travel", "2026"], tags: ["ticket"], mode: .add)
         try repo.setAlbumPreference(.init(pinned: true, coverID: photo.id), name: "Travel")
+        try repo.setAlbumPreference(.init(), name: " Garden ", createOnly: true)
+        let saved = try repo.albumPreferences()
+        XCTAssertEqual(saved["Garden"], AlbumPreference())
+        for name in ["Garden", " Travel ", "2026", "  ", String(repeating: "x", count: 101)] {
+            XCTAssertThrowsError(try repo.setAlbumPreference(.init(), name: name, createOnly: true))
+        }
+        XCTAssertEqual(try repo.albumPreferences(), saved)
         var index = PrivateSearchIndex(); index.enabled = true; index.entries[photo.id] = "CONFIDENTIAL OCR SENTENCE"
         try repo.saveSearchIndex(index)
         XCTAssertEqual(try repo.searchIndex(), index)
@@ -112,6 +119,7 @@ final class LibraryToolsTests: XCTestCase {
         XCTAssertEqual(copy.items[0].albumNames, ["Travel", "2026"])
         XCTAssertEqual(copy.items[0].tags, ["ticket"])
         XCTAssertEqual(try copy.albumPreferences()["Travel"], .init(pinned: true, coverID: photo.id))
+        XCTAssertEqual(try copy.albumPreferences()["Garden"], AlbumPreference())
         XCTAssertFalse(try copy.searchIndex().enabled)
     }
     func testImportRemapsCoversAndMergesDuplicateOrganization() throws {
@@ -119,12 +127,14 @@ final class LibraryToolsTests: XCTestCase {
         let original = try item(source), existing = try item(destination)
         try source.organize(ids: [original.id], albums: ["Trip", "Receipts"], tags: ["source"], mode: .add)
         try source.setAlbumPreference(.init(pinned: true, coverID: original.id), name: "Trip")
+        try source.setAlbumPreference(.init(), name: "Empty", createOnly: true)
         try destination.organize(ids: [existing.id], albums: ["Local"], tags: ["destination"], mode: .add)
         let result = try destination.importBackup(source, selected: [original.id])
         XCTAssertEqual(result.skipped, 1); XCTAssertEqual(result.added, 0)
         XCTAssertEqual(result.items[0].albumNames, ["Local", "Trip", "Receipts"])
         XCTAssertEqual(result.items[0].tags, ["destination", "source"])
         XCTAssertEqual(try destination.albumPreferences()["Trip"]?.coverID, existing.id)
+        XCTAssertNil(try destination.albumPreferences()["Empty"])
         XCTAssertEqual(try restored(destination).items.count, 1)
     }
     func testNewImportedItemKeepsMembershipsAndCoverUsesNewID() throws {
@@ -142,6 +152,7 @@ final class LibraryToolsTests: XCTestCase {
         try repo.organize(ids: [denied.id], albums: ["Secret"], tags: ["secret tag"], mode: .add)
         try repo.setAlbumPreference(.init(pinned: true, coverID: denied.id), name: "Shared")
         try repo.setAlbumPreference(.init(pinned: true, coverID: denied.id), name: "Secret")
+        try repo.setAlbumPreference(.init(), name: "Empty", createOnly: true)
         try repo.setCloudPolicy(.init(selected: [allowed.id], blocked: [denied.id]), provider: .mega)
         let plan = try repo.cloudPlan(provider: .mega)
         let file = directory.appendingPathComponent("subset.c84backup")

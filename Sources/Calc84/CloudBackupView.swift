@@ -95,7 +95,7 @@ struct CloudBackupView: View {
     }
 }
 
-private struct CloudCopyHelpView: View {
+struct CloudCopyHelpView: View {
     var body: some View {
         ThemedList {
             Section("Transfers") {

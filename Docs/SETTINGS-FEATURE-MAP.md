@@ -5,20 +5,25 @@
 | --- | --- |
 | Calculator → Settings → Appearance | Choose the same themes, interface size and icons as the unlocked library. No private controls or account details. |
 | Settings search | Backup Reminders and Backup Help open via Backups. Never Upload appears under Cloud Copies. Forgot Code leads to Privacy & Access. Recovery Guide is under About. |
-| Unlocked Library → Settings | Appearance first. Search matches only fixed destination names, theme names and related terms, including provider names and recovery actions. The existing Lock & Return action stays available. |
-| Appearance → Text & spacing | Below a full-width sample, seven levels saved in the app's personal.studio.interfaceSize.v1 key. Ultra compact is the initial value. Reset to Standard only changes size. |
-| Appearance → App Icon | Open the icon picker from the live sample at the top of Appearance. Division is primary. Folded 84, Four Keys, C Equals, Twin Bars, Split 84 and Original 84 are alternate icons. Both the calculator and Library route use the system selection. |
+| Unlocked Library → Settings | Appearance first, followed by Backup & restore, Privacy, Library and Help. Search matches only fixed destination names, theme names and related terms, including provider names and recovery actions. The existing Lock & Return action stays available. |
+| Appearance → Interface size | Seven levels saved in the app’s personal.studio.interfaceSize.v1 key. A drag previews the size name and applies the layout when released. Ultra compact is the initial value. Reset to Standard only changes size. |
+| Appearance → App Icon | The first row shows the selected icon and opens the icon picker. The arithmetic preview has been removed. Division is primary. Folded 84, Four Keys, C Equals, Twin Bars, Split 84 and Original 84 are alternate icons. Both the calculator and Library route use the system selection. |
 | Appearance → Theme | Keep all seven choices and add Sand, Alpine and Petal. Keep Bloom as default. Reset Appearance keeps its original theme-only behavior. |
-| Viewer → Show Details | Open the same Details sheet with the info button, the options menu or a swipe. Keep hidden content behind consent. |
-| Library → Hidden | Open the existing Hide Preview manager on Hidden in one tap. Visible lets you cover additional items. The grid stays covered and showing previews still needs confirmation. |
+| Viewer → Show Details | Use the info button, the options menu or an upward swipe. Show the item's backup status inline. Open Backup Status for individual MEGA and Koofr choices. Cloud Lock sets Never Upload on both services and requires confirmation before clearing both. Photo Lock and Hide Preview remain independent. Edit Date & Location retains the original seconds. Dragging down on a revealed item closes it without showing its image in the grid or transition. |
+| Albums → New Album | Save an empty album in encrypted album preferences. Full setup restores empty albums. Selected imports and cloud copies include only albums linked to included items. Creating an album cannot replace an existing album, pin or cover. Customize Album keeps its own button on each personal album. |
+| Albums → Utilities | Expand or collapse the automatic groups. Only the expanded state is saved locally. Recently Deleted remains visible when Utilities is collapsed. |
+| Library → select snaps → Add to Album | Choose existing albums or type a new name. Expand Tags to add searchable words. Remove changes memberships or tags and leaves the originals in Library. Covered selections show no membership or tag summary. |
+| Library → Hidden | When the Library has hidden previews, open the existing Hide Preview manager on Hidden in one tap. Visible lets you cover additional items. The grid stays covered and showing previews still needs confirmation. |
 | Settings → Hide Preview | Open the same manager on Visible. Keep the route in Privacy & Access. |
 | Settings → Photo Lock or Privacy & Access → Photo Lock | Select unlocked or locked items by month. Locking blocks deletion and both providers. Confirm before reapplying saved cloud settings. The same switch is in Details. |
-| Backups & privacy | Backups, Cloud Copies and Privacy & Access retain all of their pushed pages and checks. Connecting a folder requires a separate backup action. Check a Backup verifies a chosen file before an update. |
+| Backups and Privacy | Backups describes the Files archive. Cloud Copies names MEGA and Koofr. Privacy & Access describes code and key settings. The three destinations retain their pages and checks. Connecting a folder requires a separate backup action. Check a Backup verifies a chosen file before an update. |
 | Welcome → Start from Existing Backups | Clear Selection drops just the pending source. Keep queued files and their separate credentials. Require a new source key for a different file, including in Check a Backup. |
 | Backups → Import Backup | After import, View Library closes the sheet and selects Library, including from Transfer to iPhone. Close still returns one step. |
 | Library → Resume Backup | Offer the prepared encrypted export again only after authentication to the same library. Reuse the existing Files picker and cancellation. Disconnect Folder clears its connection status and preserves existing files and recovery checks. |
-| Library | Choose All or tap the active Library tab again to clear the gallery filter. Returning from another tab keeps the filter. Sort order, Search and the Albums path stay independent. Largest Items and Storage Optimizer stay connected to the vault and its busy state. |
-| Help | About and its version. Done still dismisses. |
+| Library → Hold an item → Protect | Apply Hide Preview, Photo Lock or Cloud Lock to one or several items. Confirm before showing previews, unlocking or clearing both provider exclusions. The Files archive still contains the whole library. Share, Add to Album and Delete remain the three bottom actions. |
+| Library | The round + opens import. Outlined Photos, Videos and Favs match the earlier Library. While filtering, choose All or tap the active Library tab again to clear the filter. Returning from another tab keeps the filter. Sort order, Search and the Albums path stay independent. Largest Items and Storage Optimizer stay connected to the vault and its busy state. |
+| Help | Open How to Save a Backup, How to Import from Files, How Cloud Copies Work, Recovery Key and Restore after reinstalling directly. Backups → Backup Help links to the same guides. About retains its version, support, recovery guide, privacy and notices. |
+| About and Storage Optimizer → Library size | Count the encrypted files belonging to the library, including thumbnails, Live Photo motion and Recently Deleted. Hide resource limits, routine free capacity and provider forecasts. Retain import estimates, low-space warnings, capacity checks and errors. |
 
 ## Build 37
 
@@ -51,7 +56,7 @@ device before approving layout. Source checks alone do not verify those states.
 
 | Location | Added control | Behavior |
 | --- | --- | --- |
-| Settings | Storage Optimizer | Review exact duplicates, potential savings and provider storage forecasts. No automatic removal. |
+| Settings | Storage Optimizer | Review library size, exact duplicates and potential savings. No automatic removal. |
 | Backups | Transfer to iPhone | Send an encrypted portable archive with AirDrop. The recovery key travels separately. |
 | Backups → Backup Status | Backup health and Require Cloud Backup Before Deletion | Per-item coverage. The optional deletion check uses the local preference requireCloudCopyBeforePhotoDeletion and starts off. |
 | Cloud Copies → How Cloud Copies Work | Matching page titles and a separate explanation for each upload mode | Photo Lock and Never Upload continue to block new transfers. Saved remote copies remain in place. |

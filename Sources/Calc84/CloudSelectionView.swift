@@ -73,8 +73,12 @@ struct CloudSelectionView: View {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") {
                     var policy = vault.cloudPreferences[provider]
-                    if blocking { policy.blocked = selection; policy.selected.subtract(selection) }
-                    else {
+                    if blocking {
+                        // Editing a different exclusion must leave the manual
+                        // choices behind an existing Cloud Lock untouched.
+                        policy.selected.subtract(selection.subtracting(policy.blocked))
+                        policy.blocked = selection
+                    } else {
                         // Keep choices hidden by Photo Lock or Recently Deleted.
                         policy.selected.subtract(choices.map(\.id))
                         policy.selected.formUnion(selection.subtracting(policy.blocked))

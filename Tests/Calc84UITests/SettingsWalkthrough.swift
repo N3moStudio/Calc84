@@ -27,6 +27,13 @@ extension Calc84UITests {
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         XCTAssertTrue(card.isHittable)
         let originalAppearance = card.label
+        for (name, purpose) in [("Backups", "Files"), ("Cloud Copies", "MEGA or Koofr"),
+                                ("Privacy & Access", "emergency lock"), ("Hide Preview", "before viewing"),
+                                ("Photo Lock", "Block deletion")] {
+            let destination = row(name)
+            XCTAssertTrue(destination.waitForExistence(timeout: 5), name)
+            XCTAssertTrue(destination.label.contains(purpose) || (destination.value as? String)?.contains(purpose) == true, name)
+        }
         try captureCalculator("walkthrough-settings")
 
         visit("Privacy & Access")
@@ -52,6 +59,8 @@ extension Calc84UITests {
         returnTo("Settings")
         reveal(row("About"))
         visit("About")
+        let size = app.descendants(matching: .any).matching(identifier: "settings.librarySize").firstMatch
+        XCTAssertTrue(size.waitForExistence(timeout: 8))
         XCTAssertTrue(row("Recovery guide").waitForExistence(timeout: 8))
         try captureCalculator("walkthrough-about")
         visit("Recovery guide", title: "Recovery Guide")

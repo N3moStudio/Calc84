@@ -143,17 +143,18 @@ struct HomeIconLink: View {
     var body: some View {
         NavigationLink { HomeIconSettings() } label: {
             HStack(spacing: 8) {
-                IconPreview(icon: icons.selected, corner: 7).frame(width: 24, height: 24)
-                Text("App Icon").font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-                Image(systemName: "chevron.forward").font(.caption.weight(.bold))
+                SettingsRow("App Icon", symbol: "app", value: icons.selected.title, artwork: icons.selected)
+                Image(systemName: "chevron.forward")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(Calc84Palette.color(.muted, theme: theme))
+                    .accessibilityHidden(true)
             }
-            .foregroundStyle(Calc84Palette.color(.text, theme: theme))
-            .padding(.horizontal, 16).padding(.vertical, 8)
-            .frame(minHeight: 48)
-            .contentShape(Capsule())
-            .modifier(Calc84Glass(tint: .clear, shape: Capsule()))
+            .padding(.horizontal, 16).padding(.vertical, 6)
+            .background(Calc84Palette.color(.surface, theme: theme),
+                        in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StudioTileStyle())
         .accessibilityLabel("App Icon")
         .accessibilityValue(Text(icons.selected.title))
         .accessibilityIdentifier("appearance.appIcon")

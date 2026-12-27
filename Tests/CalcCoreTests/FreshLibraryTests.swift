@@ -65,10 +65,23 @@ final class FreshLibraryTests: XCTestCase {
     func testMultipleSourcesThenLaterImportsKeepOneDestinationKey() throws {
         let keyA = VaultCode.generateRecovery(), keyB = VaultCode.generateRecovery(), destinationRecovery = VaultCode.generateRecovery()
         let a = try source(keyA, bytes: Data([1])), b = try source(keyB, bytes: Data([2]))
+        try a.setAlbumPreference(.init(), name: "Empty", createOnly: true)
+        try a.setAlbumPreference(.init(pinned: true), name: "Trip", createOnly: true)
+        let cover = try XCTUnwrap(b.items.first)
+        try b.organize(ids: [cover.id], albums: ["Trip"], tags: [], mode: .add)
+        try b.setAlbumPreference(.init(coverID: cover.id), name: "Trip")
         _ = try b.add(data: Data([1]), name: "duplicate.jpg", contentType: "public.jpeg")
+        let blank = repo(), blankKey = VaultCode.generateRecovery()
+        try blank.create(password: blankKey)
+        try blank.setAlbumPreference(.init(pinned: true), name: "Later", createOnly: true)
         let inputA = try archive(a), inputB = try archive(b), current = repo()
-        try current.initializeFromBackups([.init(url: inputA, recovery: keyA), .init(url: inputB, recovery: keyB)], recovery: destinationRecovery)
+        try current.initializeFromBackups([.init(url: inputA, recovery: keyA), .init(url: inputB, recovery: keyB),
+                                           .init(url: archive(blank), recovery: blankKey)], recovery: destinationRecovery)
         XCTAssertEqual(current.items.count, 2)
+        let imported = try XCTUnwrap(current.items.first { $0.albumNames.contains("Trip") })
+        let expected: [String: AlbumPreference] = ["Empty": .init(), "Later": .init(pinned: true),
+                                                   "Trip": .init(coverID: imported.id)]
+        XCTAssertEqual(try current.albumPreferences(), expected)
         let identity = try current.credential(), originalHeader = try header(current)
         XCTAssertTrue(try identity.key != a.credential().key && identity.key != b.credential().key)
         _ = try current.add(data: Data([3]), name: "new raw import", contentType: "public.data")
@@ -78,8 +91,10 @@ final class FreshLibraryTests: XCTestCase {
         XCTAssertTrue(try current.credential().key == identity.key)
         XCTAssertTrue(try header(current).wrappedKey == originalHeader.wrappedKey)
         let exported = try archive(current)
-        for recovery in [keyA, keyB] { XCTAssertThrowsError(try repo().restore(from: exported, password: recovery)) }
-        try repo().restore(from: exported, password: destinationRecovery)
+        for recovery in [keyA, keyB, blankKey] { XCTAssertThrowsError(try repo().restore(from: exported, password: recovery)) }
+        let reopened = repo()
+        try reopened.restore(from: exported, password: destinationRecovery)
+        XCTAssertEqual(try reopened.albumPreferences(), expected)
     }
     func testInvalidSecondSourceRollsBackWholeSetupAndPreservesSources() throws {
         let firstKey = VaultCode.generateRecovery(), secondKey = VaultCode.generateRecovery()

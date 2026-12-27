@@ -16,9 +16,15 @@ extension Calc84UITests {
                     XCTFail("Replacement form must be closed before capture")
                     return
                 }
-                if name == "optimizer" {
-                    let estimate = app.staticTexts["Add photos or files to your library to estimate storage."].firstMatch
-                    XCTAssertTrue(estimate.waitForExistence(timeout: 10))
+                if name == "optimizer" || name == "about" {
+                    let size = app.descendants(matching: .any).matching(identifier: "settings.librarySize").firstMatch
+                    XCTAssertTrue(size.waitForExistence(timeout: 10))
+                    XCTAssertTrue(size.label.hasPrefix("Library size") && size.frame.intersects(app.frame))
+                    XCTAssertFalse(app.staticTexts["Stored resources"].exists)
+                    XCTAssertFalse(app.staticTexts["Originals and resources"].exists)
+                    XCTAssertFalse(app.staticTexts["MEGA forecast"].exists)
+                    XCTAssertFalse(app.staticTexts["Koofr forecast"].exists)
+                    XCTAssertFalse(app.staticTexts["iCloud Drive & Files"].exists)
                 }
                 XCTAssertNoThrow(try captureCalculator(name))
             }
@@ -27,6 +33,10 @@ extension Calc84UITests {
         visit("Connected Folder", capture: "folder"); back()
         visit("Backup Reminders", capture: "reminders"); back()
         visit("Backup Help", capture: "help")
+        visit("How to Save a Backup")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(
+            format: "label BEGINSWITH %@", "Save a fresh copy. Use Check a Backup")).firstMatch.waitForExistence(timeout: 5))
+        back()
         visit("How to Import from Files", title: "Import from Files", capture: "files-guide"); back()
         visit("Recovery Key", capture: "key-guide"); back()
         visit("Restore after reinstalling", title: "Restore Your Library", capture: "restore-guide"); back()
@@ -63,6 +73,16 @@ extension Calc84UITests {
         back(); back()
         visit("Largest Items", capture: "largest-items"); back()
         visit("Storage Optimizer", capture: "optimizer"); back()
+        // Each guide also opens directly from the main Help section.
+        for (label, title) in [("How to Save a Backup", "How to Save a Backup"),
+                               ("How to Import from Files", "Import from Files"),
+                               ("How Cloud Copies Work", "How Cloud Copies Work"),
+                               ("Recovery Key", "Recovery Key"),
+                               ("Restore after reinstalling", "Restore Your Library")] {
+            visit(label, title: title)
+            back()
+            XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 8))
+        }
         visit("About", capture: "about")
         visit("Recovery guide", title: "Recovery Guide", capture: "recovery-guide"); back()
         visit("Privacy", capture: "privacy-guide"); back()

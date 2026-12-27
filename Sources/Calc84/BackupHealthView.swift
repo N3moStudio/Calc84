@@ -3,13 +3,14 @@ import SwiftUI
 import CalcCore
 
 extension CloudBackupModel {
-    func backupHealth(for vault: VaultModel, preferences: UserDefaults = .standard) -> BackupHealth {
+    func backupHealth(for vault: VaultModel, preferences: UserDefaults = .standard,
+                      items: [VaultItem]? = nil) -> BackupHealth {
         let currentFiles = libraryID != nil
             && preferences.string(forKey: "lastBackupLibraryID") == libraryID?.uuidString
             && preferences.double(forKey: "lastEncryptedExport") > 0
             && preferences.object(forKey: "libraryNeedsBackup") as? Bool == false
             && preferences.string(forKey: "lastBackupDigest")?.utf8.count == 64
-        return BackupHealth(items: vault.items, libraryID: libraryID, preferences: vault.cloudPreferences,
+        return BackupHealth(items: items ?? vault.items, libraryID: libraryID, preferences: vault.cloudPreferences,
                             approved: connectionIDs.filter { backupConnections.contains($0.key) },
                             receipts: receipts, currentFilesCopy: currentFiles,
                             automaticFolderPending: preferences.bool(forKey: "automaticFolderBackup") && BackupFolder.configured)

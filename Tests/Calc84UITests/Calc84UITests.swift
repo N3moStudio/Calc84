@@ -616,6 +616,9 @@ final class Calc84UITests: XCTestCase {
         revealDetailsControl(hide)
         let lockHelp = app.staticTexts["Photo Lock blocks deletion and new uploads to MEGA and Koofr. Files backups still include locked items."]
         let hideHelp = app.staticTexts["Hide Preview covers thumbnails and asks before viewing. It leaves backups and Photo Lock unchanged."]
+        if !hideHelp.exists || hideHelp.frame.maxY >= app.windows.firstMatch.frame.maxY - 34 {
+            revealDetailsControl(hideHelp)
+        }
         XCTAssertTrue(lockHelp.waitForExistence(timeout: 5))
         XCTAssertTrue(hideHelp.waitForExistence(timeout: 5))
         XCTAssertGreaterThanOrEqual(hideHelp.frame.minY, lockHelp.frame.maxY)
@@ -703,7 +706,12 @@ final class Calc84UITests: XCTestCase {
         checkbox.tap(); tap("No")
         XCTAssertTrue(question.waitForNonExistence(timeout: 8))
         ask(); tap("Yes")
-        tap("Close")
+        waitForControl(app.buttons["Snap Options"])
+        let center = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.press(forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: 0, dy: 130)),
+                     withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertTrue(app.buttons["Snap Options"].waitForNonExistence(timeout: 8))
+        waitForControl(covered)
         ask(); checkbox.tap(); tap("Yes")
         tap("Close")
         waitForControl(covered)

@@ -262,6 +262,53 @@ final class LibraryContentStoreTests: XCTestCase {
         XCTAssertNil(CaptureMetadataEditor.coordinate("-181", limit: 180))
     }
 
+    func testDatePickerChangesOnlyTheDisplayedMinuteAndDay() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let original = Date(timeIntervalSinceReferenceDate: 86_397.625)
+        let nextMinute = Date(timeIntervalSinceReferenceDate: 86_400)
+        let changed = CaptureMetadataEditor.updatingMinute(of: original, to: nextMinute, calendar: calendar)
+        XCTAssertEqual(changed, nextMinute.addingTimeInterval(57.625))
+        XCTAssertEqual(CaptureMetadataEditor.updatingMinute(of: changed, to: original, calendar: calendar), original)
+        XCTAssertEqual(CaptureMetadataEditor.updatingMinute(of: original, to: original, calendar: calendar), original)
+    }
+
+    func testDetailsBackupSummaryUsesOnlyVerifiedCopiesOfThisOriginal() throws {
+        let photo = try item("seed.jpg"), other = try item("another.jpg")
+        let library = UUID(), account = UUID()
+        var receipt = CloudReceipt()
+        receipt.vaultID = library
+        receipt.connectionID = account
+        receipt.snapshotID = UUID()
+        receipt.saved = Date()
+        receipt.itemIDs = [other.id]
+        receipt.catalogSHA256 = String(repeating: "f", count: 64)
+        var preferences = CloudPreferences()
+        func summary(files: Bool = false, uploading: CloudProvider? = nil) -> String {
+            let report = BackupHealth(items: [photo], libraryID: library, preferences: preferences,
+                approved: [.mega: account, .koofr: account], receipts: [.mega: receipt],
+                currentFilesCopy: files, automaticFolderPending: false)
+            return MediaBackupSummary.text(for: photo.id, report: report, uploading: uploading)
+        }
+        XCTAssertEqual(summary(), "No verified backup")
+        XCTAssertEqual(summary(files: true), "Original saved in Files")
+        preferences.mega.mode = .automatic
+        XCTAssertEqual(summary(), "MEGA backup pending")
+        XCTAssertEqual(summary(uploading: .mega), "Backing up to MEGA")
+        receipt.itemIDs.insert(photo.id)
+        XCTAssertEqual(summary(), "Original saved in MEGA")
+        receipt.connectionID = UUID()
+        XCTAssertEqual(summary(), "MEGA backup pending")
+        receipt.connectionID = account
+        receipt.failedItemIDs = [photo.id]
+        XCTAssertEqual(summary(files: true), "Original saved in Files · MEGA backup failed")
+        receipt.failedItemIDs = nil
+        // An exclusion blocks future uploads without erasing the recorded original.
+        preferences.mega.blocked = [photo.id]
+        preferences.koofr.mode = .automatic
+        XCTAssertEqual(summary(), "Original saved in MEGA · Koofr backup pending")
+    }
+
     private func item(_ name: String, type: String = "public.jpeg", bytes: Int = 1, metadata: [String: Any] = [:]) throws -> VaultItem {
         var json = metadata
         json["id"] = UUID().uuidString

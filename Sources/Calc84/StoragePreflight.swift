@@ -26,20 +26,23 @@ enum StoragePreflight {
 struct StorageEstimateView: View {
     let bytes: Int64
     var copies: Int64 = 3
+    var showEstimate = true
+    var checkedCapacity: Int64? = nil
     @State private var available: Int64?
     private var needed: Int64 { StorageBudget.required(sourceBytes: bytes, copies: copies) }
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("About " + ByteCountFormatter.string(fromByteCount: needed, countStyle: .file) + " temporary space needed", systemImage: "internaldrive")
-            if let available {
-                Text(ByteCountFormatter.string(fromByteCount: available, countStyle: .file) + " available")
-                if available < needed { Text("Free up space before continuing.").fontWeight(.semibold) }
+            if showEstimate {
+                Label("About " + ByteCountFormatter.string(fromByteCount: needed, countStyle: .file) + " temporary space needed", systemImage: "internaldrive")
             }
-            DisclosureGroup("Space Details") {
-                Text("Includes temporary encrypted copies and working space on this phone. Space is checked again when the operation starts.")
+            if let capacity = checkedCapacity ?? available, capacity < needed {
+                Text("Free up at least " + ByteCountFormatter.string(fromByteCount: needed - max(0, capacity), countStyle: .file) + " before continuing.")
+                    .fontWeight(.semibold)
             }
         }.font(.footnote).foregroundStyle(Calc84Palette.color(.muted))
-            .task { available = try? StoragePreflight.available() }
+            .task(id: needed) {
+                if checkedCapacity == nil { available = try? StoragePreflight.available() }
+            }
     }
 }
 #endif

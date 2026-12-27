@@ -191,26 +191,84 @@ struct BackupRemindersSettingsView: View {
     }
 }
 
+// Both directories use the same destinations and fixed search terms. Opening
+// help must never start an export, contact a provider or open a file picker.
+enum BackupGuide: String, CaseIterable {
+    case save = "How to Save a Backup"
+    case files = "How to Import from Files"
+    case cloud = "How Cloud Copies Work"
+    case key = "Recovery Key"
+    case restore = "Restore after reinstalling"
+
+    var symbol: String {
+        switch self {
+        case .save: "externaldrive"
+        case .files: "square.and.arrow.down"
+        case .cloud: "icloud"
+        case .key: "key"
+        case .restore: "arrow.counterclockwise"
+        }
+    }
+
+    func matches(_ query: StudioQuery) -> Bool {
+        let terms = switch self {
+        case .save: "Files export update updating Space Details"
+        case .files: "backup picker"
+        case .cloud: "backups MEGA Koofr"
+        case .key: "forgot calculator code"
+        case .restore: "library backup"
+        }
+        return query.matches("Help guide \(rawValue) \(terms)")
+    }
+
+    @MainActor @ViewBuilder var destination: some View {
+        switch self {
+        case .save: SaveBackupGuide()
+        case .files: SharedBackupGuide()
+        case .cloud: CloudCopyHelpView()
+        case .key: RecoveryKeyHelpView()
+        case .restore: RestoreLibraryHelpView()
+        }
+    }
+}
+
+struct BackupGuideLinks: View {
+    let guides: [BackupGuide]
+    var body: some View {
+        ForEach(guides, id: \.self) { guide in
+            NavigationLink { guide.destination } label: {
+                SettingsRow(guide.rawValue, symbol: guide.symbol)
+            }
+        }
+    }
+}
+
 struct BackupHelpSettingsView: View {
     var body: some View {
         ThemedList {
-            Section("Save a backup") {
-                Text("Create Backup saves an encrypted copy to a separate folder in Files. Connecting a folder is optional.")
-                Text("Before updating Calc84, save a fresh copy. Use Check a Backup to open that file with its recovery key or original password. Keep the key somewhere safe, separate from the file.")
-                Text("You can read Help or check Backup Status while Calc84 prepares your file. Return to Backups to save it. Tapping Cancel Backup or locking the library stops preparation.")
-                Text("In LiveContainer, choose a location outside Calc84 and LiveContainer so the copy survives removal of the app or its container.")
-                Text("Space Details includes temporary encrypted copies and working space on this phone. The Files destination also needs room for the finished backup. Wait for your provider to finish uploading before relying on a cloud copy.")
-            }
             Section {
-                NavigationLink { SharedBackupGuide() } label: { SettingsRow("How to Import from Files", symbol: "square.and.arrow.down") }
-            } header: { Text("Import") } footer: {
-                Text("Choose a backup using the Files picker inside Calc84.")
-            }
-            Section("Recovery") {
-                NavigationLink { RecoveryKeyHelpView() } label: { SettingsRow("Recovery Key", symbol: "key") }
-                NavigationLink { RestoreLibraryHelpView() } label: { SettingsRow("Restore after reinstalling", symbol: "arrow.counterclockwise") }
-            }
+                BackupGuideLinks(guides: BackupGuide.allCases)
+            } header: { StudioHeading("Help") }
         }.navigationTitle("Backup Help").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct SaveBackupGuide: View {
+    var body: some View {
+        ThemedList {
+            Section("Save a copy") {
+                Text("In Backups, tap Create Backup. Save the encrypted file in a separate folder in Files. Connecting a folder is optional.")
+                Text("In LiveContainer, choose a folder outside Calc84 and LiveContainer so the backup survives removal of the app or its container.")
+            }
+            Section("Before updating") {
+                Text("Save a fresh copy. Use Check a Backup with that file and its recovery key or original password. Keep the key and the backup in separate safe places.")
+                Text("If you use a cloud folder, wait for your provider to finish uploading the file.")
+            }
+            Section("While the file is being prepared") {
+                Text("You can read Help or check Backup Status. Return to Backups to save the file. Tapping Cancel Backup or locking the library stops preparation.")
+                Text("Calc84 needs temporary space on this phone. The folder you choose also needs room for the finished backup.")
+            }
+        }.navigationTitle("How to Save a Backup").navigationBarTitleDisplayMode(.inline)
     }
 }
 

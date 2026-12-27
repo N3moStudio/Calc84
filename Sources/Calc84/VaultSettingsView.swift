@@ -33,15 +33,20 @@ extension StudioQuery {
                 "Emergency access block Double Equals Show completed math publicly Live Activity Lock Screen Dynamic Island")
     }
     var matchesAbout: Bool {
-        matches("Help About version Storage Originals and resources Stored resources Support & source " +
+        matches("Help About version Library size Storage Originals and resources Stored resources Support & source " +
                 "Recovery Guide Privacy Third-party notices")
     }
     var matchesCalculatorLock: Bool {
         matches("Lock & Return to Calculator")
     }
     var matchesStorageOptimizer: Bool {
-        matches("Library Storage Optimizer duplicates space Find Exact Copies")
+        matches("Library size Storage Optimizer duplicates space Find Exact Copies")
     }
+}
+
+private enum LibraryProtectionDetail {
+    static let lock = "Block deletion and new MEGA or Koofr uploads"
+    static let hide = "Cover thumbnails and ask before viewing"
 }
 
 struct VaultSettingsView: View {
@@ -61,34 +66,45 @@ struct VaultSettingsView: View {
         let privacy = query.matchesPrivacy
         let hidePreview = query.matches("Hide Preview Hidden thumbnails")
         let photoLock = query.matches("Photo Lock Locked deletion protection")
-        let backupsAndPrivacy = backups || cloud || privacy || hidePreview || photoLock
+        let protection = privacy || hidePreview || photoLock
         let largest = query.matches("Library Largest Items size storage files photos videos")
         let optimize = query.matchesStorageOptimizer
         let about = query.matchesAbout
+        let guides = BackupGuide.allCases.filter { $0.matches(query) }
         return ThemedList {
             if look { Section { AppearanceSettingsCard() } }
-            if backupsAndPrivacy {
+            if backups || cloud {
                 Section {
                     if backups {
-                        NavigationLink { BackupSettingsView(onViewLibrary: onViewLibrary) } label: { SettingsRow("Backups", symbol: "externaldrive") }
+                        NavigationLink { BackupSettingsView(onViewLibrary: onViewLibrary) } label: {
+                            SettingsRow("Backups", symbol: "externaldrive", detail: "Save or check a full copy in Files")
+                        }
                     }
                     if cloud {
-                        NavigationLink { CloudBackupView() } label: { SettingsRow("Cloud Copies", symbol: "icloud") }
+                        NavigationLink { CloudBackupView() } label: {
+                            SettingsRow("Cloud Copies", symbol: "icloud", detail: "Back up selected items to MEGA or Koofr")
+                        }
                     }
+                } header: { StudioHeading("Backup & restore") }
+            }
+            if protection {
+                Section {
                     if privacy {
-                        NavigationLink { PrivacyAccessView() } label: { SettingsRow("Privacy & Access", symbol: "lock") }
+                        NavigationLink { PrivacyAccessView() } label: {
+                            SettingsRow("Privacy & Access", symbol: "lock", detail: "Manage your code, key and emergency lock")
+                        }
                     }
                     if hidePreview {
-                        NavigationLink { PhotoLockView(hiding: true) } label: { SettingsRow("Hide Preview", symbol: "eye.slash") }
-                            .accessibilityHint("Choose which photo and video previews to hide or show.")
-                            .accessibilityIdentifier("settings.hidePreview")
+                        NavigationLink { PhotoLockView(hiding: true) } label: {
+                            SettingsRow("Hide Preview", symbol: "eye.slash", detail: LibraryProtectionDetail.hide)
+                        }.accessibilityIdentifier("settings.hidePreview")
                     }
                     if photoLock {
-                        NavigationLink { PhotoLockView() } label: { SettingsRow("Photo Lock", symbol: "lock.fill") }
-                            .accessibilityHint("Protect items from deletion and new cloud uploads.")
-                            .accessibilityIdentifier("settings.photoLock")
+                        NavigationLink { PhotoLockView() } label: {
+                            SettingsRow("Photo Lock", symbol: "lock.fill", detail: LibraryProtectionDetail.lock)
+                        }.accessibilityIdentifier("settings.photoLock")
                     }
-                } header: { StudioHeading("Backups & privacy") }
+                } header: { StudioHeading("Privacy") }
             }
             if largest || optimize {
                 Section {
@@ -99,17 +115,20 @@ struct VaultSettingsView: View {
                     }
                     if optimize {
                         NavigationLink { StorageOptimizerView() } label: {
-                            SettingsRow("Storage Optimizer", symbol: "externaldrive.badge.checkmark", detail: "Review duplicates and estimate space")
+                            SettingsRow("Storage Optimizer", symbol: "externaldrive.badge.checkmark", detail: "Check library size and find exact copies")
                         }.disabled(vault.busy)
                     }
                 } header: { StudioHeading("Library") }
             }
-            if about {
+            if !guides.isEmpty || about {
                 Section {
-                    NavigationLink { AboutView() } label: { SettingsRow("About", symbol: "info.circle", value: AppBrand.version) }
+                    BackupGuideLinks(guides: guides)
+                    if about {
+                        NavigationLink { AboutView() } label: { SettingsRow("About", symbol: "info.circle", value: AppBrand.version) }
+                    }
                 } header: { StudioHeading("Help") }
             }
-            if !(look || backupsAndPrivacy || largest || optimize || about) && !query.matchesCalculatorLock {
+            if !(look || backups || cloud || protection || largest || optimize || about || !guides.isEmpty) && !query.matchesCalculatorLock {
                 ContentUnavailableView.search(text: search).listRowBackground(Color.clear)
                     .accessibilityIdentifier("settings.noResults")
             }
@@ -136,12 +155,18 @@ struct PrivacyAccessView: View {
                     SettingsRow("Replace Recovery Key", symbol: "key.fill", detail: "Save and verify a new backup")
                 }.accessibilityIdentifier("privacy.replaceKey")
                 NavigationLink { RecoveryKeyHelpView() } label: { SettingsRow("Forgot Your Calculator Code?", symbol: "key") }
-                NavigationLink { PhotoLockView() } label: { SettingsRow("Photo Lock", symbol: "lock.fill") }
-                    .accessibilityIdentifier("privacy.photoLock")
-                NavigationLink { PhotoLockView(hiding: true) } label: { SettingsRow("Hide Preview", symbol: "eye.slash") }
-                    .accessibilityIdentifier("privacy.hidePreview")
-                NavigationLink { PrivateSearchSettings(search: vault.textSearch) } label: { SettingsRow("Photo Indexing", symbol: "text.viewfinder") }
-            }
+            } header: { StudioHeading("Calculator access") }
+            Section {
+                NavigationLink { PhotoLockView() } label: {
+                    SettingsRow("Photo Lock", symbol: "lock.fill", detail: LibraryProtectionDetail.lock)
+                }.accessibilityIdentifier("privacy.photoLock")
+                NavigationLink { PhotoLockView(hiding: true) } label: {
+                    SettingsRow("Hide Preview", symbol: "eye.slash", detail: LibraryProtectionDetail.hide)
+                }.accessibilityIdentifier("privacy.hidePreview")
+                NavigationLink { PrivateSearchSettings(search: vault.textSearch) } label: {
+                    SettingsRow("Photo Indexing", symbol: "text.viewfinder", detail: "Search for words in photos on this phone")
+                }
+            } header: { StudioHeading("Library privacy") }
             EmergencyAccessSection()
             Section("Private storage") {
                 Text("Keep an external backup before deleting this app.")
@@ -204,7 +229,7 @@ struct BackupSettingsView: View {
             } footer: {
                 VStack(alignment: .leading, spacing: 12) {
                     BackupUpdateGuidance()
-                    StorageEstimateView(bytes: vault.items.reduce(Int64(0)) { $0 + Int64($1.byteCount) }, copies: 3)
+                    StorageEstimateView(bytes: vault.items.reduce(Int64(0)) { $0 + Int64($1.byteCount) }, copies: 3, showEstimate: false)
                 }
             }
             BackupActivitySection()

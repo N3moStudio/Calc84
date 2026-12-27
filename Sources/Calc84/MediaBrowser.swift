@@ -50,7 +50,8 @@ struct MediaBrowser: View {
                 } else {
                     MediaPager(items: liveItems, navigation: $navigation, previews: previews, reduceMotion: reduceMotion,
                                detailsPull: $detailsPull,
-                               showDetails: { sheet = .details(current) })
+                               showDetails: { sheet = .details(current) },
+                               dismissRevealed: { if sheet == nil && deletion == nil { dismissViewer() } })
                         .ignoresSafeArea()
                         .accessibilityAction(named: "Show Photo Info") { sheet = .details(current) }
                         .accessibilityAction(named: "Next Snap") { navigation.request(navigation.requested + 1) }
@@ -217,16 +218,23 @@ struct MediaDetailsPull {
     private static let openingDistance: CGFloat = 68
     var progress: CGFloat { min(1, upwardDistance / Self.openingDistance) }
 
-    static func shouldBegin(velocity: CGPoint, contentType: String) -> Bool {
+    static func shouldBegin(velocity: CGPoint, contentType: String, revealed: Bool = false) -> Bool {
         // PDFKit uses vertical drags to scroll through the document.
         guard UTType(contentType)?.conforms(to: .pdf) != true else { return false }
-        return -velocity.y > abs(velocity.x) * 1.2
+        // UIKit owns ordinary downward zoom transitions. A revealed item
+        // must never shrink into a thumbnail or participate in a snapshot.
+        return (velocity.y < 0 || revealed) && abs(velocity.y) > abs(velocity.x) * 1.2
     }
 
     func shouldOpen(onRelease velocity: CGPoint) -> Bool {
         guard upwardDistance > abs(translation.x) else { return false }
         return (upwardDistance >= Self.openingDistance && velocity.y < 100)
             || (upwardDistance >= 24 && velocity.y < -550)
+    }
+
+    func shouldDismiss(onRelease velocity: CGPoint) -> Bool {
+        MediaDetailsPull(translation: CGPoint(x: translation.x, y: -translation.y))
+            .shouldOpen(onRelease: CGPoint(x: velocity.x, y: -velocity.y))
     }
 }
 
@@ -238,6 +246,7 @@ private struct MediaPager: UIViewControllerRepresentable {
     let reduceMotion: Bool
     @Binding var detailsPull: CGFloat
     let showDetails: () -> Void
+    let dismissRevealed: () -> Void
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIViewController(context: Context) -> UIPageViewController {
         let page = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal)
@@ -267,17 +276,26 @@ private struct MediaPager: UIViewControllerRepresentable {
         var alive = true
         var interactionRevision: UInt64 = 0
         var operation: UInt64 = 0
+        private var dismissingID: UUID?
         init(_ parent: MediaPager) { self.parent = parent }
         @objc func pullDetails(_ gesture: UIPanGestureRecognizer) {
             let pull = MediaDetailsPull(translation: gesture.translation(in: gesture.view))
             switch gesture.state {
             case .began, .changed:
-                parent.detailsPull = pull.progress
+                parent.detailsPull = dismissingID == nil ? pull.progress : 0
             case .ended:
                 parent.detailsPull = 0
-                guard alive, !transitioning, parent.previews.zoomedID == nil,
-                      pull.shouldOpen(onRelease: gesture.velocity(in: gesture.view)) else { return }
-                parent.showDetails()
+                guard alive, !transitioning, parent.previews.zoomedID == nil else { return }
+                let velocity = gesture.velocity(in: gesture.view)
+                if let dismissingID {
+                    guard parent.previews.isRevealing, parent.previews.activeID == dismissingID,
+                          pull.shouldDismiss(onRelease: velocity) else { return }
+                    // The same private close as the chevron clears media and
+                    // suppresses animation before returning to the covered grid.
+                    parent.dismissRevealed()
+                } else if pull.shouldOpen(onRelease: velocity) {
+                    parent.showDetails()
+                }
             default:
                 parent.detailsPull = 0
             }
@@ -287,8 +305,13 @@ private struct MediaPager: UIViewControllerRepresentable {
             guard alive, !transitioning, parent.previews.zoomedID == nil,
                   parent.items.indices.contains(position),
                   let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
-            return MediaDetailsPull.shouldBegin(velocity: pan.velocity(in: pan.view),
-                                                contentType: parent.items[position].contentType)
+            let item = parent.items[position]
+            let velocity = pan.velocity(in: pan.view)
+            let revealed = item.isPreviewHidden && parent.previews.activeID == item.id && parent.previews.isRevealing
+            guard MediaDetailsPull.shouldBegin(velocity: velocity, contentType: item.contentType,
+                                               revealed: revealed) else { return false }
+            dismissingID = velocity.y > 0 ? item.id : nil
+            return true
         }
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
         func reconcile(_ page: UIPageViewController) {
@@ -408,6 +431,104 @@ private struct MediaPage: View {
     }
 }
 
+struct MediaBackupSummary {
+    static func text(for id: UUID, report: BackupHealth, uploading: CloudProvider? = nil) -> String {
+        // A catalog can be out of date while still proving that it contains
+        // this immutable original. Don't claim an edited item is up to date.
+        var saved = report.currentFilesCopy ? ["Files"] : []
+        var outstanding = [String]()
+        for provider in CloudProvider.backupProviders {
+            if report.copies[provider]?.contains(id) == true {
+                saved.append(provider.title)
+            }
+            if uploading == provider {
+                outstanding.append("Backing up to " + provider.title)
+            } else if report.failed[provider]?.contains(id) == true {
+                outstanding.append(provider.title + " backup failed")
+            } else if report.scheduled[provider]?.contains(id) == true && report.copies[provider]?.contains(id) != true {
+                outstanding.append(provider.title + " backup pending")
+            }
+        }
+        if !saved.isEmpty { outstanding.insert("Original saved in " + saved.joined(separator: ", "), at: 0) }
+        if outstanding.isEmpty { return report.pendingIDs.contains(id) ? "Backup pending" : "No verified backup" }
+        return outstanding.joined(separator: " · ")
+    }
+}
+
+private struct MediaBackupStatusRow: View {
+    let item: VaultItem
+    @ObservedObject var cloud: CloudBackupModel
+    @EnvironmentObject private var vault: VaultModel
+    @Environment(\.calc84Theme) private var theme
+
+    var body: some View {
+        let report = cloud.backupHealth(for: vault, items: [item])
+        let summary = MediaBackupSummary.text(for: item.id, report: report,
+            uploading: cloud.transferringItem == item.id ? cloud.activeProvider : nil)
+        NavigationLink {
+            CloudItemStatusView(item: item).environmentObject(cloud)
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Backup Status")
+                Text(summary).font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Calc84Palette.color(.text, theme: theme))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityIdentifier("media.backupStatus")
+        .accessibilityLabel("Backup Status")
+        .accessibilityValue(summary)
+        .accessibilityHint("Manage MEGA and Koofr separately.")
+    }
+}
+
+private struct CloudLockToggle: View {
+    let item: VaultItem
+    @EnvironmentObject private var vault: VaultModel
+    @Environment(\.calc84Theme) private var theme
+    @State private var confirming = false
+    @State private var failed = false
+
+    var body: some View {
+        let blocked = CloudProvider.backupProviders.filter { vault.cloudPreferences[$0].blocked.contains(item.id) }
+        let locked = blocked.count == CloudProvider.backupProviders.count
+        let help = blocked.count == 1
+            ? "\(blocked[0].title) is blocked. Turn on to block both services."
+            : "Stops new MEGA and Koofr uploads. Files backups and existing copies stay intact."
+        Toggle(isOn: Binding(get: { locked }, set: { enabled in
+            if enabled { save(true) } else { confirming = true }
+        })) {
+            VStack(alignment: .leading, spacing: 4) {
+                Label("Cloud Lock", systemImage: "icloud.slash")
+                Text(help).font(.footnote).foregroundStyle(Calc84Palette.color(.muted, theme: theme))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .disabled(vault.busy || item.deletedAt != nil)
+        .accessibilityIdentifier("media.cloudLock")
+        .accessibilityLabel("Cloud Lock")
+        .accessibilityHint(help)
+        .photoSafetyAlert("Turn Off Cloud Lock?", isPresented: $confirming, presenting: item.id,
+                          action: { _ in "Turn Off" }, message: { _ in
+            let effect = item.isDeletionProtected ? "Photo Lock will still block uploads." : "Automatic uploads may resume."
+            return "This clears Never Upload for both MEGA and Koofr, including choices made separately. \(effect) To keep one blocked, use Backup Status."
+        }) { _ in save(false) }
+        if failed {
+            Text("Couldn’t change Cloud Lock. Try again.").font(.footnote)
+        }
+    }
+
+    private func save(_ enabled: Bool) {
+        let ticket = vault.generation
+        Task {
+            guard vault.unlocked, ticket == vault.generation else { return }
+            let saved = await vault.setCloudLock([item.id], enabled: enabled)
+            guard vault.unlocked, ticket == vault.generation else { return }
+            failed = !saved
+        }
+    }
+}
+
 private struct MediaDetailsView: View {
     let item: VaultItem
     @EnvironmentObject private var vault: VaultModel
@@ -420,44 +541,39 @@ private struct MediaDetailsView: View {
         let sizeText = ByteCountFormatter.string(fromByteCount: Int64(value.byteCount), countStyle: .file)
         let typeText = type?.localizedDescription ?? value.contentType
         let symbol = type?.conforms(to: .movie) == true ? "film" : type?.conforms(to: .image) == true ? "photo" : "doc"
-        return Group {
-            #if targetEnvironment(simulator) && CALC84_REVIEW_B
-            let layout = size.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-                : AnyLayout(HStackLayout(spacing: 12))
-            layout {
-                Image(systemName: symbol).font(.title2)
-                    .foregroundStyle(Calc84Palette.color(.accent, theme: theme)).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(value.name).font(.headline).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-                    Text("\(typeText) · \(sizeText)").font(.subheadline)
-                        .foregroundStyle(Calc84Palette.color(.muted, theme: theme))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }.padding(.vertical, 4)
-            #else
-            Label {
+        let layout = size.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            Image(systemName: symbol).font(.title2)
+                .foregroundStyle(Calc84Palette.color(.accent, theme: theme)).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
                 Text(value.name).font(.headline).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            } icon: {
-                Image(systemName: symbol).foregroundStyle(Calc84Palette.color(.accent, theme: theme))
+                Text("\(typeText) · \(sizeText)").font(.subheadline)
+                    .foregroundStyle(Calc84Palette.color(.muted, theme: theme))
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            LabeledContent("Type", value: typeText)
-            LabeledContent("Size", value: sizeText)
-            #endif
-        }
+        }.padding(.vertical, 4)
     }
     var body: some View {
-        let item = vault.items.first(where: { $0.id == self.item.id }) ?? self.item
+        if vault.unlocked, let live = vault.items.first(where: { $0.id == item.id && $0.visible }),
+           live.isPreviewHidden == item.isPreviewHidden {
+            details(for: live)
+        }
+    }
+
+    private func details(for item: VaultItem) -> some View {
         NavigationStack {
             ThemedForm {
                 Section("File") {
                     fileDetails(item)
+                    MediaBackupStatusRow(item: item, cloud: vault.cloud)
                     if !item.albumNames.isEmpty { LabeledContent("Albums", value: item.albumNames.joined(separator: ", ")) }
                     if let tags = item.tags, !tags.isEmpty { LabeledContent("Tags", value: tags.joined(separator: ", ")) }
                 }
                 Section("Dates") {
-                    if let date = item.captured { LabeledContent("Captured") { Text(date, format: .dateTime) } }
-                    else { Text("Original capture date unavailable.") }
+                    if let date = item.captured { LabeledContent("Date taken") { Text(date, format: .dateTime) } }
+                    else { LabeledContent("Date taken", value: "Unknown") }
                     LabeledContent("Imported") { Text(item.added, format: .dateTime) }
                     if item.deletedAt == nil,
                        let type = UTType(item.contentType), type.conforms(to: .image) || type.conforms(to: .movie) {
@@ -469,13 +585,13 @@ private struct MediaDetailsView: View {
                 if let duration = item.duration { Section { LabeledContent("Duration", value: Duration.seconds(duration).formatted(.time(pattern: .hourMinuteSecond))) } }
                 if item.companionID != nil { Section { Text("Live Photo · hold the image to play. Both original resources are retained for export.") } }
                 if let latitude = item.latitude, let longitude = item.longitude {
-                    Section("Stored Location") { Text("\(latitude), \(longitude)").textSelection(.enabled) }
+                    Section("Location") { Text("\(latitude), \(longitude)").textSelection(.enabled) }
                 }
-                Section {
-                    if item.deletedAt == nil || item.isDeletionProtected {
+                if item.deletedAt == nil || item.isDeletionProtected {
+                    Section {
+                        if item.deletedAt == nil { CloudLockToggle(item: item) }
                         PhotoLockToggle(item: item)
                     }
-                    NavigationLink("Backup Status") { CloudItemStatusView(item: item).environmentObject(vault.cloud) }
                 }
             }
             .navigationTitle("Details").navigationBarTitleDisplayMode(.inline)

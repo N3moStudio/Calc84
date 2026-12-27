@@ -37,41 +37,36 @@ extension Calc84UITests {
         startReviewLibrary()
         var library: XCUIElement { app.tabBars.firstMatch.buttons["Library"] }
         var filters: [XCUIElement] {
-            ["All", "Photos", "Videos", "Favs"].map { title in
+            ["Photos", "Videos", "Favs"].map { title in
                 app.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
             }
         }
-        var all: XCUIElement { filters[0] }
-        var photos: XCUIElement { filters[1] }
-        var videos: XCUIElement { filters[2] }
+        var all: XCUIElement { app.buttons.matching(NSPredicate(format: "label == %@", "All")).firstMatch }
+        var photos: XCUIElement { filters[0] }
+        var videos: XCUIElement { filters[1] }
         let noVideos = app.staticTexts["No Videos"]
         let entries = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Photo, '"))
         let photo = entries.firstMatch
 
-        func selected(_ filter: XCUIElement, line: UInt = #line) {
-            // The tab bar and the filter row can return in different frames
-            // after a full-screen viewer. Require both in the same poll.
-            let tab = library, controls = filters
+        func selected(_ filter: XCUIElement? = nil, line: UInt = #line) {
+            // All is only an action when there is a filter to clear. With
+            // everything visible the three original chips are unselected.
+            let tab = library, controls = filters, reset = all
+            let expected = filter == nil ? 0 : 1
             let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                tab.exists && tab.isSelected && tab.isHittable &&
-                filter.exists && filter.isSelected && filter.isHittable &&
-                controls.allSatisfy { $0.exists } && controls.filter { $0.isSelected }.count == 1
+                guard tab.exists && tab.isSelected && tab.isHittable,
+                      controls.allSatisfy({ $0.exists && $0.isHittable }),
+                      controls.filter({ $0.isSelected }).count == expected else { return false }
+                guard let filter else { return !reset.exists }
+                return filter.isSelected && filter.isHittable && reset.exists && reset.isHittable
             }, object: nil)
             let result = XCTWaiter.wait(for: [settled], timeout: 10)
             if result != .completed {
-                // Only source lines and control states survive review log sanitization.
-                for target in [tab, filter] {
-                    let exists = target.exists
-                    print("QA_TARGET line=\(line) exists=\(exists) enabled=\(exists && target.isEnabled) hit=\(exists && target.isHittable)")
-                }
-                XCTAssertTrue(tab.exists, "Missing Library tab")
-                XCTAssertTrue(tab.isSelected, "Library tab lost selection")
-                XCTAssertTrue(tab.isHittable, "Library tab obstructed")
-                XCTAssertTrue(filter.exists, "Missing expected filter")
-                XCTAssertTrue(filter.isSelected, "Wrong filter selected")
-                XCTAssertTrue(filter.isHittable, "Expected filter obstructed")
-                XCTAssertTrue(controls.allSatisfy { $0.exists }, "Incomplete filter row")
-                XCTAssertEqual(controls.filter { $0.isSelected }.count, 1, "Expected a single selected filter")
+                XCTAssertTrue(tab.exists && tab.isSelected && tab.isHittable, "Library did not settle")
+                XCTAssertTrue(controls.allSatisfy { $0.exists && $0.isHittable }, "Incomplete filter row")
+                XCTAssertEqual(controls.filter { $0.isSelected }.count, expected)
+                XCTAssertEqual(reset.exists, filter != nil)
+                if let filter { XCTAssertTrue(filter.isSelected && filter.isHittable && reset.isHittable) }
             }
             XCTAssertEqual(result, .completed, line: line)
         }
@@ -88,7 +83,7 @@ extension Calc84UITests {
         }
 
         XCTAssertTrue(app.staticTexts["Your memories go here"].waitForExistence(timeout: 8))
-        selected(all)
+        selected()
         for filter in filters {
             XCTAssertTrue(filter.isHittable && filter.isEnabled)
             XCTAssertGreaterThanOrEqual(min(filter.frame.width, filter.frame.height), 43.9)
@@ -99,6 +94,11 @@ extension Calc84UITests {
         XCTAssertGreaterThanOrEqual(videos.frame.width, 56)
         XCTAssertLessThanOrEqual(photos.frame.maxX, videos.frame.minX + 0.5)
         XCTAssertEqual(entries.count, 0)
+        let plus = app.buttons["Add to Library"].firstMatch
+        XCTAssertTrue(plus.isHittable)
+        XCTAssertEqual(plus.frame.width, 44, accuracy: 1)
+        XCTAssertEqual(plus.frame.height, 44, accuracy: 1)
+        XCTAssertFalse(app.buttons["library.hidden"].exists)
         try recordReview("review-library-all")
 
         try importSeededPhoto()
@@ -109,7 +109,7 @@ extension Calc84UITests {
         snooze.tap()
         XCTAssertTrue(snooze.waitForNonExistence(timeout: 5))
         XCTAssertFalse(app.buttons["backup.reminder.open"].exists)
-        selected(all)
+        selected()
         checkPhoto()
         let originalLabel = photo.label
         try recordReview("review-library-added")
@@ -118,7 +118,7 @@ extension Calc84UITests {
         selected(photos)
         checkPhoto()
         library.tap()
-        selected(all)
+        selected()
         checkPhoto()
         videos.tap()
         selected(videos)
@@ -128,14 +128,14 @@ extension Calc84UITests {
         try recordReview("review-library-videos")
         // Exercise the filter itself, independently of the empty-state action.
         all.tap()
-        selected(all)
+        selected()
         checkPhoto()
         // Reselecting Library must also repopulate an empty filtered grid.
         videos.tap()
         selected(videos)
         XCTAssertTrue(noVideos.waitForExistence(timeout: 6))
         library.tap()
-        selected(all)
+        selected()
         checkPhoto()
 
         let sort = app.buttons["Sort Snaps"].firstMatch
@@ -170,6 +170,10 @@ extension Calc84UITests {
         XCTAssertTrue(details.waitForExistence(timeout: 8))
         XCTAssertTrue(details.buttons["Done"].isHittable)
         try recordReview("review-library-details")
+        let status = app.descendants(matching: .any).matching(identifier: "media.backupStatus").firstMatch
+        XCTAssertTrue(status.waitForExistence(timeout: 6))
+        XCTAssertTrue(status.isHittable)
+        XCTAssertEqual(status.value as? String, "No verified backup")
         details.buttons["Done"].tap()
         XCTAssertTrue(details.waitForNonExistence(timeout: 5))
         XCTAssertTrue(info.waitForExistence(timeout: 5))
@@ -180,7 +184,7 @@ extension Calc84UITests {
         // Closing the viewer starts UIKit's zoom back to the source thumbnail.
         // Wait for the grid to be usable without tapping anything to reset it.
         checkPhoto()
-        selected(all)
+        selected()
         XCTAssertTrue(photo.label == originalLabel)
     }
     #endif
@@ -285,6 +289,10 @@ extension Calc84UITests {
         revealDetailsControl(editor)
         editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.navigationBars["Date & Location"].waitForExistence(timeout: 10))
+        #if !CALC84_BASELINE
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Seconds'")).firstMatch.exists)
+        XCTAssertFalse(app.switches["Store a location"].exists)
+        #endif
         try recordReview("review-metadata")
     }
 

@@ -3,16 +3,11 @@ import SwiftUI
 import CalcCore
 
 struct AboutView: View {
-    @EnvironmentObject private var vault: VaultModel
     var body: some View {
         ThemedList {
             Section { Calc84Identity() }
-            Section("Storage") {
-                LabeledContent("Originals and resources", value: ByteCountFormatter.string(fromByteCount: vault.items.reduce(0) { $0 + Int64($1.byteCount) }, countStyle: .file))
-                LabeledContent("Stored resources", value: "\(vault.items.count) / \(VaultLimits.itemCount)")
-                Text("Thumbnails and Live Photo videos each count as a resource. Keep a checked backup and its recovery key outside this app.")
-            }
-            Section("Help") {
+            LibrarySizeSection()
+            Section {
                 Link(destination: AppBrand.support) { SettingsRow("Support & source", symbol: "arrow.up.right.square") }
                 NavigationLink {
                     ThemedList {
@@ -37,6 +32,10 @@ struct AboutView: View {
                         .navigationTitle("Privacy").navigationBarTitleDisplayMode(.inline)
                 } label: { SettingsRow("Privacy", symbol: "hand.raised") }
                 NavigationLink { NoticesView() } label: { SettingsRow("Third-party notices", symbol: "doc.text") }
+            } header: {
+                StudioHeading("Help")
+            } footer: {
+                Text("Keep a checked backup outside Calc84 and store its recovery key separately.")
             }
         }.navigationTitle("About").navigationBarTitleDisplayMode(.inline)
     }

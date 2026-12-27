@@ -90,7 +90,7 @@ final class StudioAppearanceTests: XCTestCase {
             XCTAssertTrue(query.matchesBackups, text)
             XCTAssertFalse(query.matchesCloudCopies, text)
         }
-        for text in ["Originals and resources", "Stored resources", "Support & source", "guide recovery",
+        for text in ["Library size", "Originals and resources", "Stored resources", "Support & source", "guide recovery",
                      "Privacy", "Third-party notices"] {
             XCTAssertTrue(StudioQuery(text).matchesAbout, text)
         }
@@ -109,6 +109,16 @@ final class StudioAppearanceTests: XCTestCase {
         }
         XCTAssertTrue(StudioQuery("Lock & Return to Calculator").matchesCalculatorLock)
         XCTAssertTrue(StudioQuery("Find Exact Copies").matchesStorageOptimizer)
+        XCTAssertTrue(StudioQuery("Library size").matchesStorageOptimizer)
+        for guide in BackupGuide.allCases {
+            XCTAssertTrue(guide.matches(StudioQuery("help")))
+            XCTAssertTrue(guide.matches(StudioQuery(guide.rawValue)))
+            XCTAssertFalse(guide.matches(StudioQuery("backup reminders")))
+            XCTAssertFalse(guide.matches(StudioQuery("choose backup files")))
+        }
+        XCTAssertTrue(BackupGuide.key.matches(StudioQuery("forgot calculator code")))
+        XCTAssertTrue(BackupGuide.cloud.matches(StudioQuery("Koofr guide")))
+        XCTAssertFalse(BackupGuide.files.matches(StudioQuery("Koofr guide")))
         XCTAssertFalse(StudioQuery("Find Exact Copies").matchesCloudCopies)
         XCTAssertFalse(StudioQuery("Require Cloud Backup Before Deletion").matchesCloudCopies)
         XCTAssertFalse(StudioQuery("Require Cloud Backup Before Deletion").matchesPrivacy)
@@ -121,5 +131,14 @@ final class StudioAppearanceTests: XCTestCase {
         XCTAssertFalse(StudioQuery("Never Upload").matchesPrivacy)
         XCTAssertFalse(StudioQuery("backup reminders").matchesCloudCopies)
         XCTAssertFalse(StudioQuery("forgot code qzx").matchesPrivacy)
+    }
+
+    func testLibrarySizeCountsOnlyCurrentResourcesOnce() {
+        let photo = UUID(), preview = UUID(), motion = UUID(), stale = UUID()
+        let report = LibraryStorageReport(encryptedBytes: 9000, searchBytes: 2000,
+            resourceBytes: [photo: 3000, preview: 250, motion: 1500, stale: 700])
+        XCTAssertEqual(report.librarySize(for: []), 0)
+        XCTAssertEqual(report.librarySize(for: [photo, preview, motion, preview]), 4750)
+        XCTAssertNil(report.librarySize(for: [photo, UUID()]))
     }
 }

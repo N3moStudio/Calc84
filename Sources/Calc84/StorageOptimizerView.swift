@@ -6,65 +6,53 @@ private func storageSize(_ bytes: Int64) -> String {
     ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
 }
 
-struct StorageOptimizerView: View {
+extension LibraryStorageReport {
+    // The manifest includes each thumbnail and Live Photo companion itself.
+    // Sum its IDs once, excluding temporary files and the private search index.
+    func librarySize(for ids: Set<UUID>) -> Int64? {
+        var bytes: Int64 = 0
+        for id in ids {
+            guard let size = resourceBytes[id] else { return nil }
+            bytes += size
+        }
+        return bytes
+    }
+}
+
+struct LibrarySizeSection: View {
     @EnvironmentObject private var vault: VaultModel
-    @EnvironmentObject private var cloud: CloudBackupModel
-    @State private var report: LibraryStorageReport?
+    @State private var bytes: Int64?
     @State private var error: String?
     @State private var measurement = UUID()
 
     var body: some View {
-        ThemedList {
-            Section {
-                NavigationLink {
-                    ExactCopiesView()
-                } label: {
-                    SettingsRow("Find Exact Copies", symbol: "square.on.square",
-                                detail: "Compare originals on this device and choose which copies to keep.")
-                }.disabled(vault.busy || !vault.unlocked)
-            } footer: {
-                if vault.busy { Text("Wait for the current library operation to finish before scanning.") }
-            }
-            if let report {
-                ForEach(CloudProvider.backupProviders) { provider in
-                    let policy = vault.cloudPreferences[provider]
-                    let forecast = CloudStorageForecast(items: vault.items, report: report, policy: policy,
-                                                        receipt: cloud.receipt(for: provider), libraryID: cloud.libraryID)
-                    ProviderForecast(provider: provider, forecast: forecast, emptyLibrary: vault.items.isEmpty,
-                                     automatic: policy.mode == .automatic,
-                                     approved: cloud.backupConnections.contains(provider))
-                }
-                let copies = AutomaticFolderBackups.retainedCount
-                let payload = report.resourceBytes.values.reduce(Int64(0), +)
-                Section {
-                    LabeledContent("One full copy", value: storageSize(payload))
-                    LabeledContent("\(copies) automatic copies", value: storageSize(payload * Int64(copies)))
-                    LabeledContent("During replacement", value: storageSize(payload * Int64(copies + 1)))
-                } header: {
-                    Text("iCloud Drive & Files")
-                } footer: {
-                    Text("Estimated encrypted file sizes include Recently Deleted and all cloud exclusions. The folder needs room for a new copy before rotating older ones. Catalogs, manual saves and delayed cleanup can require additional space.")
-                }
+        Section {
+            if let bytes {
+                LabeledContent("Library size", value: storageSize(bytes))
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("settings.librarySize")
             } else if let error {
-                Section {
-                    Text(error)
-                    Button("Retry Measurement") { measurement = UUID() }
-                }
+                Text(error)
+                Button("Retry Measurement") { measurement = UUID() }
             } else {
-                ProgressView("Measuring encrypted files…")
+                ProgressView("Measuring library size…")
             }
+        } footer: {
+            Text("Includes previews and items in Recently Deleted.")
         }
-        .navigationTitle("Storage Optimizer").navigationBarTitleDisplayMode(.inline)
-        .scrollDismissesKeyboard(.interactively)
-        .onAppear { cloud.refresh() }
-        .onChange(of: vault.items) { _, _ in report = nil; measurement = UUID() }
+        .onChange(of: vault.items) { _, _ in bytes = nil; measurement = UUID() }
         .task(id: measurement) {
+            guard vault.unlocked else { return }
             let ticket = vault.generation
             error = nil
             do {
-                let result = try await vault.engine.storageReport()
+                let report = try await vault.engine.storageReport()
                 guard !Task.isCancelled, vault.unlocked, ticket == vault.generation else { return }
-                report = result
+                if let total = report.librarySize(for: Set(vault.items.map(\.id))) {
+                    bytes = total
+                } else {
+                    error = "Couldn’t measure every file in the library."
+                }
             } catch {
                 guard !Task.isCancelled, vault.unlocked, ticket == vault.generation else { return }
                 self.error = error.localizedDescription
@@ -73,65 +61,24 @@ struct StorageOptimizerView: View {
     }
 }
 
-private struct ProviderForecast: View {
-    let provider: CloudProvider
-    let forecast: CloudStorageForecast
-    let emptyLibrary: Bool
-    let automatic: Bool
-    let approved: Bool
-    @State private var freeGB = ""
-    @Environment(\.locale) private var locale
+struct StorageOptimizerView: View {
+    @EnvironmentObject private var vault: VaultModel
 
     var body: some View {
-        Section {
-            if !approved {
-                Label("Planning only. Uploads are off.", systemImage: "icloud.slash")
-                    .font(.subheadline)
-            }
-            if forecast.missingCount > 0 {
-                Text("Couldn’t measure all selected files. Check the library before relying on a forecast.")
-            } else if emptyLibrary {
-                Text("Add photos or files to your library to estimate storage.")
-            } else if forecast.eligibleCount == 0 {
-                Text(automatic
-                     ? "No eligible items. Review your settings for \(provider.title) under Cloud Copies."
-                     : "No eligible items. In Cloud Copies, open \(provider.title) and tap Choose Items.")
-            } else {
-                LabeledContent("Outside last backup", value: storageSize(forecast.pendingBytes))
-                LabeledContent("Imported in 30 days", value: storageSize(forecast.recentBytes))
-                LabeledContent("Free space (GB)") {
-                    TextField("Enter GB", text: $freeGB).multilineTextAlignment(.trailing)
-                        .keyboardType(.decimalPad).accessibilityLabel("\(provider.title) free space in GB")
-                }
-                if !freeGB.isEmpty {
-                    Text(estimate).font(.headline).accessibilityIdentifier("storage.forecast." + provider.rawValue)
-                }
-            }
-        } header: {
-            Text("\(provider.title) forecast")
-        } footer: {
-            if forecast.eligibleCount > 0 && forecast.missingCount == 0 {
-                Text("Enter the free space shown in \(provider.title). The estimate reserves space for items outside the last completed backup, then uses 30 days of \(automatic ? "eligible" : "manually selected") imports. Catalogs, other files and unusual import batches can change the result. This value stays on this screen.")
+        ThemedList {
+            LibrarySizeSection()
+            Section {
+                NavigationLink {
+                    ExactCopiesView()
+                } label: {
+                    SettingsRow("Find Exact Copies", symbol: "square.on.square",
+                                detail: "Compare originals and choose which copies to keep")
+                }.disabled(vault.busy || !vault.unlocked)
+            } footer: {
+                if vault.busy { Text("Wait for the current library operation to finish before scanning.") }
             }
         }
-    }
-
-    private var estimate: String {
-        guard let bytes = CloudStorageForecast.bytes(fromGB: freeGB, locale: locale) else {
-            return "Enter a nonnegative number in GB."
-        }
-        switch forecast.estimate(freeBytes: bytes) {
-        case .incomplete: return "Storage estimate unavailable."
-        case .shortfall(let amount): return "About \(storageSize(amount)) more needed for the next backup."
-        case .full: return "No room left for additional files."
-        case .noRecentActivity: return "No recent imports to estimate a growth rate."
-        case .days(let days):
-            if days < 1 { return "Less than one day of space left." }
-            if days >= 3650 { return "Over 10 years at this rate." }
-            if days >= 60 { return "About \(Int((days / 30).rounded())) months left." }
-            let whole = Int(days.rounded())
-            return "About \(whole) \(whole == 1 ? "day" : "days") left."
-        }
+        .navigationTitle("Storage Optimizer").navigationBarTitleDisplayMode(.inline)
     }
 }
 

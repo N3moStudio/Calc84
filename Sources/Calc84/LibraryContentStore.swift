@@ -19,6 +19,7 @@ struct LibraryQuery: Equatable {
 @MainActor
 final class LibraryContentStore: ObservableObject {
     @Published private(set) var sections: [LibrarySection] = []
+    private(set) var hasHiddenPreviews = false
     private(set) var visible: [VaultItem] = []
     private(set) var albumItems: [VaultItem] = []
     private(set) var albums: [String] = []
@@ -42,6 +43,7 @@ final class LibraryContentStore: ObservableObject {
         let text = recognizedText ?? self.recognizedText
         if itemsChanged || textChanged {
             if itemsChanged {
+                hasHiddenPreviews = items.contains { $0.visible && $0.deletedAt == nil && $0.isPreviewHidden }
                 let ids = Set(items.map(\.id))
                 documents = documents.filter { ids.contains($0.key) }
             }

@@ -20,6 +20,7 @@ struct CaptureMetadataEditor: View {
     let item: VaultItem
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.calendar) private var calendar
     @State private var hasDate: Bool
     @State private var date: Date
     @State private var hasLocation: Bool
@@ -52,29 +53,34 @@ struct CaptureMetadataEditor: View {
     private var modified: Bool {
         (hasDate ? date : nil) != item.captured || lat != item.latitude || lon != item.longitude
     }
-    private var seconds: Binding<Int> {
-        Binding(get: { Calendar.current.component(.second, from: date) }, set: { value in
-            let old = Calendar.current.component(.second, from: date)
-            date = date.addingTimeInterval(TimeInterval(value - old))
+    // A minute-only picker can return a date on the minute boundary. Move
+    // the original by whole minutes so even fractional seconds survive.
+    static func updatingMinute(of original: Date, to selection: Date, calendar: Calendar) -> Date {
+        guard let old = calendar.dateInterval(of: .minute, for: original),
+              let new = calendar.dateInterval(of: .minute, for: selection) else { return original }
+        return original.addingTimeInterval(new.start.timeIntervalSince(old.start))
+    }
+
+    private var dateSelection: Binding<Date> {
+        Binding(get: { date }, set: { value in
+            date = Self.updatingMinute(of: date, to: value, calendar: calendar)
         })
     }
     var body: some View {
         ThemedForm {
             Section {
-                if item.captured == nil { Toggle("Set capture date", isOn: $hasDate) }
+                if item.captured == nil { Toggle("Add date and time", isOn: $hasDate) }
                 if hasDate {
-                    DatePicker("Captured", selection: $date, displayedComponents: [.date, .hourAndMinute])
-                    Stepper("Seconds · \(seconds.wrappedValue)", value: seconds, in: 0...59)
+                    DatePicker("Date taken", selection: dateSelection, displayedComponents: [.date, .hourAndMinute])
                 }
             } header: { Text("Date and time") } footer: {
                 if hasDate {
-                    Text("Shown in \(TimeZone.current.identifier). The import date stays the same.")
+                    Text("Times are in \(TimeZone.current.identifier). The import date stays the same.")
                 } else {
-                    Text("No stored date. Turn this on to choose when it was taken.")
+                    Text("The original has no date. Choose when it was taken.")
                 }
             }
             Section {
-                Toggle("Store a location", isOn: $hasLocation)
                 if hasLocation {
                     coordinateField("Latitude", value: $latitude, hint: "−90 to 90")
                     coordinateField("Longitude", value: $longitude, hint: "−180 to 180")
@@ -82,9 +88,18 @@ struct CaptureMetadataEditor: View {
                         Text("Enter decimal degrees. South and west use negative values.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
+                    Button("Remove location", systemImage: "location.slash") {
+                        editing = false
+                        hasLocation = false
+                    }
+                } else if item.latitude != nil && item.longitude != nil {
+                    Text("Save to remove the location from this library.")
+                    Button("Undo removal") { hasLocation = true }
+                } else {
+                    Button("Add location", systemImage: "location") { hasLocation = true }
                 }
-            } header: { Text("Location") } footer: {
-                Text("Changes apply to the encrypted library and future backups. Original files still contain their original metadata. Use a metadata-free photo copy to share without GPS.")
+            } header: { Text(hasLocation ? "Change location" : "Location") } footer: {
+                Text("Changes apply to this library and future backups. Originals keep their metadata. Share a photo copy without metadata to leave out GPS.")
             }
             if let error { Section { Text(error).foregroundStyle(.red) } }
         }

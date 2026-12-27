@@ -141,7 +141,9 @@ WALKS = {
         'walk-calculator-menu', 'walk-calculator-input', 'walk-calculator-sheet']),
     'testMediaWalkthrough': ('walk-media', [
         'walk-library', 'walk-selection', 'walk-album-editor', 'walk-albums', 'walk-album-options', 'walk-album-grid',
-        'walk-search-empty', 'walk-search-results', 'walk-viewer']),
+        'walk-search-empty', 'walk-search-results', 'walk-viewer',
+        'walk-new-album', 'walk-utilities', 'walk-album-choices']),
+    'testBulkProtectionWalkthrough': ('walk-protection', ['walk-protect', 'walk-protected']),
     'testSettingsSearchAndReturnWalkthrough': ('walk-settings', [
         'walkthrough-settings', 'walkthrough-privacy', 'walkthrough-backups', 'walkthrough-about']),
 }
@@ -567,7 +569,7 @@ class Review:
         for method in sorted(remaining - keypad, key=lambda m: ('/testStudio' not in m, m)):
             with independent(method.rsplit('/', 1)[1]):
                 short = method.rsplit('/', 1)[1]
-                if short not in WALKS or short == 'testMediaWalkthrough':
+                if short not in WALKS or short in ('testMediaWalkthrough', 'testBulkProtectionWalkthrough'):
                     simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
                 if short == BACKUP_ROUTE:
                     simctl('launch', self.device, 'com.apple.DocumentsApp')
@@ -730,6 +732,30 @@ class Review:
         simctl('shutdown', self.device)
         failed.extend(self.independent_ui(ui))
         require(not failed and set(self.report['passed']) == app | ui, 'Gallery checks failed ' + ', '.join(failed))
+        verify_screens(OUT / 'screens', self.report)
+
+    def organize(self):
+        app = {m for m in expected(APP) if any('/' + suite + '/' in m for suite in (
+            'LibraryContentStoreTests', 'MediaDetailsPullTests', 'StudioAppearanceTests'))}
+        ui = {UI + '/' + UI + '/' + name for name in ('testMediaWalkthrough', 'testBulkProtectionWalkthrough')}
+        require(len(app) >= 23 and ui <= expected(UI), 'Missing photo or album checks')
+        failed = []
+        try:
+            self.xcode('photo-actions', app)
+        except GROUP_ERRORS:
+            failed.append('photo-actions')
+        simctl('shutdown', self.device)
+        failed.extend(self.independent_ui(ui))
+        require(not failed and set(self.report['passed']) == app | ui, 'Photo and album checks failed ' + ', '.join(failed))
+        verify_screens(OUT / 'screens', self.report)
+
+    def preferences(self):
+        names = ('testSettingsAndRecoveryMenusReturnWithoutChangingTheLibrary', 'testSettingsSearchAndReturnWalkthrough',
+                 'testStudioSizeThemesAndRelaunch', 'testStudioAccessibilityLayout')
+        methods = {UI + '/' + UI + '/' + name for name in names}
+        require(methods <= expected(UI), 'Missing settings and help checks')
+        failed = self.independent_ui(methods)
+        require(not failed and set(self.report['passed']) == methods, 'Settings checks failed ' + ', '.join(failed))
         verify_screens(OUT / 'screens', self.report)
 
     def studio(self):
@@ -931,7 +957,7 @@ class Review:
         try:
             boot(self.device)
             self.xcode('build')
-            if self.phase in ('devices', 'designs', 'appearance', 'setup', 'walkthrough', 'sizing', 'studio'):
+            if self.phase in ('devices', 'designs', 'appearance', 'setup', 'walkthrough', 'sizing', 'studio', 'preferences'):
                 simctl('shutdown', self.device)
             getattr(self, self.phase)()
             require(self.report['source'] == source_digest(), 'Source changed during native QA')
@@ -1062,7 +1088,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'organize'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()

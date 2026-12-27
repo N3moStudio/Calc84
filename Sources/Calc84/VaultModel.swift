@@ -401,11 +401,11 @@ final class VaultModel: ObservableObject {
             items = result; albumPreferences = preferences; scheduleAutomaticBackup(); return true
         } catch { if ticket == generation { message = error.localizedDescription }; return false }
     }
-    func setAlbumPreference(_ value: AlbumPreference, name: String) async -> Bool {
+    func setAlbumPreference(_ value: AlbumPreference, name: String, createOnly: Bool = false) async -> Bool {
         guard unlocked, !busy else { return false }
         let operationToken = beginOperation(); defer { endOperation(operationToken) }; let ticket = generation
         do {
-            let result = try await engine.setAlbumPreference(value, name: name)
+            let result = try await engine.setAlbumPreference(value, name: name, createOnly: createOnly)
             guard recordCommittedChange(in: ticket) else { return false }
             albumPreferences = result; scheduleAutomaticBackup(); return true
         } catch { if ticket == generation { message = error.localizedDescription }; return false }
@@ -727,6 +727,22 @@ final class VaultModel: ObservableObject {
             scheduleAutomaticBackup()
             return true
         } catch { if generation == ticket { message = error.localizedDescription }; return false }
+    }
+    @discardableResult
+    func setCloudLock(_ ids: Set<UUID>, enabled: Bool) async -> Bool {
+        guard unlocked, !busy, !ids.isEmpty else { return false }
+        let token = beginOperation(), ticket = generation
+        defer { endOperation(token) }
+        do {
+            let updated = try await engine.setCloudLock(ids: ids, enabled: enabled)
+            guard recordCommittedChange(in: ticket) else { return false }
+            cloudPreferences = updated
+            scheduleAutomaticBackup()
+            return true
+        } catch {
+            if ticket == generation { message = error.localizedDescription }
+            return false
+        }
     }
     func saveCloudPolicy(_ policy: CloudBackupPolicy, provider: CloudProvider) async -> Bool {
         guard unlocked, !busy else { return false }

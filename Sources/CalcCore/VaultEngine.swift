@@ -38,8 +38,9 @@ public actor VaultEngine {
     public func organize(ids: Set<UUID>, albums: [String], tags: [String], mode: OrganizationMode) throws -> [VaultItem] {
         try repository.organize(ids: ids, albums: albums, tags: tags, mode: mode); return repository.items
     }
-    public func setAlbumPreference(_ value: AlbumPreference, name: String) throws -> [String: AlbumPreference] {
-        try repository.setAlbumPreference(value, name: name); return try repository.albumPreferences()
+    public func setAlbumPreference(_ value: AlbumPreference, name: String, createOnly: Bool = false) throws -> [String: AlbumPreference] {
+        try repository.setAlbumPreference(value, name: name, createOnly: createOnly)
+        return try repository.albumPreferences()
     }
     public func searchIndex() throws -> PrivateSearchIndex { try repository.searchIndex() }
     public func saveSearchIndex(_ value: PrivateSearchIndex) throws { try repository.saveSearchIndex(value) }
@@ -89,6 +90,9 @@ public actor VaultEngine {
     }
     public func backupExport() throws -> VaultBackupExport { try repository.backupExport() }
     public func cloudPreferences() throws -> CloudPreferences { try repository.cloudPreferences() }
+    public func setCloudLock(ids: Set<UUID>, enabled: Bool) throws -> CloudPreferences {
+        try repository.setCloudLock(ids: ids, enabled: enabled)
+    }
     public func setCloudPolicy(_ policy: CloudBackupPolicy, provider: CloudProvider) throws {
         try repository.setCloudPolicy(policy, provider: provider)
     }

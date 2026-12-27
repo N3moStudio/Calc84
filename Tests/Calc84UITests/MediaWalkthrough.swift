@@ -66,6 +66,44 @@ extension Calc84UITests {
         checkGrid()
         try captureCalculator("walk-library")
 
+        visit(albums)
+        let utilities = app.descendants(matching: .any).matching(identifier: "album.utilities").firstMatch
+        let anniversary = app.buttons["album.smart.anniversary"]
+        let deleted = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Recently Deleted")).firstMatch
+        checkTarget(utilities)
+        ready(anniversary)
+        utilities.tap()
+        XCTAssertTrue(anniversary.waitForNonExistence(timeout: 5))
+        ready(deleted)
+        visit(library)
+        visit(albums)
+        ready(utilities)
+        XCTAssertFalse(anniversary.exists)
+        utilities.tap()
+        ready(anniversary)
+        try captureCalculator("walk-utilities")
+
+        let newAlbum = app.buttons["album.new"]
+        checkTarget(newAlbum)
+        newAlbum.tap()
+        let creation = app.navigationBars["New Album"]
+        let create = creation.buttons["Create"]
+        let name = app.textFields["album.create.name"]
+        ready(name)
+        XCTAssertTrue(create.exists && !create.isEnabled)
+        name.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        name.typeText("Coast\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        ready(create)
+        XCTAssertEqual(name.value as? String, "Coast")
+        try captureCalculator("walk-new-album")
+        create.tap()
+        XCTAssertTrue(creation.waitForNonExistence(timeout: 10))
+        ready(app.buttons["Coast, 0 items"])
+        visit(library)
+        checkGrid()
+
         first.press(forDuration: 0.85)
         XCTAssertTrue(app.staticTexts["1 Snap Selected"].waitForExistence(timeout: 5))
         second.tap()
@@ -107,6 +145,24 @@ extension Calc84UITests {
         }
         XCTAssertEqual(committed, "Garden")
         try captureCalculator("walk-album-editor")
+        let existing = app.buttons["Coast"]
+        checkTarget(existing)
+        existing.tap()
+        XCTAssertTrue(existing.isSelected)
+        let tags = app.buttons["album.tags"]
+        let tagField = app.textFields["album.tags.field"]
+        XCTAssertFalse(tagField.exists)
+        checkTarget(tags)
+        tags.tap()
+        ready(tagField)
+        tagField.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        tagField.typeText("coastal\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(tagField.value as? String, "coastal")
+        XCTAssertTrue(existing.isSelected)
+        ready(save)
+        try captureCalculator("walk-album-choices")
         save.tap()
         XCTAssertTrue(editor.waitForNonExistence(timeout: 10))
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
@@ -119,6 +175,7 @@ extension Calc84UITests {
         let customize = app.buttons["Customize Garden"]
         let album = app.navigationBars["Garden"]
         checkTarget(garden)
+        checkTarget(app.buttons["Coast, 2 items"], beside: [garden])
         checkTarget(customize, beside: [garden])
         try captureCalculator("walk-albums")
 
@@ -184,8 +241,23 @@ extension Calc84UITests {
         XCTAssertFalse(app.buttons["Clear Search Query"].exists)
         ready(app.buttons["2 Snaps"])
         checkGrid()
-        // Both imports belong to Garden. Clearing the field temporarily
-        // restores both, so edit a second miss directly into a match.
+        // Find the two items by a tag alone. "coastal" is longer than
+        // the album name, so an album-only match cannot pass this check.
+        field.typeText("coastalx\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["No Matches"].waitForExistence(timeout: 5))
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        field.typeText(XCUIKeyboardKey.delete.rawValue + "\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "coastal")
+        ready(app.buttons["2 Snaps"])
+        checkGrid()
+        let clearQuery = app.buttons["Clear Search Query"]
+        ready(clearQuery)
+        clearQuery.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        // Repeat the miss-to-match transition with the newly named album.
         field.typeText("gardenx\n")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertEqual(field.value as? String, "gardenx")
@@ -267,7 +339,7 @@ extension Calc84UITests {
         XCTAssertTrue(first.waitForNonExistence(timeout: 5))
         visit(albums)
         XCTAssertTrue(videoGrid.waitForNonExistence(timeout: 5))
-        revealSmartAlbum(app.buttons["album.smart.anniversary"])
+        revealSmartAlbum(anniversary)
         visit(library)
         ready(app.buttons["2 Snaps"])
         checkGrid()

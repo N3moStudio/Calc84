@@ -38,10 +38,9 @@ struct ImportCapacityView: View {
                     else { Text("\(count) items selected") }
                     if let total {
                         LabeledContent("Original size", value: ByteCountFormatter.string(fromByteCount: total, countStyle: .file))
-                        StorageEstimateView(bytes: total)
+                        StorageEstimateView(bytes: total, checkedCapacity: available)
                     } else if !preparing {
                         Text("Photos and some file providers don’t supply exact sizes before download. Calc84 checks available space as each original becomes available.")
-                        if let available { Text(ByteCountFormatter.string(fromByteCount: available, countStyle: .file) + " available on this phone") }
                     }
                 } footer: { Text("Originals stay where they are. After a verified import, you can separately choose whether to move supported originals to Trash or Recently Deleted.") }
                 if let error { Section { Text(error).foregroundStyle(Calc84Palette.color(.muted)) } }

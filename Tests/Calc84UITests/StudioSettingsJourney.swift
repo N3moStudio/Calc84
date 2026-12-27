@@ -59,12 +59,13 @@ extension Calc84UITests {
         checkSize("Ultra compact")
         let sample = app.descendants(matching: .any).matching(identifier: "appearance.sample").firstMatch
         let icon = app.buttons["appearance.appIcon"].firstMatch
-        XCTAssertTrue(sample.waitForExistence(timeout: 5))
-        XCTAssertEqual(sample.value as? String, "128 plus 36 equals 164")
+        XCTAssertFalse(sample.exists)
+        XCTAssertFalse(app.staticTexts["128 + 36"].exists)
         XCTAssertTrue(icon.waitForExistence(timeout: 5))
-        XCTAssertTrue(icon.isHittable && !sample.frame.intersects(icon.frame))
+        XCTAssertEqual(icon.label, "App Icon")
+        XCTAssertTrue(icon.isHittable)
         XCTAssertGreaterThanOrEqual(icon.frame.height, 43.9)
-        XCTAssertLessThanOrEqual(sample.frame.maxY, slider.frame.minY)
+        XCTAssertLessThanOrEqual(icon.frame.maxY, slider.frame.minY)
         XCTAssertFalse(minus.isEnabled)
         for step in [minus, plus] {
             XCTAssertGreaterThanOrEqual(step.frame.width, 44)

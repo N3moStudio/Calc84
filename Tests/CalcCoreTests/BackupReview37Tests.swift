@@ -28,6 +28,44 @@ final class BackupReview37Tests: XCTestCase {
                    details: .init(captured: Date(timeIntervalSince1970: Double(number) * 86400)))
     }
 
+    func testCloudLockCommitsBothExclusionsOrNeither() throws {
+        let db = try library("cloud-lock")
+        let a = try add(1, to: db), b = try add(2, to: db), c = try add(3, to: db)
+        let ids: Set<UUID> = [a.id, b.id]
+        try db.setCloudPolicy(.init(mode: .automatic, blocked: [a.id, c.id]), provider: .mega)
+        try db.setCloudPolicy(.init(selected: ids), provider: .koofr)
+        let initial = try db.cloudPreferences()
+        XCTAssertThrowsError(try db.setCloudLock(ids: [a.id], enabled: false))
+        XCTAssertThrowsError(try db.setCloudLock(ids: [a.id, UUID()], enabled: true))
+        XCTAssertThrowsError(try db.setCloudLock(ids: [], enabled: true))
+        XCTAssertEqual(try db.cloudPreferences(), initial)
+        let locked = try db.setCloudLock(ids: ids, enabled: true)
+        XCTAssertEqual(locked.mega.mode, .automatic)
+        XCTAssertEqual(locked.koofr.selected, ids)
+        XCTAssertEqual(locked.koofr.mode, .manual)
+        for provider in CloudProvider.backupProviders {
+            XCTAssertTrue(locked[provider].itemIDs(in: db.items).isEmpty)
+        }
+        let credential = try db.credential()
+        db.lock()
+        XCTAssertThrowsError(try db.setCloudLock(ids: ids, enabled: false))
+        try db.unlock(credential: credential)
+        XCTAssertEqual(try db.cloudPreferences(), locked)
+        try db.setDeletionProtection(ids: [a.id], enabled: true)
+        try db.setPreviewHidden(ids: [b.id], enabled: true)
+        let cleared = try db.setCloudLock(ids: ids, enabled: false)
+        XCTAssertEqual(cleared.mega.blocked, [c.id])
+        XCTAssertEqual(cleared.koofr.selected, ids)
+        for provider in CloudProvider.backupProviders {
+            XCTAssertEqual(cleared[provider].itemIDs(in: db.items), [b.id])
+        }
+        XCTAssertTrue(db.items.first { $0.id == a.id }?.isDeletionProtected == true)
+        XCTAssertTrue(db.items.first { $0.id == b.id }?.isPreviewHidden == true)
+        try db.updateMany(ids: [b.id], deleted: true)
+        XCTAssertThrowsError(try db.setCloudLock(ids: ids, enabled: true))
+        XCTAssertEqual(try db.cloudPreferences(), cleared)
+    }
+
     func testPreviewHidingIsAtomicIndependentAndBackwardCompatible() throws {
         let db = try library("privacy")
         let a = try add(1, to: db), b = try add(2, to: db)
