@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 import CalcCore
 @testable import Calc84
 
@@ -49,7 +50,13 @@ final class PasswordBackupModelTests: XCTestCase {
         // The external-provider boundary is real. This local test copy must
         // never be accepted as a completed save in Files.
         let lastSave = defaults.string(forKey: "lastBackupDigest")
-        vault.finishBackupExport(request, destination: copy)
+        // Files can deliver success after the presentation binding clears.
+        // Exercise the delegate independently of the sheet's lifetime.
+        let owner = BackupSaveSession(request: request, vault: vault)
+        let picker = UIDocumentPickerViewController(forExporting: [request.url], asCopy: true)
+        picker.delegate = owner
+        owner.documentPicker(picker, didPickDocumentsAt: [copy])
+        owner.documentPickerWasCancelled(picker)
         try await drain(vault)
         XCTAssertNotNil(vault.backupActivity?.error)
         XCTAssertEqual(defaults.string(forKey: "lastBackupDigest"), lastSave)
@@ -97,7 +104,9 @@ final class PasswordBackupModelTests: XCTestCase {
         let before = UserDefaults.standard.string(forKey: "lastBackupDigest")
         let prepared = await vault.prepareBackupForFiles()
         let request = try XCTUnwrap(prepared)
-        vault.finishBackupExport(request, destination: nil, saveFailed: true)
+        let owner = BackupSaveSession(request: request, vault: vault)
+        let picker = UIDocumentPickerViewController(forExporting: [request.url], asCopy: true)
+        owner.documentPicker(picker, didPickDocumentsAt: [])
         try await drain(vault)
         XCTAssertEqual(vault.backupActivity?.title, "Files couldn’t save the backup.")
         XCTAssertNotNil(vault.backupActivity?.error)
@@ -105,9 +114,10 @@ final class PasswordBackupModelTests: XCTestCase {
         XCTAssertNil(vault.pendingBackup)
         let retry = await vault.prepareBackupForFiles()
         let second = try XCTUnwrap(retry)
-        vault.finishBackupExport(request, destination: nil)
+        owner.documentPickerWasCancelled(picker)
         XCTAssertEqual(vault.pendingBackup?.id, second.id)
-        vault.finishBackupExport(second, destination: nil)
+        let retryOwner = BackupSaveSession(request: second, vault: vault)
+        retryOwner.documentPickerWasCancelled(picker)
         try await drain(vault)
         XCTAssertEqual(vault.backupActivity?.title, "Save cancelled. No new backup was confirmed.")
         XCTAssertNil(vault.backupActivity?.error)

@@ -1,7 +1,6 @@
 #if os(iOS)
 import SwiftUI
-import CoreTransferable
-import UniformTypeIdentifiers
+import UIKit
 import CalcCore
 
 // Match the fixed names of nested settings to their top-level destinations.
@@ -218,42 +217,50 @@ struct RecoveryKeyHelpView: View {
     }
 }
 
-/// Hand Files the encrypted archive on disk. Never load a large backup into
-/// a Data representation, move the owned archive, or include a password.
-private struct EncryptedBackupFile: Transferable, Sendable {
-    let url: URL
-    static var transferRepresentation: some TransferRepresentation {
-        FileRepresentation(exportedContentType: UTType(exportedAs: "studio.n3mo.calc84.backup")) {
-            (file: EncryptedBackupFile) in
-            SentTransferredFile(file.url, allowAccessingOriginalFile: false)
-        }
+/// SwiftUI may clear a sheet binding before Files sends its delegate result.
+/// The Backups screen keeps this owner until the model retires the request.
+/// Holding the delegate does not hold a provider URL or a private session open.
+@MainActor
+final class BackupSaveSession: NSObject, Identifiable, UIDocumentPickerDelegate {
+    let request: PreparedBackup
+    let id: UUID
+    private weak var vault: VaultModel?
+
+    init(request: PreparedBackup, vault: VaultModel) {
+        self.request = request
+        self.id = request.id
+        self.vault = vault
+        super.init()
+    }
+
+    private func finish(_ destination: URL?, failed: Bool = false) {
+        guard let vault, vault.unlocked, request.generation == vault.generation,
+              vault.pendingBackup?.id == id else { return }
+        self.vault = nil
+        // Take the security scope before returning from the actual callback.
+        vault.finishBackupExport(request, destination: destination, saveFailed: failed)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard urls.count == 1 else { finish(nil, failed: true); return }
+        finish(urls[0])
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        finish(nil)
     }
 }
 
-/// Files clears its presentation binding before the completion callback.
-/// Keep the immutable request alive until an explicit outcome is delivered.
-private struct BackupFileExporter: View {
-    let request: PreparedBackup
-    let finish: (PreparedBackup, URL?, Bool) -> Void
-    @State private var presented = false
-    @State private var started = false
-
-    var body: some View {
-        Color.clear.frame(width: 0, height: 0)
-            .fileExporter(isPresented: $presented, item: EncryptedBackupFile(url: request.url),
-                          defaultFilename: request.url.deletingPathExtension().lastPathComponent,
-                          onCompletion: { result in
-                switch result {
-                case .success(let destination): finish(request, destination, false)
-                case .failure: finish(request, nil, true)
-                }
-            }, onCancellation: { finish(request, nil, false) })
-            .task {
-                guard !started, !Task.isCancelled else { return }
-                started = true
-                presented = true
-            }
+private struct BackupSavePicker: UIViewControllerRepresentable {
+    let session: BackupSaveSession
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forExporting: [session.request.url], asCopy: true)
+        picker.allowsMultipleSelection = false
+        picker.shouldShowFileExtensions = true
+        picker.delegate = session
+        return picker
     }
+    func updateUIViewController(_ picker: UIDocumentPickerViewController, context: Context) {}
 }
 
 struct BackupSettingsView: View {
@@ -262,7 +269,8 @@ struct BackupSettingsView: View {
     @AppStorage("backupFolderName") private var folderName = "Not connected"
     @AppStorage("privateBackupReminders") private var reminders = true
     // This screen owns exports; the visible Connected Folder page owns its folder picker.
-    @State private var activeExport: PreparedBackup?
+    @State private var activeExport: BackupSaveSession?
+    @State private var sheet: BackupSaveSession?
     @State private var visible = false
     var body: some View {
         ThemedList {
@@ -307,20 +315,14 @@ struct BackupSettingsView: View {
             guard !Task.isCancelled else { return }
             presentReadyBackup()
         }
-        .background {
-            if let request = activeExport, vault.unlocked, vault.pendingBackup?.id == request.id {
-                BackupFileExporter(request: request) { completed, destination, failed in
-                    guard activeExport?.id == completed.id, vault.pendingBackup?.id == completed.id,
-                          completed.generation == vault.generation, vault.unlocked else { return }
-                    // Acquire provider access inside the callback. An old
-                    // presentation can never finish a resumed backup.
-                    vault.finishBackupExport(completed, destination: destination, saveFailed: failed)
-                    activeExport = nil
-                }.id(request.id)
-            }
+        .sheet(item: $sheet) { session in
+            BackupSavePicker(session: session)
         }
         .onChange(of: vault.pendingBackup?.id) { _, next in
-            if activeExport?.id != next { activeExport = nil }
+            if activeExport?.id != next { activeExport = nil; sheet = nil }
+        }
+        .onChange(of: vault.unlocked) { _, unlocked in
+            if !unlocked { activeExport = nil; sheet = nil }
         }
     }
 
@@ -329,9 +331,11 @@ struct BackupSettingsView: View {
     }
 
     private func presentReadyBackup() {
-        guard visible, vault.unlocked, let request = vault.pendingBackup,
+        guard visible, vault.unlocked, sheet == nil, let request = vault.pendingBackup,
               activeExport?.id != request.id else { return }
-        activeExport = request
+        let owner = BackupSaveSession(request: request, vault: vault)
+        activeExport = owner
+        sheet = owner
     }
 }
 #endif
