@@ -143,7 +143,7 @@ WALKS = {
     'testMediaWalkthrough': ('walk-media', [
         'walk-library', 'walk-selection', 'walk-album-editor', 'walk-albums', 'walk-album-options', 'walk-album-grid',
         'walk-search-empty', 'walk-search-results', 'walk-viewer',
-        'walk-new-album', 'walk-utilities', 'walk-album-choices']),
+        'walk-new-album', 'walk-utilities', 'walk-collapsed', 'walk-album-choices']),
     'testBulkProtectionWalkthrough': ('walk-protection', ['walk-protect', 'walk-protected']),
     'testSettingsSearchAndReturnWalkthrough': ('walk-settings', [
         'walkthrough-settings', 'walkthrough-privacy', 'walkthrough-backups', 'walkthrough-about']),
@@ -296,6 +296,7 @@ class Review:
         for measure in re.findall(r'QA_FILES line=\d{1,4} selected=(?:true|false) confirmations=[012] alert=(?:true|false)|'
                                   r'QA_ALBUM field=(?:true|false) hasText=(?:true|false) placeholder=(?:true|false)|'
                                   r'QA_DETAILS bar=\d{1,4} row=-?\d{1,4} ready=(?:true|false)|'
+                                  r'QA_TAB line=\d{1,4} arrived=(?:true|false) library=(?:true|false) albums=(?:true|false) search=(?:true|false)|'
                                   r'QA_TARGET line=\d{1,4} exists=(?:true|false) enabled=(?:true|false) hit=(?:true|false)|'
                                   r'QA_FILTER selected=(?:true|false) all=(?:true|false) photos=(?:true|false) reset=(?:true|false)', log):
             print(measure, flush=True)
@@ -787,6 +788,13 @@ class Review:
         require(not failed and set(self.report['passed']) == app | ui, 'Photo and album checks failed ' + ', '.join(failed))
         verify_screens(OUT / 'screens', self.report)
 
+    def albums(self):
+        methods = {UI + '/' + UI + '/testMediaWalkthrough'}
+        require(methods <= expected(UI), 'Missing album and search checks')
+        failed = self.independent_ui(methods)
+        require(not failed and set(self.report['passed']) == methods, 'Album and search checks failed')
+        verify_screens(OUT / 'screens', self.report)
+
     def preferences(self):
         names = ('testSettingsAndRecoveryMenusReturnWithoutChangingTheLibrary', 'testSettingsSearchAndReturnWalkthrough',
                  'testStudioSizeThemesAndRelaunch', 'testStudioAccessibilityLayout')
@@ -995,7 +1003,7 @@ class Review:
         try:
             boot(self.device)
             self.xcode('build')
-            if self.phase in ('devices', 'designs', 'appearance', 'setup', 'walkthrough', 'sizing', 'studio', 'preferences'):
+            if self.phase in ('devices', 'designs', 'appearance', 'setup', 'walkthrough', 'sizing', 'studio', 'preferences', 'albums'):
                 simctl('shutdown', self.device)
             getattr(self, self.phase)()
             require(self.report['source'] == source_digest(), 'Source changed during native QA')
@@ -1126,7 +1134,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'organize', 'coverage', 'filepass', 'essentials'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'organize', 'coverage', 'filepass', 'essentials', 'albums'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()

@@ -26,16 +26,22 @@ extension Calc84UITests {
             }
             XCTAssertEqual(result, .completed, file: file, line: line)
         }
-        func visit(_ tab: XCUIElement, line: UInt = #line) {
+        func visit(_ tab: XCUIElement, showing destination: XCUIElement, line: UInt = #line) {
             ready(tab, line: line)
             tab.tap()
-            let selected = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                tab.exists && tab.isSelected
-            }, object: nil)
-            XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed)
-            XCTAssertTrue(tab.isSelected)
-            XCTAssertEqual(app.tabBars.count, 1)
-            XCTAssertEqual([library, albums, search].filter { $0.isSelected }.count, 1)
+            // The tab highlight can change before its pane accepts touches.
+            // Check the actual destination before another tab switch, including
+            // reselecting Albums to pop an open album back to its root.
+            let arrived = destination.waitForExistence(timeout: 5)
+            let selected = tab.exists && tab.isSelected
+            if !arrived || !selected {
+                print("QA_TAB line=\(line) arrived=\(arrived) library=\(library.isSelected) albums=\(albums.isSelected) search=\(search.isSelected)")
+            }
+            XCTAssertTrue(arrived, line: line)
+            XCTAssertTrue(selected, line: line)
+            ready(destination, line: line)
+            XCTAssertEqual(app.tabBars.count, 1, line: line)
+            XCTAssertEqual([library, albums, search].filter { $0.isSelected }.count, 1, line: line)
         }
         func checkGrid(line: UInt = #line) {
             ready(first, line: line)
@@ -66,24 +72,25 @@ extension Calc84UITests {
         checkGrid()
         try captureCalculator("walk-library")
 
-        visit(albums)
+        let newAlbum = app.buttons["album.new"]
+        visit(albums, showing: newAlbum)
         let utilities = app.descendants(matching: .any).matching(identifier: "album.utilities").firstMatch
         let anniversary = app.buttons["album.smart.anniversary"]
         let deleted = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Recently Deleted")).firstMatch
         checkTarget(utilities)
         ready(anniversary)
+        try captureCalculator("walk-utilities")
         utilities.tap()
         XCTAssertTrue(anniversary.waitForNonExistence(timeout: 5))
         ready(deleted)
-        visit(library)
-        visit(albums)
+        try captureCalculator("walk-collapsed")
+        visit(library, showing: app.buttons["Photos"])
+        visit(albums, showing: newAlbum)
         ready(utilities)
         XCTAssertFalse(anniversary.exists)
         utilities.tap()
         ready(anniversary)
-        try captureCalculator("walk-utilities")
 
-        let newAlbum = app.buttons["album.new"]
         checkTarget(newAlbum)
         newAlbum.tap()
         let creation = app.navigationBars["New Album"]
@@ -101,7 +108,7 @@ extension Calc84UITests {
         create.tap()
         XCTAssertTrue(creation.waitForNonExistence(timeout: 10))
         ready(app.buttons["Coast, 0 items"])
-        visit(library)
+        visit(library, showing: app.buttons["Photos"])
         checkGrid()
 
         first.press(forDuration: 0.85)
@@ -170,7 +177,7 @@ extension Calc84UITests {
         XCTAssertTrue(library.isSelected)
         XCTAssertFalse(app.buttons["library.selection.delete"].exists)
 
-        visit(albums)
+        visit(albums, showing: newAlbum)
         let garden = app.buttons["Garden, 2 items"]
         let customize = app.buttons["Customize Garden"]
         let album = app.navigationBars["Garden"]
@@ -221,11 +228,10 @@ extension Calc84UITests {
 
         // A miss followed by a match proves the debounced search actually
         // replaced its first result set before we save the matching frame.
-        visit(search)
         let field = app.textFields.matching(NSPredicate(
             format: "label BEGINSWITH 'Search names, albums' OR placeholderValue BEGINSWITH 'Search names, albums'"
         )).firstMatch
-        ready(field)
+        visit(search, showing: field)
         field.tap()
         field.typeText("no-such-album\n")
         let clear = app.buttons.matching(NSPredicate(format: "label == %@", "Clear Search")).firstMatch
@@ -303,22 +309,21 @@ extension Calc84UITests {
         }
         try view(first, from: search, dwell: 0.2)
         XCTAssertEqual(field.value as? String, "garden")
-        visit(albums)
+        visit(albums, showing: album.buttons["Settings"])
         XCTAssertTrue(album.waitForExistence(timeout: 5))
         try view(second, from: albums, dwell: 3, details: true)
         XCTAssertTrue(album.exists)
-        visit(library)
+        visit(library, showing: app.buttons["Photos"])
         try view(first, from: library, dwell: 0.3)
-        visit(search)
-        ready(field)
+        visit(search, showing: field)
         XCTAssertEqual(field.value as? String, "garden")
         try view(second, from: search, dwell: 2)
 
         // The synthetic library contains photos only. Test an unambiguous
         // smart album, then pop back without touching the adjacent Lock button.
-        visit(albums)
+        visit(albums, showing: album.buttons["Settings"])
         XCTAssertTrue(album.waitForExistence(timeout: 5))
-        visit(albums)
+        visit(albums, showing: newAlbum)
         XCTAssertTrue(album.waitForNonExistence(timeout: 5))
         ready(garden)
         func revealSmartAlbum(_ row: XCUIElement) {
@@ -337,10 +342,10 @@ extension Calc84UITests {
         XCTAssertTrue(videoGrid.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["No Videos"].waitForExistence(timeout: 5))
         XCTAssertTrue(first.waitForNonExistence(timeout: 5))
-        visit(albums)
+        visit(albums, showing: app.buttons["Add to Library"])
         XCTAssertTrue(videoGrid.waitForNonExistence(timeout: 5))
         revealSmartAlbum(anniversary)
-        visit(library)
+        visit(library, showing: app.buttons["Photos"])
         ready(app.buttons["2 Snaps"])
         checkGrid()
     }
