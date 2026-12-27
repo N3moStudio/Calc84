@@ -25,6 +25,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - name: Build the ARM64 device math library
+        run: python3 Scripts/prepare_math.py --device
       - name: Verify test discovery, Swift core and independent recovery
         run: |
           python3 -m venv .build/ci-python
@@ -33,7 +35,6 @@ jobs:
           .build/math-tests
           python3 Scripts/create_icon.py --check
           python3 Scripts/test_review.py
-          python3 Scripts/prepare_math.py --device
           python3 Scripts/test_cloud_probe.py
           python3 Scripts/test_inspect_device.py
           python3 Scripts/verify_release.py --python "$PWD/.build/ci-python/bin/python" --output .build/core-check
@@ -103,7 +104,7 @@ jobs:
 
       # Full resolution gallery and component captures together exceed
       # the review workspace's per-download limit. Preserve their paths.
-      - name: Keep the media gallery separate
+      - name: Keep the media gallery and month scrubber captures separate
         if: ${{ !cancelled() && matrix.phase == 'media' && hashFiles('.build/review/screens/gallery/review-*.png') != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
