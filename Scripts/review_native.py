@@ -761,6 +761,12 @@ class Review:
         require(not failed and set(self.report['passed']) == app | ui, 'Failed checks ' + ', '.join(failed))
         verify_screens(OUT / 'screens', self.report)
 
+    def lockalbums(self):
+        # Reuse a single build. Each private UI journey still gets a fresh phone.
+        self.check_essentials(('StudioAppearanceTests', 'LibraryContentStoreTests'),
+                              ('testCloudLockSettings', 'testSettingsSearchAndReturnWalkthrough',
+                               'testMediaWalkthrough'))
+
     def cloudmanager(self):
         self.check_essentials(('StudioAppearanceTests',),
                               ('testCloudLockSettings', 'testSettingsSearchAndReturnWalkthrough'))
@@ -1035,7 +1041,7 @@ class Review:
         try:
             boot(self.device)
             self.xcode('build')
-            if self.phase in ('devices', 'designs', 'appearance', 'setup', 'walkthrough', 'sizing', 'studio', 'preferences', 'albums'):
+            if self.phase in ('devices', 'designs', 'appearance', 'setup', 'walkthrough', 'sizing', 'studio', 'preferences'):
                 simctl('shutdown', self.device)
             getattr(self, self.phase)()
             require(self.report['source'] == source_digest(), 'Source changed during native QA')
@@ -1166,7 +1172,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'organize', 'coverage', 'filepass', 'essentials', 'albums', 'locksettings', 'cloudmanager', 'sizeinput', 'filecheck'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'organize', 'coverage', 'filepass', 'essentials', 'albums', 'locksettings', 'cloudmanager', 'sizeinput', 'filecheck', 'lockalbums'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()

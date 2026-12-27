@@ -223,6 +223,42 @@ class ReviewTests(unittest.TestCase):
         self.assertTrue(any('testCalculatorEquals' in m for m in ui))
         self.assertTrue(any('testStudioAccessibilityLayout' in m for m in ui))
 
+    def test_model_phases_keep_the_phone_booted_until_the_app_checks_finish(self):
+        from unittest.mock import patch
+        from review_native import Review
+        for phase in ('albums', 'lockalbums', 'cloudmanager', 'filecheck'):
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as tmp:
+                session = Review.__new__(Review)
+                session.device, session.phase = 'synthetic', phase
+                session.report = {'source': 'fixture', 'passed': []}
+                running = False
+
+                def power(action, *args, check=True):
+                    nonlocal running
+                    if action == 'bootstatus':
+                        running = True
+                    if action == 'shutdown':
+                        if check:
+                            self.assertTrue(running)
+                        running = False
+
+                def check_build(name, methods=()):
+                    self.assertTrue(running)
+                    session.report['passed'].extend(methods)
+
+                def check_routes(methods):
+                    self.assertFalse(running)
+                    self.assertTrue(methods)
+                    session.report['passed'].extend(methods)
+                    return []
+
+                session.xcode = check_build
+                session.independent_ui = check_routes
+                with patch('review_native.OUT', Path(tmp)), patch('review_native.simctl', power), \
+                        patch('review_native.source_digest', return_value='fixture'), patch('review_native.verify_screens'):
+                    session.run()
+                self.assertTrue(session.report['complete'])
+
     def test_backup_captures_retain_only_approved_window_geometry(self):
         from review_native import BACKUP_ROUTE_SCREENS, capture_geometry, check_capture
         import struct
