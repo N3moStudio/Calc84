@@ -259,12 +259,14 @@ extension Calc84UITests {
         let saved = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Backup saved. Use Check a Backup with")).firstMatch
         let requiresCheck = app.staticTexts["Files reported a save, but this copy still needs checking."].firstMatch
         let cancelled = app.staticTexts["Save cancelled. No new backup was confirmed."].firstMatch
+        let failed = app.staticTexts["Files couldn’t save the backup."].firstMatch
         let outcome = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            saved.exists || requiresCheck.exists || cancelled.exists
+            saved.exists || requiresCheck.exists || cancelled.exists || failed.exists
         }, object: nil)
         let finished = XCTWaiter.wait(for: [outcome], timeout: 30)
         print("QA_EXPORT verified=\(saved.exists) check=\(requiresCheck.exists) cancelled=\(cancelled.exists) locked=\(app.buttons["Equals"].firstMatch.exists && app.buttons["Equals"].firstMatch.isHittable)")
         XCTAssertEqual(finished, .completed)
+        XCTAssertFalse(failed.exists)
         XCTAssertFalse(cancelled.exists)
         XCTAssertNotEqual(saved.exists, requiresCheck.exists)
         if requiresCheck.exists {

@@ -1,5 +1,7 @@
 #if os(iOS)
 import SwiftUI
+import CoreTransferable
+import UniformTypeIdentifiers
 import CalcCore
 
 // Match the fixed names of nested settings to their top-level destinations.
@@ -216,9 +218,42 @@ struct RecoveryKeyHelpView: View {
     }
 }
 
-private enum BackupSheet: Identifiable {
-    case save(PreparedBackup)
-    var id: String { switch self { case .save(let request): return request.id.uuidString } }
+/// Hand Files the encrypted archive on disk. Never load a large backup into
+/// a Data representation, move the owned archive, or include a password.
+private struct EncryptedBackupFile: Transferable, Sendable {
+    let url: URL
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: UTType(exportedAs: "studio.n3mo.calc84.backup")) {
+            (file: EncryptedBackupFile) in
+            SentTransferredFile(file.url, allowAccessingOriginalFile: false)
+        }
+    }
+}
+
+/// Files clears its presentation binding before the completion callback.
+/// Keep the immutable request alive until an explicit outcome is delivered.
+private struct BackupFileExporter: View {
+    let request: PreparedBackup
+    let finish: (PreparedBackup, URL?, Bool) -> Void
+    @State private var presented = false
+    @State private var started = false
+
+    var body: some View {
+        Color.clear.frame(width: 0, height: 0)
+            .fileExporter(isPresented: $presented, item: EncryptedBackupFile(url: request.url),
+                          defaultFilename: request.url.deletingPathExtension().lastPathComponent,
+                          onCompletion: { result in
+                switch result {
+                case .success(let destination): finish(request, destination, false)
+                case .failure: finish(request, nil, true)
+                }
+            }, onCancellation: { finish(request, nil, false) })
+            .task {
+                guard !started, !Task.isCancelled else { return }
+                started = true
+                presented = true
+            }
+    }
 }
 
 struct BackupSettingsView: View {
@@ -227,9 +262,7 @@ struct BackupSettingsView: View {
     @AppStorage("backupFolderName") private var folderName = "Not connected"
     @AppStorage("privateBackupReminders") private var reminders = true
     // This screen owns exports; the visible Connected Folder page owns its folder picker.
-    @State private var sheet: BackupSheet?
     @State private var activeExport: PreparedBackup?
-    @State private var picked: BackupSelection?
     @State private var visible = false
     var body: some View {
         ThemedList {
@@ -274,19 +307,20 @@ struct BackupSettingsView: View {
             guard !Task.isCancelled else { return }
             presentReadyBackup()
         }
-        .sheet(item: $sheet, onDismiss: {
-            if let activeExport { vault.finishBackupExport(activeExport, destination: picked?.url) }
-            activeExport = nil; picked = nil
-        }) { request in
-            switch request {
-            case .save(let backup):
-                BackupDocumentPicker(purpose: .save(backup.url)) { url in
-                    guard sheet?.id == backup.id.uuidString, activeExport?.id == backup.id,
-                          vault.pendingBackup?.id == backup.id else { return }
-                    picked = url.map { BackupSelection($0) }
-                    sheet = nil
-                }
+        .background {
+            if let request = activeExport, vault.unlocked, vault.pendingBackup?.id == request.id {
+                BackupFileExporter(request: request) { completed, destination, failed in
+                    guard activeExport?.id == completed.id, vault.pendingBackup?.id == completed.id,
+                          completed.generation == vault.generation, vault.unlocked else { return }
+                    // Acquire provider access inside the callback. An old
+                    // presentation can never finish a resumed backup.
+                    vault.finishBackupExport(completed, destination: destination, saveFailed: failed)
+                    activeExport = nil
+                }.id(request.id)
             }
+        }
+        .onChange(of: vault.pendingBackup?.id) { _, next in
+            if activeExport?.id != next { activeExport = nil }
         }
     }
 
@@ -295,9 +329,9 @@ struct BackupSettingsView: View {
     }
 
     private func presentReadyBackup() {
-        guard visible, vault.unlocked, sheet == nil, activeExport == nil,
-              let request = vault.pendingBackup else { return }
-        activeExport = request; sheet = .save(request)
+        guard visible, vault.unlocked, let request = vault.pendingBackup,
+              activeExport?.id != request.id else { return }
+        activeExport = request
     }
 }
 #endif

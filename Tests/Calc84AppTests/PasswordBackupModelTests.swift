@@ -87,6 +87,33 @@ final class PasswordBackupModelTests: XCTestCase {
         XCTAssertEqual(originalBytes, bytes)
     }
 
+    func testFailedFileExportIsNotCancellationOrSuccessAndReleasesTheOperation() async throws {
+        let root = try workingDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let engine = VaultEngine(root: root.appendingPathComponent("library"))
+        _ = try await engine.create(password: VaultCode.generateRecovery())
+        let vault = VaultModel(engine: engine, backupRuntime: { ForegroundBackupRuntime() })
+        vault.unlocked = true
+        let before = UserDefaults.standard.string(forKey: "lastBackupDigest")
+        let prepared = await vault.prepareBackupForFiles()
+        let request = try XCTUnwrap(prepared)
+        vault.finishBackupExport(request, destination: nil, saveFailed: true)
+        try await drain(vault)
+        XCTAssertEqual(vault.backupActivity?.title, "Files couldn’t save the backup.")
+        XCTAssertNotNil(vault.backupActivity?.error)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: request.url.path))
+        XCTAssertNil(vault.pendingBackup)
+        let retry = await vault.prepareBackupForFiles()
+        let second = try XCTUnwrap(retry)
+        vault.finishBackupExport(request, destination: nil)
+        XCTAssertEqual(vault.pendingBackup?.id, second.id)
+        vault.finishBackupExport(second, destination: nil)
+        try await drain(vault)
+        XCTAssertEqual(vault.backupActivity?.title, "Save cancelled. No new backup was confirmed.")
+        XCTAssertNil(vault.backupActivity?.error)
+        XCTAssertEqual(UserDefaults.standard.string(forKey: "lastBackupDigest"), before)
+    }
+
     func testInvalidPasswordNeverFallsBackAndNextDefaultUsesLibraryKey() async throws {
         let root = try workingDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

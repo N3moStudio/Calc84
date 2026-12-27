@@ -1152,9 +1152,10 @@ final class VaultModel: ObservableObject {
         }
     }
 
-    func finishBackupExport(_ request: PreparedBackup, destination: URL?) {
+    func finishBackupExport(_ request: PreparedBackup, destination url: URL?, saveFailed: Bool = false) {
         guard pendingBackup?.id == request.id else { return }
         pendingBackup = nil
+        let destination = saveFailed ? nil : url
         // Acquire provider access before returning to the picker callback.
         let selection = destination.map { BackupSelection($0) }
         let valid = request.generation == generation && unlocked
@@ -1173,7 +1174,12 @@ final class VaultModel: ObservableObject {
             }
             guard valid else { return }
             guard let destination, let run else {
-                finishBackupActivity(request.operationToken, title: "Save cancelled. No new backup was confirmed.")
+                if saveFailed {
+                    finishBackupActivity(request.operationToken, title: "Files couldn’t save the backup.",
+                        error: "No new backup was confirmed. Check the destination or try another folder.")
+                } else {
+                    finishBackupActivity(request.operationToken, title: "Save cancelled. No new backup was confirmed.")
+                }
                 return
             }
             do {

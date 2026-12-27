@@ -791,7 +791,8 @@ class Review:
         verify_screens(OUT / 'screens', self.report)
 
     def filecheck(self):
-        self.check_essentials(('PasswordBackupModelTests', 'BackupUpdateGuidanceTests'), (PASSWORD_ROUTE,))
+        self.check_essentials(('PasswordBackupModelTests', 'BackupUpdateGuidanceTests'),
+                              (PASSWORD_ROUTE, 'testManualBackupAcrossBackground'))
 
     def filepass(self):
         self.check_essentials(('PasswordBackupModelTests', 'BackupUpdateGuidanceTests'),

@@ -206,7 +206,7 @@ enum BackupFolder {
 
 /// Cancel and interactive dismissal never count as a successful save.
 struct BackupDocumentPicker: UIViewControllerRepresentable {
-    enum Purpose { case folder, connectFolder, save(URL) }
+    enum Purpose { case folder, connectFolder }
     let purpose: Purpose
     let finished: (URL?) -> Void
     var failure: ((String) -> Void)? = nil
@@ -221,8 +221,6 @@ struct BackupDocumentPicker: UIViewControllerRepresentable {
             picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
             picker.title = "Choose Folder, Then Tap Open"
             // Do not force Files to reopen a stale provider URL.
-        case .save(let url):
-            picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
         }
         picker.allowsMultipleSelection = false
         // A saved bookmark belongs to exactly one directory. Multiple selection
