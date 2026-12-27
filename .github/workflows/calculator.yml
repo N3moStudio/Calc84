@@ -13,12 +13,13 @@ jobs:
     if: >-
       github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' &&
       github.ref == 'refs/heads/codex/calc84-finish-41' &&
-      contains(fromJSON('["QA album panes and search","QA encrypted Files and simpler Settings","QA cloud lock evidence","QA Library controls and Help","QA filter layout and menu","QA Library and Appearance","QA gallery","QA Appearance routes","QA mode panel","QA calculator controls","QA compact Library","QA Basic keypad","QA Files picker","QA interface sizes","QA backup routes","QA accessible calculator readout","QA setup and accessibility","QA iOS 26.5 edits","QA album and search","QA library and privacy","QA calculator rotation and History","QA viewer and consent","QA activity marks","QA backup and privacy","QA library journeys"]'), github.event.head_commit.message)
+      contains(fromJSON('["QA lock help and Files chooser","QA album panes and search","QA encrypted Files and simpler Settings","QA cloud lock evidence","QA Library controls and Help","QA filter layout and menu","QA Library and Appearance","QA gallery","QA Appearance routes","QA mode panel","QA calculator controls","QA compact Library","QA Basic keypad","QA Files picker","QA interface sizes","QA backup routes","QA accessible calculator readout","QA setup and accessibility","QA iOS 26.5 edits","QA album and search","QA library and privacy","QA calculator rotation and History","QA viewer and consent","QA activity marks","QA backup and privacy","QA library journeys"]'), github.event.head_commit.message)
     strategy:
       fail-fast: false
       matrix:
         phase: >-
           ${{ fromJSON('{
+            "QA lock help and Files chooser": ["locksettings"],
             "QA album panes and search": ["albums"],
             "QA encrypted Files and simpler Settings": ["filepass", "preferences", "essentials"],
             "QA cloud lock evidence": ["coverage"],
@@ -74,6 +75,9 @@ jobs:
       - name: Check gallery layouts, filter reset, sorting, Details and hidden controls
         if: env.CHECKS == 'gallery'
         run: python3 -u Scripts/review_native.py --phase gallery
+      - name: Check Cloud Lock help, large filters and password protected files
+        if: env.CHECKS == 'locksettings'
+        run: python3 -u Scripts/review_native.py --phase locksettings
       - name: Verify password export, Files reimport, recovery and background protection
         if: env.CHECKS == 'filepass'
         run: python3 -u Scripts/review_native.py --phase filepass
