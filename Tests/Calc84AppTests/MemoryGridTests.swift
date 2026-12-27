@@ -114,7 +114,9 @@ final class MemoryGridTests: XCTestCase {
     }
 
     func testMonthScrubberTracksDatesAndClearsForPrivacy() throws {
-        let groups = sections(try (0..<8).map { try item(added: Double($0) * 40 * 86_400) })
+        var dates = (0..<8).map { Double($0) * 40 * 86_400 }
+        dates.append(contentsOf: (1...30).map { Double($0) })
+        let groups = sections(try dates.map { try item(added: $0) })
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let model = MemoryGrid(sections: groups, engine: VaultEngine(root: root), columns: 3, style: .clearGlass,
@@ -151,6 +153,10 @@ final class MemoryGridTests: XCTestCase {
             XCTAssertTrue(rail.bounds.contains(rail.dragTarget))
             XCTAssertFalse(rail.point(inside: CGPoint(x: rail.bounds.midX, y: rail.thumbCenter), with: nil))
         }
+        // Moving beyond the final month should leave its last row in view.
+        let bottom = grid.contentOffset
+        rail.accessibilityIncrement()
+        XCTAssertEqual(grid.contentOffset, bottom)
         rail.accessibilityDecrement()
         XCTAssertEqual(badge.text, groups[groups.count - 2].date.formatted(.dateTime.month(.wide).year()))
         rail.accessibilityIncrement()

@@ -24,7 +24,10 @@ extension Calc84UITests {
         enter("963852"); tap("Equals"); holdEquals()
         XCTAssertEqual(calculatorReadout.value as? String, "Number entered")
         XCTAssertFalse(add.exists)
-        enter("963852")
+        // Memory add on an empty pad must not require an extra AC before typing.
+        tap("Clear all")
+        app.buttons["m+"].tap()
+        for digit in "963852" { app.buttons[String(digit)].tap() }
         XCTAssertEqual(calculatorReadout.value as? String, "Number entered")
         holdEquals()
         XCTAssertTrue(add.waitForExistence(timeout: 15))

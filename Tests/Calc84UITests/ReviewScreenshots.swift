@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 extension Calc84UITests {
     private func launchReviewCalculator() {
@@ -201,6 +202,31 @@ extension Calc84UITests {
         checkPhoto()
         selected()
         XCTAssertTrue(photo.label == originalLabel)
+
+        // Two rows in landscape make the real handle scrollable without a
+        // test-only entry path or modifying the library outside the app.
+        for total in 2...4 {
+            try importSeededPhoto()
+            tap("Keep Originals")
+            XCTAssertTrue(app.buttons["\(total) Snaps"].waitForExistence(timeout: 10))
+        }
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let handle = app.descendants(matching: .any).matching(identifier: "library.monthScrubber").firstMatch
+        let window = app.windows.firstMatch
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            window.frame.width > window.frame.height && handle.exists && abs(handle.frame.height - 64) < 1
+                && !(handle.value as? String ?? "").isEmpty
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
+        let start = handle.frame
+        let touch = window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+            dx: start.midX - window.frame.minX, dy: start.midY - window.frame.minY))
+        let travel: CGFloat = start.midY < window.frame.midY ? 80 : -80
+        touch.press(forDuration: 0.65, thenDragTo: touch.withOffset(CGVector(dx: 0, dy: travel)))
+        XCTAssertTrue(handle.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan((handle.frame.midY - start.midY) * (travel > 0 ? 1 : -1), 20)
+        XCTAssertFalse(app.buttons["library.selection.delete"].exists)
     }
     #endif
 

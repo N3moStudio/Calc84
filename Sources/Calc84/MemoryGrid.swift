@@ -476,7 +476,8 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     }
     private func stepMonth(_ delta: Int) {
         guard restoredVisibility, !scrubber.isHidden, !model.sections.isEmpty else { return }
-        let next = max(0, min(model.sections.count - 1, currentSection + delta))
+        let next = currentSection + delta
+        guard model.sections.indices.contains(next) else { return }
         let path = IndexPath(item: 0, section: next)
         guard let cell = layout.layoutAttributesForItem(at: path) else { return }
         // Align the next month's first row with the handle. The handle travels

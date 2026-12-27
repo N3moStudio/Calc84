@@ -918,7 +918,9 @@ struct CalculatorView: View {
                 directCodeEntry = !continuesResult
                 didEvaluate = false
             }
-            directCodeEntry = directCodeEntry && value.count == 1 && "0123456789".contains(value)
+            // A memory operation or failed Equals can leave the display empty.
+            // Only the first typed digit of a fresh entry can restart eligibility.
+            directCodeEntry = (expression.isEmpty || directCodeEntry) && value.count == 1 && "0123456789".contains(value)
             replaceEntry(selection, with: value)
         }
     }
