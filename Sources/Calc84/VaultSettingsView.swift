@@ -15,7 +15,7 @@ extension StudioQuery {
                 "Restore after reinstalling export recovery AirDrop update updating")
     }
     var matchesCloudCopies: Bool {
-        let common = "How Cloud Backups Work Cloud Copies Cloud Lock MEGA Koofr sync Never Upload Back Up Now iCloud Drive & Files " +
+        let common = "How Cloud Backups Work Cloud Copies MEGA Koofr sync Never Upload Back Up Now iCloud Drive & Files " +
                      "Allow cellular data Upload mode Manual selection Automatic " +
                      "Restore Items or Test Recovery Test Connection Allow Backups"
         let choose = "Choose Items to Restore"
@@ -26,6 +26,9 @@ extension StudioQuery {
             return matches(common) || matches(choose) || matches(recheck)
         }
         return matches("\(common) \(choose) \(recheck)")
+    }
+    var matchesCloudLock: Bool {
+        matches("Cloud Lock block uploads Never Upload")
     }
     var matchesPrivacy: Bool {
         matches("Privacy & Access Code & Recovery Reset Key Change Calculator Code Forgot Your Calculator Code? Replace Recovery Key " +
@@ -47,6 +50,7 @@ extension StudioQuery {
 
 private enum LibraryProtectionDetail {
     static let lock = "Block deletion and new MEGA or Koofr uploads"
+    static let cloud = "Block new uploads to MEGA and Koofr"
     static let hide = "Cover thumbnails and ask before viewing"
 }
 
@@ -67,7 +71,8 @@ struct VaultSettingsView: View {
         let privacy = query.matchesPrivacy
         let hidePreview = query.matches("Hide Preview Hidden thumbnails")
         let photoLock = query.matches("Photo Lock Locked deletion protection")
-        let protection = privacy || hidePreview || photoLock
+        let cloudLock = query.matchesCloudLock
+        let protection = privacy || hidePreview || photoLock || cloudLock
         let indexing = query.matches("Photo Indexing Search Text OCR words in photos")
         let tools = query.matchesStorageOptimizer
         let about = query.matchesAbout
@@ -104,6 +109,11 @@ struct VaultSettingsView: View {
                         NavigationLink { PhotoLockView() } label: {
                             SettingsRow("Photo Lock", symbol: "lock.fill", detail: LibraryProtectionDetail.lock)
                         }.accessibilityIdentifier("settings.photoLock")
+                    }
+                    if cloudLock {
+                        NavigationLink { PhotoLockView(cloudLock: true) } label: {
+                            SettingsRow("Cloud Lock", symbol: "icloud.slash", detail: LibraryProtectionDetail.cloud)
+                        }.accessibilityIdentifier("settings.cloudLock")
                     }
                 } header: { StudioHeading("Privacy") }
             }
@@ -170,6 +180,9 @@ struct PrivacyAccessView: View {
                 NavigationLink { PhotoLockView(hiding: true) } label: {
                     SettingsRow("Hide Preview", symbol: "eye.slash", detail: LibraryProtectionDetail.hide)
                 }.accessibilityIdentifier("privacy.hidePreview")
+                NavigationLink { PhotoLockView(cloudLock: true) } label: {
+                    SettingsRow("Cloud Lock", symbol: "icloud.slash", detail: LibraryProtectionDetail.cloud)
+                }.accessibilityIdentifier("privacy.cloudLock")
                 NavigationLink { PrivateSearchSettings(search: vault.textSearch) } label: {
                     SettingsRow("Photo Indexing", symbol: "text.viewfinder", detail: "Search for words in photos on this phone")
                 }

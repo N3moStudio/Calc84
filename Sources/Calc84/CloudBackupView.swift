@@ -108,7 +108,7 @@ struct CloudCopyHelpView: View {
                 Text("Photo Lock and Never Upload block new uploads. Copies already in the cloud stay there.")
             }
             Section("Cloud Lock") {
-                Text("Touch and hold a photo in Library, select any others, then tap Protect. Cloud Lock stops new uploads to both services without locking deletion.")
+                Text("Open Cloud Lock in Settings, or hold a photo in Library and tap Protect. Cloud Lock stops new uploads to both services. It leaves Photo Lock unchanged.")
                 Text("A full backup in Files keeps the photos and their locks. Make a new copy after changing a lock.")
             }
             Section("Saved copies") {

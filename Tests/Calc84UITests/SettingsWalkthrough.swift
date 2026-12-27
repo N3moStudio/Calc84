@@ -29,7 +29,7 @@ extension Calc84UITests {
         let originalAppearance = card.label
         for (name, purpose) in [("Backups", "Files"), ("Cloud Backups", "MEGA or Koofr"),
                                 ("Code & Recovery", "emergency lock"), ("Hide Preview", "before viewing"),
-                                ("Photo Lock", "Block deletion")] {
+                                ("Photo Lock", "Block deletion"), ("Cloud Lock", "Block new uploads")] {
             let destination = row(name)
             XCTAssertTrue(destination.waitForExistence(timeout: 5), name)
             XCTAssertTrue(destination.label.contains(purpose) || (destination.value as? String)?.contains(purpose) == true, name)
@@ -42,7 +42,8 @@ extension Calc84UITests {
         XCTAssertFalse(app.switches["privacy.publicMath"].firstMatch.exists)
         try captureCalculator("walkthrough-privacy")
         for (identifier, emptyState) in [("privacy.photoLock", "No Unlocked Items"),
-                                         ("privacy.hidePreview", "No Visible Items")] {
+                                         ("privacy.hidePreview", "No Visible Items"),
+                                         ("privacy.cloudLock", "No Items With Cloud Lock Off")] {
             let link = app.buttons[identifier].firstMatch
             XCTAssertTrue(link.waitForExistence(timeout: 8))
             link.tap()
@@ -77,6 +78,14 @@ extension Calc84UITests {
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         XCTAssertTrue(card.waitForExistence(timeout: 8))
         field.tap()
+        field.typeText("cloud lock")
+        let cloudLock = app.buttons["settings.cloudLock"].firstMatch
+        XCTAssertTrue(cloudLock.waitForExistence(timeout: 6))
+        XCTAssertTrue(cloudLock.isHittable)
+        XCTAssertTrue(card.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(row("Cloud Backups").exists)
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "cloud lock".count))
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
         field.typeText("ocr")
         let indexing = app.buttons["settings.textSearch"]
         XCTAssertTrue(indexing.waitForExistence(timeout: 6))

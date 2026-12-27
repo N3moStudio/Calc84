@@ -162,7 +162,11 @@ final class StudioAppearanceTests: XCTestCase {
         }
         XCTAssertTrue(StudioQuery("Lock & Return to Calculator").matchesCalculatorLock)
         XCTAssertTrue(StudioQuery("File Password").matchesBackups)
-        XCTAssertTrue(StudioQuery("Cloud Lock").matchesCloudCopies)
+        XCTAssertTrue(StudioQuery("Cloud Lock").matchesCloudLock)
+        XCTAssertTrue(StudioQuery("Never Upload").matchesCloudLock)
+        XCTAssertFalse(StudioQuery("Cloud Lock").matchesCloudCopies)
+        XCTAssertFalse(StudioQuery("Photo Lock").matchesCloudLock)
+        XCTAssertFalse(StudioQuery("cloud backups").matchesCloudLock)
         XCTAssertTrue(BackupGuide.cloud.matches(StudioQuery("Cloud Lock")))
         XCTAssertTrue(BackupGuide.save.matches(StudioQuery("file password")))
         XCTAssertTrue(StudioQuery("Cloud Backups").matchesCloudCopies)

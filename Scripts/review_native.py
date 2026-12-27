@@ -145,6 +145,7 @@ WALKS = {
         'walk-library', 'walk-selection', 'walk-album-editor', 'walk-albums', 'walk-album-options', 'walk-album-grid',
         'walk-search-empty', 'walk-search-results', 'walk-viewer',
         'walk-new-album', 'walk-utilities', 'walk-collapsed', 'walk-album-choices']),
+    'testCloudLockSettings': ('cloud-lock', ['cloud-settings', 'cloud-manager', 'cloud-locked']),
     'testBulkProtectionWalkthrough': ('walk-protection', ['walk-protect', 'walk-protected']),
     'testSettingsSearchAndReturnWalkthrough': ('walk-settings', [
         'walkthrough-settings', 'walkthrough-privacy', 'walkthrough-backups', 'walkthrough-about']),
@@ -574,7 +575,7 @@ class Review:
         for method in sorted(remaining - keypad, key=lambda m: ('/testStudio' not in m, m)):
             with independent(method.rsplit('/', 1)[1]):
                 short = method.rsplit('/', 1)[1]
-                if short not in WALKS or short in ('testMediaWalkthrough', 'testBulkProtectionWalkthrough'):
+                if short not in WALKS or short in ('testMediaWalkthrough', 'testBulkProtectionWalkthrough', 'testCloudLockSettings'):
                     simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
                 if short == BACKUP_ROUTE:
                     simctl('launch', self.device, 'com.apple.DocumentsApp')
@@ -755,6 +756,10 @@ class Review:
         failed.extend(self.independent_ui(ui))
         require(not failed and set(self.report['passed']) == app | ui, 'Failed checks ' + ', '.join(failed))
         verify_screens(OUT / 'screens', self.report)
+
+    def cloudmanager(self):
+        self.check_essentials(('StudioAppearanceTests',),
+                              ('testCloudLockSettings', 'testSettingsSearchAndReturnWalkthrough'))
 
     def locksettings(self):
         # Capture the gallery on the larger type setting and verify the Help
@@ -1154,7 +1159,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'organize', 'coverage', 'filepass', 'essentials', 'albums', 'locksettings'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'organize', 'coverage', 'filepass', 'essentials', 'albums', 'locksettings', 'cloudmanager'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()

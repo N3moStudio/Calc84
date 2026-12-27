@@ -60,29 +60,94 @@ struct HidePreviewToggle: View {
 
 /// Reuse native grid selection. Changes apply to one group in one vault transaction.
 struct PhotoLockView: View {
-    private let hiding: Bool
+    private enum Mode: String {
+        case photo = "Photo Lock"
+        case preview = "Hide Preview"
+        case cloud = "Cloud Lock"
+    }
+    private let mode: Mode
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.calc84Theme) private var theme
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var locked: Bool
     @State private var selection: Set<UUID> = []
-    @State private var confirming = false
+    @State private var removal: ProtectionRequest?
 
     init(hiding: Bool = false, initiallyHidden: Bool = false) {
-        self.hiding = hiding
+        mode = hiding ? .preview : .photo
         _locked = State(initialValue: hiding && initiallyHidden)
     }
 
-    private var previewInstructions: String {
-        locked
-            ? "Select items and tap Show to make their previews visible again."
-            : "Select items and tap Hide to cover their previews. Calc84 asks before viewing. Photo Lock and backups stay the same."
+    init(cloudLock: Bool) {
+        mode = cloudLock ? .cloud : .photo
+        _locked = State(initialValue: false)
+    }
+
+    private var filters: (off: String, on: String, empty: String, icon: String) {
+        switch mode {
+        case .photo: ("Unlocked", "Locked", locked ? "No Locked Items" : "No Unlocked Items", locked ? "lock" : "lock.open")
+        case .preview: ("Visible", "Hidden", locked ? "No Hidden Items" : "No Visible Items", locked ? "eye.slash" : "eye")
+        case .cloud: ("Off", "On", locked ? "No Items With Cloud Lock On" : "No Items With Cloud Lock Off", "icloud.slash")
+        }
+    }
+
+    private func instructions(empty: Bool) -> String {
+        switch mode {
+        case .photo: return lockSummary
+        case .preview:
+            if empty { return hideSummary }
+            return locked
+                ? "Select items and tap Show to make their previews visible again."
+                : "Select items and tap Hide to cover their previews. Calc84 asks before viewing. Photo Lock and backups stay the same."
+        case .cloud:
+            return locked
+                ? "Never Upload is on for both MEGA and Koofr. Existing copies stay in place. Files backups still include these items."
+                : "Turn on Cloud Lock to block new MEGA and Koofr uploads. Photo Lock and blocks on just one service still apply here."
+        }
+    }
+
+    private var action: (label: String, icon: String, identifier: String) {
+        switch mode {
+        case .photo: (locked ? "Unlock" : "Lock", locked ? "lock.open" : "lock.fill", "photoLock.apply")
+        case .preview: (locked ? "Show" : "Hide", locked ? "eye" : "eye.slash", "preview.apply")
+        case .cloud: (locked ? "Turn Off" : "Turn On", locked ? "icloud" : "icloud.slash", "cloudLock.apply")
+        }
+    }
+
+    private var warning: (title: String, message: String) {
+        switch mode {
+        case .photo: (selection.count == 1 ? "Unlock This Item?" : "Unlock Selected Items?", unlockSummary)
+        case .preview: ("Show Selected Previews?", showSummary)
+        case .cloud: ("Turn Off Cloud Lock?",
+                      "This clears Never Upload for both MEGA and Koofr, including choices made separately. Automatic uploads may resume unless Photo Lock is on. To keep one service blocked, use Backup Status in Details.")
+        }
+    }
+
+    private var indicators: BackupIndicators {
+        var result = BackupIndicators()
+        if mode == .cloud {
+            for provider in CloudProvider.backupProviders {
+                result.excluded[provider] = vault.cloudPreferences[provider].blocked
+            }
+        }
+        return result
     }
 
     private var choices: [VaultItem] {
-        vault.items.filter {
-            $0.visible && $0.deletedAt == nil &&
-            (hiding ? $0.supportsConcealment && $0.isPreviewHidden == locked : $0.isDeletionProtected == locked)
+        guard vault.unlocked else { return [] }
+        let providers = CloudProvider.backupProviders
+        let preferences = vault.cloudPreferences
+        return vault.items.filter { item in
+            guard item.visible, item.deletedAt == nil else { return false }
+            switch mode {
+            case .preview: return item.supportsConcealment && item.isPreviewHidden == locked
+            case .photo: return item.isDeletionProtected == locked
+            case .cloud:
+                // Photo Lock also stops uploads but is not a Never Upload choice.
+                // A single-provider exclusion can only gain protection here.
+                let both = providers.allSatisfy { preferences[$0].blocked.contains(item.id) }
+                return both == locked
+            }
         }
     }
 
@@ -90,21 +155,20 @@ struct PhotoLockView: View {
         let items = choices
         VStack(spacing: 12) {
             Picker("Show items", selection: $locked) {
-                Text(hiding ? "Visible" : "Unlocked").tag(false)
-                Text(hiding ? "Hidden" : "Locked").tag(true)
+                Text(filters.off).tag(false)
+                Text(filters.on).tag(true)
             }
             .pickerStyle(.segmented)
             .disabled(vault.busy)
             .padding(.horizontal)
-            .onChange(of: locked) { _, _ in selection.removeAll() }
+            .onChange(of: locked) { _, _ in selection.removeAll(); removal = nil }
 
-            Text(hiding ? (items.isEmpty ? hideSummary : previewInstructions) : lockSummary)
+            Text(instructions(empty: items.isEmpty))
                 .font(.footnote).foregroundStyle(Calc84Palette.color(.muted, theme: theme))
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
             if items.isEmpty {
-                ContentUnavailableView(hiding ? (locked ? "No Hidden Items" : "No Visible Items") : (locked ? "No Locked Items" : "No Unlocked Items"),
-                                       systemImage: hiding ? (locked ? "eye.slash" : "eye") : (locked ? "lock" : "lock.open"))
+                ContentUnavailableView(filters.empty, systemImage: filters.icon)
             } else {
                 MemoryGrid(sections: LibraryPresentation.sections(items, source: .captured, newestFirst: true, component: .month),
                     engine: vault.engine, columns: textSize.isAccessibilitySize ? 2 : 3, style: .contactSheet,
@@ -113,40 +177,45 @@ struct PhotoLockView: View {
                     open: { item in
                         guard !vault.busy else { return }
                         if !selection.insert(item.id).inserted { selection.remove(item.id) }
-                    }, action: { _, _ in }, viewerVault: vault, theme: theme)
+                    }, action: { _, _ in }, viewerVault: vault, theme: theme, indicators: indicators)
                 HStack {
                     Text("\(selection.count) selected").font(.subheadline)
                     Spacer()
-                    Button(hiding ? (locked ? "Show" : "Hide") : (locked ? "Unlock" : "Lock"),
-                           systemImage: hiding ? (locked ? "eye" : "eye.slash") : (locked ? "lock.open" : "lock.fill")) {
-                        if locked { confirming = true } else { apply(enabled: true) }
+                    Button(action.label, systemImage: action.icon) {
+                        let request = ProtectionRequest(ids: selection, session: vault.generation)
+                        if locked { removal = request } else { apply(request, enabled: true) }
                     }
                     .buttonStyle(.borderedProminent)
                     .foregroundStyle(Calc84Palette.color(.onAccent, theme: theme))
                     .controlSize(.large)
                     .disabled(selection.isEmpty || vault.busy)
-                    .accessibilityIdentifier(hiding ? "preview.apply" : "photoLock.apply")
+                    .accessibilityIdentifier(action.identifier)
                 }.padding(.horizontal).padding(.bottom, 6)
             }
         }
         .background(Calc84Palette.color(.canvas, theme: theme).ignoresSafeArea())
-        .navigationTitle(hiding ? "Hide Preview" : "Photo Lock").navigationBarTitleDisplayMode(.inline)
-        .photoSafetyAlert(hiding ? "Show Selected Previews?" : (selection.count == 1 ? "Unlock This Item?" : "Unlock Selected Items?"),
-                          isPresented: $confirming, presenting: selection,
-                          action: { _ in hiding ? "Show" : "Unlock" }, message: { _ in hiding ? showSummary : unlockSummary }) { ids in
-            guard selection == ids else { return }
-            apply(enabled: false)
+        .navigationTitle(mode.rawValue).navigationBarTitleDisplayMode(.inline)
+        .photoSafetyAlert(warning.title, isPresented: Binding(
+            get: { removal != nil }, set: { if !$0 { removal = nil } }
+        ), presenting: removal, action: { _ in action.label }, message: { _ in warning.message }) { request in
+            apply(request, enabled: false)
         }
-        .onChange(of: vault.generation) { _, _ in selection.removeAll(); confirming = false }
+        .onChange(of: vault.generation) { _, _ in selection.removeAll(); removal = nil }
     }
 
-    private func apply(enabled: Bool) {
-        let ids = selection
-        guard locked != enabled, !ids.isEmpty, ids.isSubset(of: Set(choices.map(\.id))) else { return }
-        Task {
-            let saved = hiding ? await vault.setPreviewHidden(ids, enabled: enabled)
-                               : await vault.setDeletionProtection(ids, enabled: enabled)
-            if saved { selection.subtract(ids) }
+    private func apply(_ request: ProtectionRequest, enabled: Bool) {
+        Task { @MainActor in
+            let ids = request.ids
+            guard vault.unlocked, request.session == vault.generation, !vault.busy,
+                  locked != enabled, !ids.isEmpty, selection == ids,
+                  ids.isSubset(of: Set(choices.map(\.id))) else { return }
+            let saved: Bool
+            switch mode {
+            case .preview: saved = await vault.setPreviewHidden(ids, enabled: enabled)
+            case .photo: saved = await vault.setDeletionProtection(ids, enabled: enabled)
+            case .cloud: saved = await vault.setCloudLock(ids, enabled: enabled)
+            }
+            if saved, request.session == vault.generation { selection.subtract(ids) }
         }
     }
 }
