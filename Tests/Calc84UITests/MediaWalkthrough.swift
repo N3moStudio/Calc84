@@ -52,10 +52,12 @@ extension Calc84UITests {
         func checkTarget(_ button: XCUIElement, beside others: [XCUIElement] = [],
                          file: StaticString = #filePath, line: UInt = #line) {
             ready(button, file: file, line: line)
-            XCTAssertGreaterThanOrEqual(button.frame.width, 43.9, file: file, line: line)
-            XCTAssertGreaterThanOrEqual(button.frame.height, 43.9, file: file, line: line)
+            let bounds = button.frame
+            print("QA_BOUNDS line=\(line) x=\(Int(bounds.minX)) y=\(Int(bounds.minY)) w=\(Int(bounds.width)) h=\(Int(bounds.height))")
+            XCTAssertGreaterThanOrEqual(bounds.width, 43.9, file: file, line: line)
+            XCTAssertGreaterThanOrEqual(bounds.height, 43.9, file: file, line: line)
             for other in others {
-                XCTAssertFalse(button.frame.intersects(other.frame), file: file, line: line)
+                XCTAssertFalse(bounds.intersects(other.frame), file: file, line: line)
             }
         }
 
@@ -181,10 +183,15 @@ extension Calc84UITests {
         let garden = app.buttons["Garden, 2 items"]
         let customize = app.buttons["Customize Garden"]
         let album = app.navigationBars["Garden"]
-        checkTarget(garden)
-        checkTarget(app.buttons["Coast, 2 items"], beside: [garden])
-        checkTarget(customize, beside: [garden])
+        let coast = app.buttons["Coast, 2 items"]
+        let customizeCoast = app.buttons["Customize Coast"]
+        ready(garden)
+        ready(coast)
         try captureCalculator("walk-albums")
+        checkTarget(garden)
+        checkTarget(coast, beside: [garden])
+        checkTarget(customize, beside: [garden, coast])
+        checkTarget(customizeCoast, beside: [garden, coast, customize])
 
         // The sheet and the grid both have the album's name. Require the pin
         // switch and the synthetic cover choices before recording the sheet.

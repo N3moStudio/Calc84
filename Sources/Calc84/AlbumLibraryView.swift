@@ -48,7 +48,7 @@ struct AlbumLibraryView: View {
                     album("All items", values: items, filter: "All")
                     album("Favorites", values: items.filter { $0.favorite == true }, filter: "Favorites")
                     ForEach(names, id: \.self) { name in
-                        VStack(alignment: .leading, spacing: 0) {
+                        VStack(alignment: .leading, spacing: 8) {
                             album(name, values: grouped[name] ?? [], filter: "album:" + name)
                                 .contextMenu { Button("Customize Album", systemImage: "slider.horizontal.3") { editing = .init(name: name) } }
                             Button { editing = .init(name: name) } label: {
@@ -59,7 +59,8 @@ struct AlbumLibraryView: View {
                                 }
                                 .font(.subheadline.weight(.medium))
                                 .foregroundStyle(Calc84Palette.color(.accent, theme: theme))
-                                .frame(minHeight: 44).contentShape(Rectangle())
+                                .frame(minHeight: 44)
+                                .contentShape([.interaction, .accessibility], Rectangle())
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel("Customize \(name)")
@@ -155,6 +156,10 @@ struct AlbumLibraryView: View {
                     .lineLimit(textSize.isAccessibilitySize ? nil : 2)
                 Text("\(values.count.formatted()) \(values.count == 1 ? "item" : "items")").font(.caption).foregroundStyle(Calc84Palette.color(.muted, theme: theme))
             }
+            // A scaled-to-fill image can draw wider than its half of the
+            // mosaic. Bind both hit testing and focus to the grid cell.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape([.interaction, .accessibility], Rectangle())
         }.buttonStyle(.plain).accessibilityElement(children: .ignore).accessibilityLabel("\(name), \(values.count.formatted()) \(values.count == 1 ? "item" : "items")")
     }
 }

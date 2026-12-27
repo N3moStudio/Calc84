@@ -301,6 +301,7 @@ class Review:
                                   r'QA_ALBUM field=(?:true|false) hasText=(?:true|false) placeholder=(?:true|false)|'
                                   r'QA_DETAILS bar=\d{1,4} row=-?\d{1,4} ready=(?:true|false)|'
                                   r'QA_TAB line=\d{1,4} arrived=(?:true|false) library=(?:true|false) albums=(?:true|false) search=(?:true|false)|'
+                                  r'QA_BOUNDS line=\d{1,4} x=-?\d{1,4} y=-?\d{1,4} w=\d{1,4} h=\d{1,4}|'
                                   r'QA_TARGET line=\d{1,4} exists=(?:true|false) enabled=(?:true|false) hit=(?:true|false)|'
                                   r'QA_FILTER selected=(?:true|false) all=(?:true|false) photos=(?:true|false) reset=(?:true|false)', log):
             print(measure, flush=True)
@@ -816,11 +817,7 @@ class Review:
         verify_screens(OUT / 'screens', self.report)
 
     def albums(self):
-        methods = {UI + '/' + UI + '/testMediaWalkthrough'}
-        require(methods <= expected(UI), 'Missing album and search checks')
-        failed = self.independent_ui(methods)
-        require(not failed and set(self.report['passed']) == methods, 'Album and search checks failed')
-        verify_screens(OUT / 'screens', self.report)
+        self.check_essentials(('LibraryContentStoreTests',), ('testMediaWalkthrough',))
 
     def preferences(self):
         names = ('testSettingsAndRecoveryMenusReturnWithoutChangingTheLibrary', 'testSettingsSearchAndReturnWalkthrough',
