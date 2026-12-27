@@ -60,7 +60,7 @@ jobs:
       - name: Verify the native size slider, theme persistence and accessibility layout
         if: env.CHECKS == 'sizing'
         run: python3 -u Scripts/review_native.py --phase sizing
-      - name: Check the mode panel, Equals and calculator Settings
+      - name: Verify menu focus, outside taps, Equals and calculator Settings
         if: env.CHECKS == 'menu'
         run: python3 -u Scripts/review_native.py --phase menu
       - name: Check mode changes, keypad reactivation, calculator screens and backup reminders
