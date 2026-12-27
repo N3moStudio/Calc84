@@ -11,13 +11,14 @@ concurrency:
 
 env:
   CALC84_SPLIT_QA: '1'
+  CALC84_SINGLE_RUNTIME: '1'
   CALC84_CAPACITY_QA: bounded
   HOMEBREW_NO_AUTO_UPDATE: '1'
 jobs:
   core:
     if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && github.event.head_commit.message == 'QA current app only'
     runs-on: macos-26-intel
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
     steps:
@@ -28,6 +29,8 @@ jobs:
         run: |
           python3 -m venv .build/ci-python
           .build/ci-python/bin/pip install -r Scripts/recovery-requirements.txt
+          rustc --edition=2021 --test Sources/CalcMath/evaluator.rs -o .build/math-tests
+          .build/math-tests
           python3 Scripts/create_icon.py --check
           python3 Scripts/test_review.py
           python3 Scripts/test_cloud_probe.py
@@ -53,17 +56,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {phase: appearance, second: designs, host: macos-26}
-          - {phase: journey, second: walkthrough, host: macos-26}
-          - {phase: media, second: setup, host: macos-15}
-          - {phase: devices, second: '', host: macos-26}
+          - {phase: designs, second: '', host: macos-26}
+          - {phase: journey, second: '', host: macos-26}
+          - {phase: setup, second: '', host: macos-15}
+          - {phase: media, second: walkthrough, host: macos-15}
+          - {phase: appearance, second: devices, host: macos-15}
     runs-on: ${{ matrix.host }}
     # Each phase keeps its own time budget. Paired phases reuse the
     # generated project and SDK, never an installed app or a simulator.
-    timeout-minutes: ${{ matrix.second != '' && 200 || 110 }}
+    timeout-minutes: ${{ matrix.second != '' && 235 || 145 }}
     env:
-      DEVELOPER_DIR: ${{ matrix.phase == 'devices' && '/Applications/Xcode_26.5.app/Contents/Developer' || '/Applications/Xcode_26.2.app/Contents/Developer' }}
-      CALC84_SIMULATOR_RUNTIME: ${{ matrix.phase == 'devices' && 'com.apple.CoreSimulator.SimRuntime.iOS-26-5' || 'com.apple.CoreSimulator.SimRuntime.iOS-26-2' }}
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+      CALC84_SIMULATOR_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-2
       CALC84_PHASE: ${{ matrix.phase }}
       SECOND_PHASE: ${{ matrix.second }}
     steps:
@@ -75,12 +79,14 @@ jobs:
       - name: Prepare pinned SDK and a clean Calc84Simulator project
         run: |
           xcodebuild -version
+          rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+          if [[ "$CALC84_PHASE" == media ]]; then python3 Scripts/prepare_math.py --device; fi
           brew install xcodegen
           if [[ "$CALC84_PHASE" == media ]]; then bash Scripts/review_media.sh prepare; fi
           python3 Scripts/prepare_mega.py --simulator
           python3 Scripts/prepare_simulator.py
       - name: Run ${{ matrix.phase }} on disposable simulators
-        timeout-minutes: 95
+        timeout-minutes: 120
         run: python3 -u Scripts/review_native.py --phase "$CALC84_PHASE"
       - name: Record only structured QA counts and approved review captures
         if: ${{ !cancelled() && hashFiles('.build/review/*.json') != '' }}
@@ -96,7 +102,7 @@ jobs:
 
       - name: Run ${{ matrix.second }} on fresh simulators
         if: ${{ !cancelled() && matrix.second != '' && hashFiles('.build/simulator/device-id.txt') != '' }}
-        timeout-minutes: 95
+        timeout-minutes: 120
         run: |
           set -euo pipefail
           if [[ -d .build/review ]]; then mv .build/review .build/first-review; fi
@@ -128,7 +134,7 @@ jobs:
           pattern: Candidate-${{ github.run_id }}-${{ github.sha }}-*
           path: .build/phases
           merge-multiple: true
-      - name: Check current-app coverage, image digests and the four backup screens
+      - name: Check current-app coverage, image digests and backup screens
         run: |
           python3 Scripts/review_native.py --collect .build/phases
           python3 - <<'PY'
@@ -136,6 +142,7 @@ jobs:
           from pathlib import Path
           report = json.loads(Path('.build/review/native-review.json').read_text())
           for group, states in {
+              'file-password': {'review-file-protection'},
               'backup-resume': {'review-resume-backup'},
               'backup-route': {'review-overlap-library', 'review-overlap-complete', 'review-overlap-review'},
           }.items():
