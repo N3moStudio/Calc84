@@ -56,15 +56,15 @@ jobs:
     if: >-
       github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' &&
       github.ref == 'refs/heads/codex/calc84-finish-41' &&
-      contains(fromJSON('["QA current app only","QA saved orders and album controls"]'), github.event.head_commit.message)
+      contains(fromJSON('["QA current app only","QA independent order checks"]'), github.event.head_commit.message)
     name: iPhone 17 Pro Max · ${{ matrix.phase }} ${{ matrix.second }}
     strategy:
       fail-fast: false
       matrix:
-        # Keep a focused follow-up independent of any full run still in flight.
+        # Pair the focused checks on a single Mac to avoid competing for a second runner.
         # Only a full run is eligible for the coverage and acceptance checks.
         include: >-
-          ${{ fromJSON(github.event.head_commit.message == 'QA saved orders and album controls' && '[
+          ${{ fromJSON(github.event.head_commit.message == 'QA independent order checks' && '[
               {"phase":"orders","second":"organize","host":"macos-26"}
             ]' || '[
               {"phase":"media","second":"walkthrough","host":"macos-15"},
