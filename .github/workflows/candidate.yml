@@ -59,11 +59,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {phase: designs, second: '', host: macos-26}
-          - {phase: journey, second: '', host: macos-26}
-          - {phase: setup, second: '', host: macos-15}
+          # Queue coverage of the grid, cover editor and navigation first.
           - {phase: media, second: walkthrough, host: macos-15}
+          - {phase: setup, second: '', host: macos-15}
+          - {phase: designs, second: '', host: macos-26}
           - {phase: appearance, second: devices, host: macos-15}
+          - {phase: journey, second: '', host: macos-26}
     runs-on: ${{ matrix.host }}
     # Each phase keeps its own time budget. Paired phases reuse the
     # generated project and SDK, never an installed app or a simulator.
