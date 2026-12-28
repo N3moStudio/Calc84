@@ -882,7 +882,8 @@ class Review:
         tests = {m for m in expected(APP) if '/UtilityOrderEditorTests/' in m}
         require(len(tests) >= 3, 'Missing independent utility checks')
         self.check_essentials(('UtilityOrderEditorTests',),
-                              ('testDeletedOrderWalkthrough', 'testHiddenOrderWalkthrough'))
+                              ('testDeletedOrderWalkthrough', 'testHiddenOrderWalkthrough',
+                               'testHiddenPreviewConsentEndsAtLock'))
 
     def organize(self):
         app = {m for m in expected(APP) if any('/' + suite + '/' in m for suite in (

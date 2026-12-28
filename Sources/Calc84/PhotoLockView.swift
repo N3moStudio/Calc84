@@ -193,9 +193,10 @@ struct PhotoLockView: View {
                         let request = ProtectionRequest(ids: selection, session: vault.generation)
                         if locked { removal = request } else { apply(request, enabled: true) }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .foregroundStyle(Calc84Palette.color(.onAccent, theme: theme))
-                    .controlSize(.large)
+                    .labelStyle(.titleAndIcon)
+                    .buttonStyle(StudioAction(accent: Calc84Palette.color(.accent, theme: theme),
+                                              ink: Calc84Palette.color(.onAccent, theme: theme), radius: 24))
+                    .fixedSize(horizontal: !textSize.isAccessibilitySize, vertical: true)
                     .disabled(selection.isEmpty || vault.busy)
                     .accessibilityIdentifier(action.identifier)
                 }.padding(.horizontal).padding(.bottom, 6)

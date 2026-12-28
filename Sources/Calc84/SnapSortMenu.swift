@@ -58,9 +58,16 @@ struct SnapSortMenu: View {
         Picker("Order", selection: direction) {
             Text("Newest First").tag("newest")
             Text("Oldest First").tag("oldest")
-            if editOrder != nil {
-                Text("Custom Order").tag(UtilityOrder.custom).disabled(!canReorder)
+            if editOrder != nil && (canReorder || source == UtilityOrder.custom) {
+                Text("Custom Order").tag(UtilityOrder.custom)
             }
+        }
+        // Individual disabled Picker tags still render as live actions in
+        // the iOS menu. Use a native disabled button for unavailable ordering.
+        if editOrder != nil && !canReorder && source != UtilityOrder.custom {
+            Button("Custom Order") { source = UtilityOrder.custom }
+                .disabled(true)
+                .accessibilityHint("Requires at least two snaps.")
         }
         if source == UtilityOrder.custom, let editOrder {
             Button("Reorder Snaps", systemImage: "line.3.horizontal", action: editOrder)
