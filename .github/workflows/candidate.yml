@@ -59,7 +59,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Prioritize grid, cover editor and the two independent utility menus.
+          # Prioritize the grid, search results, covers and both utility menus.
           - {phase: media, second: walkthrough, host: macos-15}
           - {phase: setup, second: '', host: macos-15}
           - {phase: designs, second: '', host: macos-26}
