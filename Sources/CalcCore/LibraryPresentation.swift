@@ -46,6 +46,7 @@ public struct LibrarySection: Identifiable, Equatable {
     public let id: String
     public let date: Date
     public let items: [VaultItem]
+    public var isCustomOrder: Bool { id == "custom" }
 }
 
 /// The same clamped mapping drives the visible scroll handle and drag-to-date control.
@@ -61,8 +62,23 @@ public enum LibraryScrollPosition {
 }
 public enum LibraryPresentation {
     public static func sections(_ items: [VaultItem], source: LibraryDateSource, newestFirst: Bool,
-                                component: Calendar.Component = .month, calendar: Calendar = .current) -> [LibrarySection] {
+                                component: Calendar.Component = .month, calendar: Calendar = .current,
+                                manualOrder: [UUID]? = nil) -> [LibrarySection] {
         func date(_ item: VaultItem) -> Date { source == .captured ? item.chronologicalDate : item.added }
+        // A manual sequence can span many months. Keep it intact without
+        // attaching the date of any one snap to the whole selection.
+        if let manualOrder {
+            guard !items.isEmpty else { return [] }
+            var remaining = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var ordered = manualOrder.compactMap { remaining.removeValue(forKey: $0) }
+            // A newly hidden or deleted snap has no rank yet. It must still be reachable.
+            ordered += remaining.values.sorted {
+                let a = date($0), b = date($1)
+                if a == b { return $0.id < $1.id }
+                return newestFirst ? a > b : a < b
+            }
+            return [LibrarySection(id: "custom", date: .distantPast, items: ordered)]
+        }
         // Move indices instead of the full media metadata on every comparison.
         let sorted = items.indices.sorted {
             let a = date(items[$0]), b = date(items[$1])

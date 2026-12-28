@@ -447,6 +447,67 @@ public final class VaultRepository {
             if cleaned != preference { next.albumPreferences?[name] = cleaned }
         }
     }
+    // These per-device display preferences belong to neither the manifest nor the
+    // backup resource list. Keep the files inside the vault so erase removes them.
+    private func orderFile(_ collection: UtilityCollection, header: VaultHeader, writing: Bool) throws -> URL {
+        let current = try readHeader()
+        guard current.id == header.id, current.salt == header.salt, current.wrappedKey == header.wrappedKey,
+              try root.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
+            throw VaultError.changed
+        }
+        var directory = root.appendingPathComponent("local-orders", isDirectory: true)
+        if writing && !fm.fileExists(atPath: directory.path) {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: false)
+        }
+        if writing || fm.fileExists(atPath: directory.path) {
+            let values = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard values.isDirectory == true, values.isSymbolicLink != true else { throw VaultError.changed }
+        }
+        #if os(iOS)
+        if writing {
+            // Exclude the directory before the first atomic write, including temporary files.
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try directory.setResourceValues(values)
+        }
+        #endif
+        let url = directory.appendingPathComponent(collection == .hidden ? "1.enc" : "2.enc")
+        if fm.fileExists(atPath: url.path) {
+            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true else { throw VaultError.changed }
+        }
+        return url
+    }
+
+    // A quoted UUID and its separator use 39 UTF-8 bytes. Allow for the array and sealed envelope.
+    private static let orderLimit = 40 * VaultLimits.itemCount + 32
+    func savedOrder(for collection: UtilityCollection) throws -> [UUID] {
+        guard let key, let header, let manifest else { throw VaultError.locked }
+        try Task.checkCancellation()
+        let url = try orderFile(collection, header: header, writing: false)
+        guard fm.fileExists(atPath: url.path) else { return [] }
+        let bytes = try Self.read(url, limit: Self.orderLimit)
+        let context = Self.context(header, "private-order-v1/" + collection.rawValue)
+        let ids = try JSONDecoder().decode([UUID].self, from: VaultCrypto.open(bytes, key: key, context: context))
+        guard ids.count <= VaultLimits.itemCount, Set(ids).count == ids.count else { throw VaultError.changed }
+        try Task.checkCancellation()
+        let eligible = Set(manifest.items.lazy.filter(collection.includes).map(\.id))
+        return ids.filter(eligible.contains)
+    }
+
+    func saveOrder(_ ids: [UUID], for collection: UtilityCollection) throws {
+        guard let key, let header, let manifest else { throw VaultError.locked }
+        try Task.checkCancellation()
+        let eligible = Set(manifest.items.lazy.filter(collection.includes).map(\.id))
+        guard ids.count == eligible.count, Set(ids) == eligible else { throw VaultError.changed }
+        let context = Self.context(header, "private-order-v1/" + collection.rawValue)
+        let bytes = try VaultCrypto.seal(JSONEncoder().encode(ids), key: key, context: context)
+        guard bytes.count <= Self.orderLimit else { throw VaultError.limit }
+        let url = try orderFile(collection, header: header, writing: true)
+        try Task.checkCancellation()
+        try Self.write(bytes, to: url)
+    }
+
     public func searchIndex() throws -> PrivateSearchIndex {
         guard let key, let header, let manifest else { throw VaultError.locked }
         let url = root.appendingPathComponent("search.enc")

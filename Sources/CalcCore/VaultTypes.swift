@@ -63,6 +63,18 @@ public struct VaultItem: Codable, Identifiable, Equatable, Sendable {
     public var albumNames: [String] { albums ?? album.map { $0.isEmpty ? [] : [$0] } ?? [] }
 }
 
+public enum UtilityCollection: String, Sendable, CaseIterable {
+    case hidden, recentlyDeleted
+
+    public func includes(_ item: VaultItem) -> Bool {
+        guard item.visible else { return false }
+        switch self {
+        case .hidden: return item.deletedAt == nil && item.isPreviewHidden
+        case .recentlyDeleted: return item.deletedAt != nil
+        }
+    }
+}
+
 public struct MediaDetails: Sendable {
     public var captured: Date?
     public var duration: Double?

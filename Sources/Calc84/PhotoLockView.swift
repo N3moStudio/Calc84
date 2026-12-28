@@ -64,6 +64,8 @@ struct PhotoLockView: View {
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.calc84Theme) private var theme
     @Environment(\.dynamicTypeSize) private var textSize
+    @StateObject private var hiddenOrder = UtilityOrder(.hidden)
+    private var hiddenGrid: Bool { mode == .preview && locked }
     @State private var locked = false
     @State private var selection: Set<UUID> = []
     @State private var removal: ProtectionRequest?
@@ -129,6 +131,7 @@ struct PhotoLockView: View {
 
     private var choices: [VaultItem] {
         guard vault.unlocked else { return [] }
+        if hiddenGrid { return vault.items.filter { UtilityCollection.hidden.includes($0) } }
         let providers = CloudProvider.backupProviders
         let preferences = vault.cloudPreferences
         return vault.items.filter { item in
@@ -147,13 +150,22 @@ struct PhotoLockView: View {
 
     var body: some View {
         let items = choices
+        let sections = LibraryPresentation.sections(items, source: hiddenGrid ? hiddenOrder.source : .captured,
+            newestFirst: hiddenGrid ? hiddenOrder.newestFirst : true,
+            manualOrder: hiddenGrid ? hiddenOrder.manualOrder : nil)
         VStack(spacing: 12) {
-            Picker("Show items", selection: $locked) {
-                Text(filters.off).tag(false)
-                Text(filters.on).tag(true)
+            HStack(spacing: 8) {
+                Picker("Show items", selection: $locked) {
+                    Text(filters.off).tag(false)
+                    Text(filters.on).tag(true)
+                }
+                .pickerStyle(.segmented)
+                .disabled(vault.busy)
+                if hiddenGrid {
+                    UtilitySortMenu(order: hiddenOrder, sections: sections)
+                }
             }
-            .pickerStyle(.segmented)
-            .disabled(vault.busy)
+            .frame(minHeight: 44)
             .padding(.horizontal)
             .onChange(of: locked) { _, _ in selection.removeAll(); removal = nil }
 
@@ -164,10 +176,10 @@ struct PhotoLockView: View {
             if items.isEmpty {
                 ContentUnavailableView(filters.empty, systemImage: filters.icon)
             } else {
-                MemoryGrid(sections: LibraryPresentation.sections(items, source: .captured, newestFirst: true, component: .month),
+                MemoryGrid(sections: sections,
                     engine: vault.engine, columns: textSize.isAccessibilitySize ? 2 : 3, style: .photoLibrary,
                     grouping: "Snaps", selection: selection, selecting: true, busy: vault.busy,
-                    setSelection: { selection = $0 }, identity: locked ? "locked" : "unlocked",
+                    setSelection: { selection = $0 }, identity: hiddenGrid ? hiddenOrder.identity : (locked ? "locked" : "unlocked"),
                     open: { item in
                         guard !vault.busy else { return }
                         if !selection.insert(item.id).inserted { selection.remove(item.id) }

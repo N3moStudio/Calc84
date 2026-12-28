@@ -35,6 +35,7 @@ struct LibraryOverviewMonth: Identifiable {
     let countLabel: String
 
     init?(_ section: LibrarySection) {
+        guard !section.isCustomOrder else { return nil }
         let visible = section.items.reduce(into: 0) { if !$1.isPreviewHidden { $0 += 1 } }
         guard visible > 0 else { return nil }
         id = section.id
@@ -50,6 +51,7 @@ struct LibraryOverviewMonth: Identifiable {
     // Called while scrolling. Look at just the leading cell, even in a mixed month.
     static func scrubberLabel(_ section: LibrarySection, item: Int) -> String? {
         guard section.items.indices.contains(item) else { return nil }
+        if section.isCustomOrder { return "Custom Order" }
         if section.items[item].isPreviewHidden { return "Hidden" }
         return section.date.formatted(.dateTime.month(.wide).year())
     }
@@ -409,7 +411,8 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         let snaps = model.grouping == "Snaps"
         let summary = LibraryOverviewMonth(section)
         let format: Date.FormatStyle = model.grouping == "Years" ? .dateTime.year() : model.grouping == "Days" ? .dateTime.month(.wide).day().year() : .dateTime.month(.wide).year()
-        header.configure(summary?.date.formatted(format) ?? "Hidden", count: snaps ? nil : summary?.countLabel,
+        let heading = section.isCustomOrder ? "Custom Order" : (summary?.date.formatted(format) ?? "Hidden")
+        header.configure(heading, count: snaps ? nil : summary?.countLabel,
                          style: model.style, theme: model.theme, typeSize: typeSize, snaps: snaps,
                          cover: path.section == 0 ? model.albumCover : nil, vault: model.viewerVault)
     }
@@ -482,7 +485,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         }
         currentSection = path.section
         let section = model.sections[path.section]
-        let date = item.isPreviewHidden ? nil : section.date
+        let date = section.isCustomOrder || item.isPreviewHidden ? nil : section.date
         if month.text == nil || measuredMonth != date || measuredMonthFont != month.font {
             month.text = LibraryOverviewMonth.scrubberLabel(section, item: path.item)
             measuredMonth = date; measuredMonthFont = month.font

@@ -41,6 +41,8 @@ In the calculator, protect each accessibility label and value for a code-length 
 
 In a backup review, put a solid dark circle behind the white Favorite heart. Mirror this badge in the spoken label. Omit both from covered items and grouped copies. Check the loaded thumbnails, source names, selection badges and the last row above the import bar.
 
+Use the Library three-line glass sort menu in Hidden and Recently Deleted. Keep their date and direction choices separate. The default is capture month, newest first. Custom Order spans months in one undated grid, with new snaps after the arranged ones. Show drag handles, Cancel and Save. Keep covered previews opaque and use numbered placeholders for rearranging them. Returning to a date order retains the last custom arrangement on this device.
+
 Keep New Album visible in Collections and support New Folder alongside it. Make Utilities collapsible and leave Recently Deleted accessible on its own. Keep existing albums and new names easy to find in Add to Album. Put tags in an optional disclosure and keep the names of drafts, selected items and tags out of preferences.
 
 On a photo or movie, keep the 44 pt Close, Lock and Snap Options symbols and the Details gesture hint readable over black letterboxing and bright frames. Pair the active theme’s text with its own surface just inside the native glass edge. Use a solid fill for Reduce Transparency or increased contrast. Check a fixed light theme and both adaptive appearances with actual media.

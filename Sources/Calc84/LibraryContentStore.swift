@@ -13,6 +13,7 @@ struct LibraryQuery: Equatable {
     var albumDay: Date = .distantPast
     var unprotected: Set<UUID> = []
     var includeSmartCounts = false
+    var manualOrder: [UUID]?
 }
 
 /// Only item/query changes rebuild the index. A selection sweep never sorts it.
@@ -88,7 +89,7 @@ final class LibraryContentStore: ObservableObject {
             }
         }
         let deleted = query.filter == "Recently Deleted"
-        let candidates = deleted ? items.filter { $0.visible && $0.deletedAt != nil } : albumItems
+        let candidates = deleted ? items.filter { UtilityCollection.recentlyDeleted.includes($0) } : albumItems
         let all = query.filter == "All" || query.filter == "All Items" || deleted
         let album = query.filter.hasPrefix("album:") ? String(query.filter.dropFirst(6)) : nil
         let filtered = all ? candidates : candidates.filter { item in
@@ -154,7 +155,8 @@ final class LibraryContentStore: ObservableObject {
         displayedFilter = query.filter
         visible = items
         revision = UUID()
-        sections = LibraryPresentation.sections(items, source: query.dateSource, newestFirst: query.newestFirst)
+        sections = LibraryPresentation.sections(items, source: query.dateSource, newestFirst: query.newestFirst,
+            manualOrder: query.filter == "Recently Deleted" ? query.manualOrder : nil)
     }
 }
 #endif

@@ -102,6 +102,7 @@ private struct LibraryPane: View {
     @EnvironmentObject private var sharedFiles: SharedFilesModel
     @Environment(\.dynamicTypeSize) private var textSize
     @StateObject private var content = LibraryContentStore()
+    @StateObject private var deletedOrder = UtilityOrder(.recentlyDeleted)
     @Environment(\.calc84Theme) private var theme
     @AppStorage("libraryDateSource") private var dateSource = LibraryDateSource.captured.rawValue
     @AppStorage("libraryNewestFirst") private var newestFirst = true
@@ -154,8 +155,13 @@ private struct LibraryPane: View {
     private var showingAlbums: Bool { pageTab == .albums }
     private var visible: [VaultItem] { content.displayedFilter == filter ? content.visible : [] }
     private var sections: [LibrarySection] { content.displayedFilter == filter ? content.sections : [] }
+    private var deletedGrid: Bool { showingAlbums && filter == "Recently Deleted" }
+    private var gridOrder: String { deletedGrid ? deletedOrder.identity : dateSource + "|" + String(newestFirst) }
     private var query: LibraryQuery {
-        var query = LibraryQuery(filter: filter, search: search, dateSource: LibraryDateSource(rawValue: dateSource) ?? .captured, newestFirst: newestFirst)
+        let source = deletedGrid ? deletedOrder.source : (LibraryDateSource(rawValue: dateSource) ?? .captured)
+        var query = LibraryQuery(filter: filter, search: search, dateSource: source,
+                                 newestFirst: deletedGrid ? deletedOrder.newestFirst : newestFirst)
+        if deletedGrid { query.manualOrder = deletedOrder.manualOrder }
         if showingAlbums && isActive {
             query.albumDay = today
             query.includeSmartCounts = navigation.albumPath.isEmpty
@@ -389,7 +395,7 @@ private struct LibraryPane: View {
                 MemoryGrid(sections: sections, engine: vault.engine, columns: textSize.isAccessibilitySize ? 2 : (pageTab == .library ? 5 : 3),
                     style: .photoLibrary, grouping: "Snaps", selection: selection, selecting: selecting,
                     busy: vault.busy, setSelection: { selection = $0; selecting = !$0.isEmpty },
-                    identity: filter + "|" + search + "|" + dateSource + "|" + String(newestFirst), open: open, action: itemAction,
+                    identity: filter + "|" + search + "|" + gridOrder, open: open, action: itemAction,
                     viewerVault: vault, documentSession: pageTab == .library ? session : nil,
                     contentRevision: content.revision, beginSelection: { item in selection = [item.id]; selecting = true }, theme: theme,
                     indicators: cloud.indicators(for: vault.cloudPreferences),
@@ -715,42 +721,25 @@ private struct LibraryPane: View {
         }
         .padding(.horizontal, 16).padding(.bottom, 8)
     }
-    private var sortMenu: some View {
-        let source = LibraryDateSource(rawValue: dateSource) ?? .captured
-        let order = newestFirst ? "newest first" : "oldest first"
-        let summary = "\(source.title), \(order)"
-        return Menu {
-            sortAndFilterOptions
-        } label: {
-            librarySymbol(showingAlbums ? "arrow.up.arrow.down" : "line.3.horizontal.decrease")
-                .foregroundStyle(Calc84Palette.color(.text, theme: theme))
-        }
-        .modifier(Calc84Glass(tint: glassTint, shape: Circle()))
-        .menuOrder(.fixed)
-        .accessibilityIdentifier(showingAlbums ? "albums.sortMenu" : searching ? "search.filterMenu" : "library.filterMenu")
-        .accessibilityLabel(showingAlbums ? "Sort Snaps" : "Filter and Sort")
-        .accessibilityValue(showingAlbums ? summary : "\(filterTitle), \(summary)")
-        .accessibilityHint(showingAlbums ? "Change the sort order." : "Choose which snaps to show and how to order them.")
-    }
-    @ViewBuilder private var sortAndFilterOptions: some View {
-        if !showingAlbums {
-            Picker("Filter", selection: Binding(get: { filter }, set: setFilter)) {
-                Label("All", systemImage: "square.grid.2x2").tag("All")
-                Label("Photos", systemImage: "photo").tag("Photos")
-                Label("Videos", systemImage: "video").tag("Videos")
-                Label("Favs", systemImage: "heart").tag("Favorites")
-                Label(LibraryQuery.notInAnAlbum, systemImage: "rectangle.stack.badge.minus")
-                    .tag(LibraryQuery.notInAnAlbum)
+    @ViewBuilder private var sortMenu: some View {
+        if deletedGrid {
+            UtilitySortMenu(order: deletedOrder, sections: sections)
+        } else {
+            SnapSortMenu(source: $dateSource, newestFirst: $newestFirst,
+                         identifier: showingAlbums ? "albums.sortMenu" : searching ? "search.filterMenu" : "library.filterMenu",
+                         filterTitle: showingAlbums ? nil : filterTitle) {
+                if !showingAlbums {
+                    Picker("Filter", selection: Binding(get: { filter }, set: setFilter)) {
+                        Label("All", systemImage: "square.grid.2x2").tag("All")
+                        Label("Photos", systemImage: "photo").tag("Photos")
+                        Label("Videos", systemImage: "video").tag("Videos")
+                        Label("Favs", systemImage: "heart").tag("Favorites")
+                        Label(LibraryQuery.notInAnAlbum, systemImage: "rectangle.stack.badge.minus")
+                            .tag(LibraryQuery.notInAnAlbum)
+                    }
+                    Divider()
+                }
             }
-            Divider()
-        }
-        Picker("Sort by", selection: $dateSource) {
-            ForEach(LibraryDateSource.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
-        }
-        Divider()
-        Picker("Order", selection: $newestFirst) {
-            Text("Newest First").tag(true)
-            Text("Oldest First").tag(false)
         }
     }
     @ViewBuilder private var snapCount: some View {

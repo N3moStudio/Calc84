@@ -51,6 +51,13 @@ public actor VaultEngine {
         try repository.setAlbumOrder(names)
         return try repository.albumPreferences()
     }
+    /// Saved members still in this collection. The caller places new items in its default order.
+    public func savedOrder(for collection: UtilityCollection) throws -> [UUID] {
+        try repository.savedOrder(for: collection)
+    }
+    public func saveOrder(_ ids: [UUID], for collection: UtilityCollection) throws {
+        try repository.saveOrder(ids, for: collection)
+    }
     public func searchIndex() throws -> PrivateSearchIndex { try repository.searchIndex() }
     public func saveSearchIndex(_ value: PrivateSearchIndex) throws { try repository.saveSearchIndex(value) }
     public func storageReport() throws -> LibraryStorageReport { try repository.storageReport() }

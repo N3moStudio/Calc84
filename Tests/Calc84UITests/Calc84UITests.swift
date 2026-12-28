@@ -742,6 +742,15 @@ final class Calc84UITests: XCTestCase {
         waitForControl(covered)
         XCTAssertFalse(photo.exists)
         XCTAssertFalse(app.buttons["preview.apply"].firstMatch.isEnabled)
+        let hiddenSort = app.buttons["hidden.sortMenu"].firstMatch
+        waitForControl(hiddenSort)
+        hiddenSort.tap()
+        waitForControl(app.buttons["Date Imported"].firstMatch)
+        XCTAssertTrue(app.buttons["Custom Order"].exists)
+        try captureCalculator("hidden-sort")
+        app.buttons["Date Imported"].tap()
+        XCTAssertTrue(app.buttons["Date Imported"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(hiddenSort.value as? String, "Date Imported, newest first")
         hiddenManager.buttons["Done"].tap()
         XCTAssertTrue(hiddenManager.waitForNonExistence(timeout: 8))
 
@@ -759,6 +768,8 @@ final class Calc84UITests: XCTestCase {
         let apply = app.buttons["preview.apply"].firstMatch
         XCTAssertTrue(apply.waitForExistence(timeout: 6))
         XCTAssertFalse(apply.isEnabled)
+        waitForControl(hiddenSort)
+        XCTAssertEqual(hiddenSort.value as? String, "Date Imported, newest first")
         try captureCalculator("hidden-manager")
         waitForControl(covered)
         covered.tap()
@@ -825,6 +836,17 @@ final class Calc84UITests: XCTestCase {
         resumeAfterLock()
         ask(); tap("No")
         waitForControl(covered)
+        app.terminate()
+        app.launch()
+        resumeAfterLock()
+        XCTAssertEqual(app.buttons["library.filterMenu"].firstMatch.value as? String, "All, Date Captured, newest first")
+        libraryTabBar.buttons["Collections"].tap()
+        waitForControl(hiddenShortcut)
+        hiddenShortcut.tap()
+        waitForControl(hiddenSort)
+        XCTAssertEqual(hiddenSort.value as? String, "Date Imported, newest first")
+        waitForControl(covered)
+        XCTAssertFalse(photo.exists)
     }
 
     func testOriginalDeletionDenial() throws {
@@ -1005,7 +1027,17 @@ final class Calc84UITests: XCTestCase {
         reveal(deleted); deleted.tap()
         let nothingDeleted = app.staticTexts["Nothing Deleted"]
         XCTAssertTrue(nothingDeleted.waitForExistence(timeout: 5))
+        let trashSort = app.buttons["recentlyDeleted.sortMenu"].firstMatch
+        XCTAssertTrue(trashSort.waitForExistence(timeout: 5))
+        trashSort.tap()
+        XCTAssertTrue(app.buttons["Oldest First"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Custom Order"].exists)
+        try captureCalculator("deleted-sort")
+        app.buttons["Oldest First"].tap()
+        XCTAssertTrue(app.buttons["Oldest First"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(trashSort.value as? String, "Date Captured, oldest first")
         libraryTab.tap()
+        XCTAssertEqual(menu.value as? String, "Photos, Date Captured, newest first")
         XCTAssertTrue(app.staticTexts["No Photos"].waitForExistence(timeout: 5))
         let allSnaps = app.buttons["Show All Snaps"].firstMatch
         XCTAssertTrue(allSnaps.isHittable)
@@ -1026,6 +1058,7 @@ final class Calc84UITests: XCTestCase {
         for tab in [libraryTab, collectionsTab, libraryTab, searchTab, collectionsTab] { tab.tap() }
         XCTAssertTrue(nothingDeleted.waitForExistence(timeout: 5))
         assertLibraryTabSelected("Collections")
+        XCTAssertEqual(trashSort.value as? String, "Date Captured, oldest first")
         capture("03-recently-deleted")
         libraryTab.tap()
         collectionsTab.doubleTap() // Return to the retained album, then immediately reselect to pop.

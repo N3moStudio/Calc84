@@ -138,10 +138,10 @@ def device_choices():
             'tablet': ['iPad Pro 13-inch (M5)', 'iPad Pro 13-inch (M4)', 'iPad (A16)']}
 
 
-FILTER_SCREENS = ['filter-all', 'filter-photos']
+FILTER_SCREENS = ['filter-all', 'filter-photos', 'deleted-sort']
 LIBRARY_FILTERS = ['library-all', 'library-sort', 'library-videos', 'library-added', 'library-details', 'library-grid']
 GALLERY_SCREENS = ['gallery-light', 'gallery-dark', 'gallery-accessibility', 'gallery-month']
-HIDDEN_SCREENS = ['cover-controls', 'concealed', 'hidden-manager', 'consent']
+HIDDEN_SCREENS = ['cover-controls', 'concealed', 'hidden-manager', 'hidden-sort', 'consent']
 BACKUP_SCREENS = ['backup-layout-default', 'backup-layout-manual', 'backup-layout-end']
 STUDIO_SCREENS = ['size-ultra', 'size-extra-compact', 'size-compact', 'size-small', 'size-standard',
                   'size-large', 'size-largest'] + ['mode-' + mode for mode in DISPLAY_MODES]

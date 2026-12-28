@@ -20,6 +20,26 @@ final class LibraryEfficiencyTests: XCTestCase {
         VaultItem(id: UUID(), name: "photo.jpg", contentType: "public.jpeg", byteCount: 100, added: added ?? now)
     }
 
+    func testManualGridOrderCrossesMonthsAndPreservesNewAndRemainingItems() {
+        let first = item(added: now.addingTimeInterval(-8_000_000))
+        let last = item(added: now)
+        let middle = item(added: now.addingTimeInterval(-4_000_000))
+        let added = item(added: now.addingTimeInterval(4_000_000))
+        let items = [first, last, middle, added]
+        let manual = [middle.id, first.id, UUID(), middle.id]
+        for newest in [false, true] {
+            let arranged = LibraryPresentation.sections(items, source: .imported, newestFirst: newest, manualOrder: manual)
+            XCTAssertEqual(arranged.count, 1)
+            XCTAssertEqual(arranged.first?.isCustomOrder, true)
+            XCTAssertEqual(arranged.first?.items, [middle, first] + (newest ? [added, last] : [last, added]))
+            let byDate = LibraryPresentation.sections(items, source: .imported, newestFirst: newest)
+            XCTAssertEqual(byDate.count, 4)
+            XCTAssertTrue(byDate.allSatisfy { !$0.isCustomOrder })
+            XCTAssertEqual(byDate.flatMap(\.items), newest ? [added, last, middle, first] : [first, middle, last, added])
+        }
+        XCTAssertTrue(LibraryPresentation.sections([], source: .captured, newestFirst: true, manualOrder: manual).isEmpty)
+    }
+
     func testCalendarSectionsRespectMidnightDSTAndUUIDTieOrder() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
