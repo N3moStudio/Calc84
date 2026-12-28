@@ -53,7 +53,10 @@ jobs:
           print(json.dumps({k:result[k] for k in ('coreTests','independentRecoveryTests','headAtStart')}))
           PY
   simulator:
-    if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && (github.event.head_commit.message == 'QA current app only' || github.event.head_commit.message == 'QA media and walkthrough')
+    if: >-
+      github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' &&
+      github.ref == 'refs/heads/codex/calc84-finish-41' &&
+      contains(fromJSON('["QA current app only","QA media and walkthrough","QA journey and Details"]'), github.event.head_commit.message)
     name: iPhone 17 Pro Max · ${{ matrix.phase }} ${{ matrix.second }}
     strategy:
       fail-fast: false
@@ -62,7 +65,9 @@ jobs:
         # Only a full run is eligible for the coverage and acceptance checks.
         include: >-
           ${{ fromJSON(github.event.head_commit.message == 'QA media and walkthrough' &&
-            '[{"phase":"media","second":"walkthrough","host":"macos-15"}]' || '[
+            '[{"phase":"media","second":"walkthrough","host":"macos-15"}]' ||
+            github.event.head_commit.message == 'QA journey and Details' &&
+            '[{"phase":"journey","second":"details","host":"macos-15"}]' || '[
               {"phase":"media","second":"walkthrough","host":"macos-15"},
               {"phase":"setup","second":"","host":"macos-15"},
               {"phase":"designs","second":"","host":"macos-26"},
