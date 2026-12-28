@@ -706,23 +706,12 @@ private final class MonthHeader: UICollectionReusableView {
         self.count.font = UIFont.preferredFont(forTextStyle: .caption1,
             compatibleWith: UITraitCollection(preferredContentSizeCategory: typeSize.nativeCategory))
         if let cover, let vault, vault.unlocked {
+            // The fixed bar already shows the title and snap count. Keep
+            // the cover unobstructed and the month header self-describing.
             let content = UIHostingConfiguration {
                 AlbumCoverTiles(tiles: cover.tiles, engine: vault.engine)
                     .environmentObject(vault)
                     .environment(\.calc84Theme, theme)
-                    .overlay {
-                        LinearGradient(colors: [.clear, .black.opacity(0.2), .black.opacity(0.9)],
-                                       startPoint: .top, endPoint: .bottom)
-                    }
-                    .overlay(alignment: .bottomLeading) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(cover.name).font(.largeTitle.weight(.heavy)).lineLimit(2).minimumScaleFactor(0.7)
-                            Text(cover.countLabel).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
-                        }
-                        .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.6), radius: 3)
-                        .padding(16)
-                    }
                     .environment(\.dynamicTypeSize, min(typeSize, .accessibility2))
                     .clipped()
             }.margins(.all, 0).makeContentView()

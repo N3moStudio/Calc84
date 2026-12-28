@@ -627,8 +627,10 @@ private struct LibraryPane: View {
             .modifier(Calc84Glass(tint: glassTint, shape: Circle()))
         if selecting {
             protectSelection
-            Button("Cancel") { selection = []; selecting = false }
-                .font(.body.weight(.semibold)).frame(minHeight: 44)
+            Button { selection = []; selecting = false } label: {
+                Text("Cancel").font(.body.weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            }
         } else {
             headerActions
         }
@@ -680,11 +682,14 @@ private struct LibraryPane: View {
                 .accessibilityLabel("Settings").accessibilityIdentifier("collections.settings")
                 .modifier(Calc84Glass(tint: glassTint, shape: Circle()))
         case .search:
-            Button("Done") {
+            Button {
                 searchFocused = false
                 navigation.finishSearch()
+            } label: {
+                Text("Done").font(.body.weight(.semibold)).padding(.horizontal, 16)
+                    .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
-            .font(.body.weight(.semibold)).padding(.horizontal, 16).frame(minHeight: 44)
+            .accessibilityIdentifier("search.done")
             .modifier(Calc84Glass(tint: glassTint, shape: Capsule()))
         }
     }

@@ -905,8 +905,9 @@ class Review:
         verify_screens(OUT / 'screens', self.report)
 
     def tags(self):
-        self.check_essentials(('LibraryContentStoreTests',),
-                              ('testReusableTagsWalkthrough', 'testMediaWalkthrough'))
+        self.check_essentials(('LibraryContentStoreTests', 'MemoryGridTests', 'UtilityOrderEditorTests'),
+                              ('testReusableTagsWalkthrough', 'testMediaWalkthrough', 'testHiddenOrderWalkthrough',
+                               'testDeletedOrderWalkthrough', 'testHiddenPreviewConsentEndsAtLock'))
 
     def albums(self):
         # Exercise the three menus on the same revision. Each test also uses

@@ -451,7 +451,6 @@ struct AlbumCustomizationView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .opacity(count < choice.required ? 0.4 : 1)
         .accessibilityLabel(choice.rawValue)
         .accessibilityAddTraits(mode == choice ? .isSelected : [])
         .disabled(count < choice.required)

@@ -444,23 +444,30 @@ final class Calc84UITests: XCTestCase {
     // Scrolling a form and presenting a sheet can expose a moving switch
     // before its final tap location is ready. Never repeat a toggle tap.
     func waitForStableSwitch(_ toggle: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        // Sample synchronously. A predicate that starts with no frame
+        // always needs a second full XCTest polling cycle on a busy Mac.
+        let deadline = ProcessInfo.processInfo.systemUptime + 5
         var previous: CGRect?
-        let stable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            guard toggle.exists, toggle.isHittable, toggle.isEnabled else {
-                previous = nil
-                return false
-            }
-            let frame = toggle.frame
-            defer { previous = frame }
-            return !frame.isEmpty && frame == previous
-        }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [stable], timeout: 5), .completed, file: file, line: line)
+        repeat {
+            if toggle.exists && toggle.isEnabled && toggle.isHittable {
+                let frame = toggle.frame
+                if let before = previous, !frame.isEmpty,
+                   abs(frame.midX - before.midX) <= 1, abs(frame.midY - before.midY) <= 1,
+                   abs(frame.width - before.width) <= 1, abs(frame.height - before.height) <= 1 { return }
+                previous = frame.isEmpty ? nil : frame
+            } else { previous = nil }
+            Thread.sleep(forTimeInterval: 0.15)
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        let exists = toggle.exists
+        print("QA_TARGET line=\(line) exists=\(exists) enabled=\(exists && toggle.isEnabled) hit=\(exists && toggle.isHittable)")
+        XCTFail("Switch did not settle in a tappable position", file: file, line: line)
     }
 
     private func acknowledgeSavedKey() {
         let saved = app.switches["setup.savedRecoveryKey"]
         revealSetup(saved)
-        let toggle = saved.switches.firstMatch.exists ? saved.switches.firstMatch : saved
+        let thumb = saved.switches.firstMatch
+        let toggle = thumb.exists && thumb.isEnabled && thumb.isHittable ? thumb : saved
         revealSetup(toggle)
         waitForStableSwitch(toggle)
         XCTAssertEqual(saved.value as? String, "0")

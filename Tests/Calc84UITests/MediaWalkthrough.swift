@@ -405,7 +405,9 @@ extension Calc84UITests {
         )).firstMatch
         visit(search, showing: field)
         XCTAssertFalse(settings.exists)
-        checkTarget(app.buttons["Done"].firstMatch)
+        let searchDone = app.buttons["search.done"].firstMatch
+        checkTarget(searchDone)
+        XCTAssertEqual(searchDone.label, "Done")
         field.tap()
         field.typeText("no-such-album\n")
         let clear = app.buttons.matching(NSPredicate(format: "label == %@", "Clear Search")).firstMatch
