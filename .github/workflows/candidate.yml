@@ -65,7 +65,7 @@ jobs:
         # Only a full run is eligible for the coverage and acceptance checks.
         include: >-
           ${{ fromJSON(github.event.head_commit.message == 'QA albums and order menus' && '[
-              {"phase":"albums","second":"","host":"macos-26"}
+              {"phase":"albums","second":"","host":"macos-15"}
             ]' || '[
               {"phase":"media","second":"walkthrough","host":"macos-15"},
               {"phase":"setup","second":"","host":"macos-15"},
