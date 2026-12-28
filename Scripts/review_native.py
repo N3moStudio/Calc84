@@ -903,7 +903,11 @@ class Review:
         verify_screens(OUT / 'screens', self.report)
 
     def albums(self):
-        self.check_essentials(('LibraryContentStoreTests',), ('testMediaWalkthrough',))
+        # Exercise the three menus on the same revision. Each test also uses
+        # the setup switch, before any credentials can appear in a capture.
+        self.check_essentials(('LibraryContentStoreTests', 'UtilityOrderEditorTests'),
+                              ('testMediaWalkthrough', 'testHiddenOrderWalkthrough', 'testDeletedOrderWalkthrough',
+                               'testHiddenPreviewConsentEndsAtLock', 'testLibraryFiltersAndViewer'))
 
     def preferences(self):
         names = ('testSettingsAndRecoveryMenusReturnWithoutChangingTheLibrary', 'testSettingsSearchAndReturnWalkthrough',

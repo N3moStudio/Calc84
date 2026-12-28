@@ -123,21 +123,9 @@ extension Calc84UITests {
         return child.exists && child.isHittable ? child : row
     }
 
-    /// The medium sheet can expose its first switch before the slide finishes.
-    /// Require two consecutive matching frames and one tap on the actual switch.
     func hideSelectedPreviews(file: StaticString = #filePath, line: UInt = #line) throws {
         let toggle = protectionControl("preview", false)
-        var previous: CGRect?
-        let stable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            guard toggle.exists, toggle.isHittable, toggle.isEnabled else {
-                previous = nil
-                return false
-            }
-            let frame = toggle.frame
-            defer { previous = frame }
-            return !frame.isEmpty && frame == previous
-        }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [stable], timeout: 5), .completed, file: file, line: line)
+        waitForStableSwitch(toggle, file: file, line: line)
         try checkSwitchThumb(toggle, file: file, line: line)
         toggle.tap()
         let on = protectionControl("preview", true, line: line)

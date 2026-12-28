@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 extension Calc84UITests {
     // Each order journey starts with its own disposable library. A failure in
@@ -18,15 +19,35 @@ extension Calc84UITests {
         openOrderMenu("Hidden", menu: menu)
         try captureCalculator("walk-hidden-menu")
         let editor = openOrderEditor()
-        for title in ["Hidden photo 1", "Hidden photo 2"] {
-            let row = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 5))
-        }
+        moveSecondHiddenRowAboveFirst()
         XCTAssertFalse(app.staticTexts["Classic.png"].exists)
         try captureCalculator("walk-hidden-order")
         saveOrderAndRelaunch(editor, menu: menu)
         openOrderMenu("Hidden", menu: menu, restored: true)
         try captureCalculator("walk-hidden-restored")
+    }
+
+
+    private func moveSecondHiddenRowAboveFirst() {
+        func hiddenRow(_ position: Int) -> XCUIElement {
+            let label = "Hidden photo " + String(position)
+            return app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+        }
+        let first = hiddenRow(1), second = hiddenRow(2)
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        XCTAssertLessThan(first.frame.midY, second.frame.midY)
+        // The native edit-mode grip is centered 50 pt from the trailing
+        // edge on this reference phone. Derive the row centers from AX.
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let x = app.frame.width - 50
+        let start = origin.withOffset(CGVector(dx: x, dy: second.frame.midY))
+        let end = origin.withOffset(CGVector(dx: x, dy: first.frame.midY - 5))
+        start.press(forDuration: 0.5, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.35)
+        let moved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            first.exists && second.exists && second.frame.midY < first.frame.midY
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [moved], timeout: 5), .completed)
     }
 
     private func orderControl(_ button: XCUIElement, value: String? = nil,

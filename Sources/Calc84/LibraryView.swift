@@ -158,10 +158,6 @@ private struct LibraryPane: View {
     @State private var customizingAlbum = false
     @State private var albumCreation: AlbumCreation?
     @State private var addingToAlbum = false
-    @State private var wideAlbumBar = false
-    private var inlineAlbumTools: Bool {
-        wideAlbumBar && textSize <= .large && verticalSize != .compact
-    }
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.scenePhase) private var scenePhase
@@ -229,12 +225,6 @@ private struct LibraryPane: View {
                         .toolbar(selecting ? .hidden : .visible, for: .tabBar)
                         .toolbar {
                             if route.hasPrefix("album:"), !selecting {
-                                if inlineAlbumTools {
-                                    ToolbarItem(placement: .topBarLeading) {
-                                        Calc84GlassGroup { sortMenu }.fixedSize()
-                                    }
-                                    .albumGlassBackground()
-                                }
                                 ToolbarItem(placement: .topBarTrailing) { albumActions(route) }
                                     .albumGlassBackground()
                             } else {
@@ -250,9 +240,6 @@ private struct LibraryPane: View {
                             }
                         }
                 }
-        }
-        .onGeometryChange(for: Bool.self) { $0.size.width >= 430 } action: { wide in
-            if showingAlbums { wideAlbumBar = wide }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if selecting { actionBar.modifier(AdaptiveLibraryBar()) }
@@ -385,7 +372,7 @@ private struct LibraryPane: View {
             if sharedFiles.hasPending { receivedFiles }
             if !selecting {
                 if searching { searchField }
-                if albumDetail && (!filter.hasPrefix("album:") || !inlineAlbumTools) { filters }
+                if albumDetail { filters }
             }
             if albumDetail, !selecting, let smart = LibrarySmartAlbum(route: filter), !visible.isEmpty {
                 Text(smart.detail).font(.footnote).foregroundStyle(.secondary)
@@ -718,7 +705,6 @@ private struct LibraryPane: View {
                     .accessibilityLabel("Customize \(albumTitle(route))")
                     .accessibilityIdentifier("album.customize")
                     .modifier(Calc84Glass(tint: glassTint, shape: Circle()))
-                if inlineAlbumTools { selectButton.contentShape(Rectangle()) }
             }
             .buttonStyle(.plain)
             .foregroundStyle(Calc84Palette.color(.text, theme: theme))
@@ -817,7 +803,9 @@ private struct LibraryPane: View {
     }
     private var filters: some View {
         HStack(spacing: 8) {
-            if !filter.hasPrefix("album:") || visible.isEmpty { snapCount }
+            // Native navigation bars shrink a leading Menu to 36 pt. Match
+            // Recently Deleted and keep the title clear of Sort and Select.
+            snapCount
             Spacer(minLength: 0)
             sortMenu
             selectButton

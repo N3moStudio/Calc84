@@ -441,11 +441,28 @@ final class Calc84UITests: XCTestCase {
         XCTFail("Setup control is not reachable: \(element.identifier)")
     }
 
+    // Scrolling a form and presenting a sheet can expose a moving switch
+    // before its final tap location is ready. Never repeat a toggle tap.
+    func waitForStableSwitch(_ toggle: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        var previous: CGRect?
+        let stable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard toggle.exists, toggle.isHittable, toggle.isEnabled else {
+                previous = nil
+                return false
+            }
+            let frame = toggle.frame
+            defer { previous = frame }
+            return !frame.isEmpty && frame == previous
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [stable], timeout: 5), .completed, file: file, line: line)
+    }
+
     private func acknowledgeSavedKey() {
         let saved = app.switches["setup.savedRecoveryKey"]
         revealSetup(saved)
         let toggle = saved.switches.firstMatch.exists ? saved.switches.firstMatch : saved
         revealSetup(toggle)
+        waitForStableSwitch(toggle)
         XCTAssertEqual(saved.value as? String, "0")
         toggle.tap()
         let checked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: saved)
