@@ -319,7 +319,14 @@ class ReviewTests(unittest.TestCase):
                 with patch('review_native.OUT', Path(tmp)), patch('review_native.simctl', power), \
                         patch('review_native.source_digest', return_value='fixture'), patch('review_native.verify_screens'):
                     session.run()
-                self.assertTrue(session.report['complete'])
+                    marker = Path(tmp) / 'build-ready'
+                    self.assertEqual(marker.read_text(), 'fixture')
+                    self.assertTrue(session.report['complete'])
+                    # Never carry success forward when the next build fails.
+                    with patch.object(session, 'xcode', side_effect=SystemExit('build failed')):
+                        with self.assertRaisesRegex(SystemExit, 'build failed'):
+                            session.run()
+                    self.assertFalse(marker.exists())
 
     def test_backup_captures_retain_only_approved_window_geometry(self):
         from review_native import BACKUP_ROUTE_SCREENS, capture_geometry, check_capture

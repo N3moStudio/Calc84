@@ -151,6 +151,8 @@ final class MemoryGridTests: XCTestCase {
             XCTAssertTrue(controller.view.bounds.contains(badge.frame))
             XCTAssertLessThan(badge.frame.maxX, controller.view.bounds.maxX - 12)
             XCTAssertTrue(rail.bounds.contains(rail.dragTarget))
+            XCTAssertEqual(rail.accessibilityFrame.size, CGSize(width: 44, height: 64))
+            XCTAssertEqual(rail.accessibilityFrame.midY, rail.convert(rail.dragTarget, to: window).midY, accuracy: 1)
             XCTAssertFalse(rail.point(inside: CGPoint(x: rail.bounds.midX, y: rail.thumbCenter), with: nil))
         }
         // Moving beyond the final month should leave its last row in view.

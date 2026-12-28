@@ -557,7 +557,12 @@ final class MonthScrubber: UIView, UIGestureRecognizerDelegate {
                              width: width, height: 48)
         thumb.layer.cornerRadius = width / 2
         thumb.backgroundColor = tintColor
-        accessibilityFrameInContainerSpace = dragTarget.offsetBy(dx: frame.minX, dy: frame.minY)
+    }
+    // The rail spans the grid, but the accessible control is the moving grip.
+    // Recompute when queried, including after changes to the surrounding header.
+    override var accessibilityFrame: CGRect {
+        get { UIAccessibility.convertToScreenCoordinates(dragTarget, in: self) }
+        set { super.accessibilityFrame = newValue }
     }
     override func tintColorDidChange() {
         super.tintColorDidChange()

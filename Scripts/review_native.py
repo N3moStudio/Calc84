@@ -289,6 +289,8 @@ class Review:
         log = logfile.read_text(errors='replace')
         if display := capture_geometry(log):
             self.report.setdefault('display', {})[name] = display
+        for state in re.findall(r'QA_POLICY line=[0-9]+ exists=(?:true|false) enabled=(?:true|false) matches=(?:true|false)', log):
+            print(state, flush=True)
         for timing in re.findall(r'QA_ENTRY median_ms=[0-9]{1,6}\b', log):
             print(timing, flush=True)
         for rotation in re.findall(r'QA_ROTATION \d{2,4}x\d{2,4} layout=(?:true|false) equals=(?:true|false)', log):
@@ -1072,9 +1074,13 @@ class Review:
             verify_screens(OUT / 'screens', self.report)
 
     def run(self):
+        marker = OUT / 'build-ready'
         try:
+            marker.unlink(missing_ok=True)
             boot(self.device)
             self.xcode('build')
+            # A compilation failure would recur on a new simulator in the paired job.
+            marker.write_text(self.report['source'])
             if self.phase in ('devices', 'designs', 'appearance', 'setup', 'walkthrough', 'sizing', 'studio', 'preferences'):
                 simctl('shutdown', self.device)
             getattr(self, self.phase)()

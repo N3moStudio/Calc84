@@ -32,7 +32,13 @@ extension Calc84UITests {
             let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 row.exists && row.isEnabled == enabled && (row.value as? String) == (on ? "1" : "0")
             }, object: nil)
-            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed, line: line)
+            let outcome = XCTWaiter.wait(for: [ready], timeout: 10)
+            if outcome != .completed {
+                let exists = row.exists
+                let matches = exists && (row.value as? String) == (on ? "1" : "0")
+                print("QA_POLICY line=\(line) exists=\(exists) enabled=\(exists && row.isEnabled) matches=\(matches)")
+            }
+            XCTAssertEqual(outcome, .completed, line: line)
             let control = row.switches.firstMatch
             return control.exists ? control : row
         }
@@ -50,7 +56,10 @@ extension Calc84UITests {
             check("backup.never." + provider, on: true)
             check("backup.manual." + provider, on: false, enabled: false)
         }
-        check("backup.never.mega", on: true).tap()
+        let never = check("backup.never.mega", on: true)
+        XCTAssertTrue(never.isHittable)
+        never.tap()
+        check("backup.never.mega", on: false)
         check("backup.manual.mega", on: true)
         check("backup.never.koofr", on: true)
         finish()
