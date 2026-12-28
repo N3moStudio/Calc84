@@ -6,6 +6,8 @@ extension Calc84UITests {
     /// saved mode without forcing a default or changing launch arguments.
     func launchBasicPortrait(expectScientificDefault: Bool = false) {
         app.launch()
+        // Distinguish a stalled cold launch from a missing calculator control.
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
         XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 20))
         rotateCalculator(wide: false)
         let sine = app.buttons["sin"].firstMatch

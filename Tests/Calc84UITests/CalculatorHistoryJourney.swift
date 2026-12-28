@@ -202,27 +202,57 @@ extension Calc84UITests {
 
     func testCalculatorEditsHistoryInItsOriginalMode() {
         app.launch()
+        let display = app.descendants(matching: .any).matching(identifier: "Calculator display").firstMatch
+        let originalExpression = "sin(30)+1"
+        let sine = app.buttons["sin"].firstMatch
+        let degrees = app.buttons["DEG"].firstMatch
+        let history = app.navigationBars["History"].firstMatch
+        let equation = app.buttons["history.equation"].firstMatch
+
         tap("Calculator mode"); tap("Scientific Calculator")
-        app.buttons["sin"].tap(); tap("3"); tap("0"); app.buttons[")"].tap()
-        tap("Add"); tap("1"); tap("Equals")
-        app.buttons["DEG"].tap()
+        // Changing pads replaces the keypad. Check the controls after the
+        // menu releases focus, then distinguish input from a missing record.
+        XCTAssertTrue(app.buttons["Close calculator menu"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(sine.waitForExistence(timeout: 6))
+        XCTAssertTrue(sine.isHittable && degrees.isHittable)
+        XCTAssertTrue(display.value as? String == "0")
+        sine.tap()
+        XCTAssertTrue(display.value as? String == "sin(")
+        app.buttons["3"].tap(); app.buttons["0"].tap(); app.buttons[")"].tap()
+        XCTAssertTrue(display.value as? String == "sin(30)")
+        tap("Add"); app.buttons["1"].tap()
+        XCTAssertTrue(display.value as? String == originalExpression)
+        tap("Equals")
+        XCTAssertTrue(display.value as? String == "1.5")
+        degrees.tap()
+        XCTAssertTrue(app.buttons["RAD"].waitForExistence(timeout: 5))
         tap("Calculator mode"); tap("Basic Calculator")
+        XCTAssertTrue(sine.waitForNonExistence(timeout: 6))
+        XCTAssertEqual(app.buttons["Calculator mode"].firstMatch.value as? String, "Basic")
+        XCTAssertTrue(display.value as? String == "1.5")
 
         tap("History")
-        let originalExpression = "sin(30)+1"
+        XCTAssertTrue(history.waitForExistence(timeout: 5))
+        XCTAssertTrue(equation.waitForExistence(timeout: 5))
+        XCTAssertTrue(equation.value as? String == originalExpression + " = 1.5")
         let record = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", originalExpression)).firstMatch
         XCTAssertTrue(record.waitForExistence(timeout: 5))
+        XCTAssertTrue(record.isHittable)
         record.press(forDuration: 0.7)
         tap("Edit Expression")
 
-        let display = app.descendants(matching: .any).matching(identifier: "Calculator display").firstMatch
+        XCTAssertTrue(history.waitForNonExistence(timeout: 5))
         XCTAssertEqual(display.value as? String, originalExpression)
-        XCTAssertTrue(app.buttons["DEG"].exists)
-        tap("Delete at caret"); tap("2"); tap("Equals")
+        XCTAssertTrue(degrees.isHittable && sine.isHittable)
+        tap("Delete at caret"); app.buttons["2"].tap()
+        XCTAssertTrue(display.value as? String == "sin(30)+2")
+        tap("Equals")
         XCTAssertEqual(display.value as? String, "2.5")
 
         tap("History")
         XCTAssertTrue(record.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons.matching(identifier: "history.equation").count, 2)
+        XCTAssertTrue(equation.value as? String == "sin(30)+2 = 2.5")
         tap("Done")
         tap("Calculator mode"); tap("Basic Calculator")
     }
