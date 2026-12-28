@@ -156,8 +156,11 @@ WALKS = {
         'walk-new-album', 'walk-utilities', 'walk-collapsed', 'walk-album-choices', 'walk-collections',
         'walk-album-list', 'walk-add-albums', 'walk-folder', 'walk-album-cover', 'walk-add-snaps']),
     'testCloudLockSettings': ('cloud-lock', ['cloud-settings', 'cloud-manager', 'cloud-locked']),
-    'testBulkProtectionWalkthrough': ('walk-protection', [
-        'walk-protect', 'walk-protected', 'walk-hidden-menu', 'walk-hidden-order', 'walk-hidden-restored']),
+    'testBulkProtectionWalkthrough': ('walk-protection', ['walk-protect', 'walk-protected']),
+    'testHiddenOrderWalkthrough': ('walk-hidden', [
+        'walk-hidden-menu', 'walk-hidden-order', 'walk-hidden-restored']),
+    'testDeletedOrderWalkthrough': ('walk-deleted', [
+        'walk-deleted-menu', 'walk-deleted-order', 'walk-deleted-restored']),
     'testSettingsSearchAndReturnWalkthrough': ('walk-settings', [
         'walkthrough-settings', 'walkthrough-privacy', 'walkthrough-backups', 'walkthrough-about']),
 }
@@ -612,7 +615,10 @@ class Review:
         for method in sorted(remaining - keypad, key=lambda m: ('/testStudio' not in m, m)):
             with independent(method.rsplit('/', 1)[1]):
                 short = method.rsplit('/', 1)[1]
-                if short not in WALKS or short in ('testMediaWalkthrough', 'testBulkProtectionWalkthrough', 'testCloudLockSettings'):
+                if short not in WALKS or short in (
+                    'testMediaWalkthrough', 'testBulkProtectionWalkthrough', 'testCloudLockSettings',
+                    'testHiddenOrderWalkthrough', 'testDeletedOrderWalkthrough'
+                ):
                     simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
                 if short == BACKUP_ROUTE:
                     simctl('launch', self.device, 'com.apple.DocumentsApp')
@@ -871,10 +877,19 @@ class Review:
         failed = self.independent_ui(ui)
         require(not failed and set(self.report['passed']) == app | ui, 'Backup controls or evidence failed')
 
+    def orders(self):
+        # The two menus must be reachable even if an unrelated walkthrough stops.
+        tests = {m for m in expected(APP) if '/UtilityOrderEditorTests/' in m}
+        require(len(tests) >= 3, 'Missing independent utility checks')
+        self.check_essentials(('UtilityOrderEditorTests',),
+                              ('testDeletedOrderWalkthrough', 'testHiddenOrderWalkthrough'))
+
     def organize(self):
         app = {m for m in expected(APP) if any('/' + suite + '/' in m for suite in (
             'LibraryContentStoreTests', 'MediaDetailsPullTests', 'StudioAppearanceTests'))}
-        ui = {UI + '/' + UI + '/' + name for name in ('testMediaWalkthrough', 'testBulkProtectionWalkthrough')}
+        ui = {UI + '/' + UI + '/' + name for name in (
+            'testMediaWalkthrough', 'testBulkProtectionWalkthrough',
+            'testSettingsAndRecoveryMenusReturnWithoutChangingTheLibrary')}
         require(len(app) >= 23 and ui <= expected(UI), 'Missing photo or album checks')
         failed = []
         try:
@@ -1262,7 +1277,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'details', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'organize', 'coverage', 'filepass', 'essentials', 'albums', 'locksettings', 'cloudmanager', 'sizeinput', 'filecheck', 'lockalbums', 'imports'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'details', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'orders', 'organize', 'coverage', 'filepass', 'essentials', 'albums', 'locksettings', 'cloudmanager', 'sizeinput', 'filecheck', 'lockalbums', 'imports'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()

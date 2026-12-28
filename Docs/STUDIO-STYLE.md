@@ -41,6 +41,8 @@ In the calculator, protect each accessibility label and value for a code-length 
 
 In a backup review, put a solid dark circle behind the white Favorite heart. Mirror this badge in the spoken label. Omit both from covered items and grouped copies. Check the loaded thumbnails, source names, selection badges and the last row above the import bar.
 
+Keep primary button text opaque when an action is unavailable. Dim the fill so the label stays readable in Dark and Light.
+
 Use the Library three-line glass sort menu in Hidden and Recently Deleted. Keep their date and direction choices separate. The default is capture month, newest first. Custom Order spans months in one undated grid, with new snaps after the arranged ones. Show drag handles, Cancel and Save. Keep covered previews opaque and use numbered placeholders for rearranging them. Returning to a date order retains the last custom arrangement on this device.
 
 Keep New Album visible in Collections and support New Folder alongside it. Make Utilities collapsible and leave Recently Deleted accessible on its own. Keep existing albums and new names easy to find in Add to Album. Put tags in an optional disclosure and keep the names of drafts, selected items and tags out of preferences.
@@ -105,7 +107,7 @@ In the unlocked Settings, put the code and key, emergency block, Files and cloud
 
 Use the gear in Collections for Settings. The calculator gear only opens public appearance and version information. Mark the selected display mode with a checkmark. Keep mode and angle choices in the anchored calculator menu. Fit the sheet to Appearance and app identity, with room for accessibility text.
 
-Keep filter and sort in one glass menu with a spoken label and show the active filter alongside the Snaps count. Preserve tab history and the query when widening a search. During selection leave the original Share, Add to Album and Delete controls in place. A long press on a custom album and its gear open the same settings. Read the four cover tiles left to right, then top to bottom. Never show a hidden preview as a cover.
+Keep filter and sort in one glass menu with a spoken label and show the active filter alongside the Snaps count. Preserve tab history and the query when widening a search. During selection leave the original Share, Add to Album and Delete controls in place. A long press on a custom album and its gear open the same settings. Keep each album action at least 44 pt square. Move Sort and Select below the toolbar when space or text size requires it. Read the four cover tiles left to right, then top to bottom. Never show a hidden preview as a cover.
 
 Place all three protections before dates in Details and preserve the read-only import time. Lead Backups with Create Backup, followed by import, verification and encrypted AirDrop transfer. Keep the reminder switch with the backup folder. Keep the emergency switch beside access and recovery, with private help on the same page.
 

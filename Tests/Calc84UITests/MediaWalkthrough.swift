@@ -373,10 +373,16 @@ extension Calc84UITests {
         garden.tap()
         XCTAssertTrue(album.waitForExistence(timeout: 5))
         checkGrid()
+        // Preserve the actual album layout even when a toolbar target regresses.
+        try captureCalculator("walk-album-grid")
         checkTarget(customize)
         checkTarget(select, beside: [customize])
         XCTAssertEqual(customize.label, "Customize Garden")
-        try captureCalculator("walk-album-grid")
+        let addSnaps = app.buttons["album.addSnaps"].firstMatch
+        let albumLock = app.buttons["album.lock"].firstMatch
+        checkTarget(addSnaps, beside: [customize, select])
+        checkTarget(albumLock, beside: [addSnaps, customize, select])
+        checkTarget(app.buttons["albums.sortMenu"].firstMatch, beside: [albumLock, addSnaps, customize, select])
         customize.tap()
         ready(pin)
         XCTAssertEqual(pin.value as? String, "1")
@@ -520,7 +526,6 @@ extension Calc84UITests {
         let beach = card("Beach", "0 items")
         ready(beach)
         beach.tap()
-        let addSnaps = app.buttons["album.addSnaps"].firstMatch
         checkTarget(addSnaps)
         addSnaps.tap()
         let picker = app.navigationBars["Add Snaps"]

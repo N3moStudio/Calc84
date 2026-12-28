@@ -28,6 +28,30 @@ final class BackupReview37Tests: XCTestCase {
                    details: .init(captured: Date(timeIntervalSince1970: Double(number) * 86400)))
     }
 
+    func testHidingAgainAfterClearingThreeProtectionsOnlyCoversPreviews() throws {
+        let db = try library("protect-again")
+        let first = try add(1, to: db), second = try add(2, to: db)
+        let ids: Set<UUID> = [first.id, second.id]
+        let credential = try db.credential()
+        _ = try db.setCloudLock(ids: ids, enabled: true)
+        try db.setDeletionProtection(ids: ids, enabled: true)
+        try db.setPreviewHidden(ids: ids, enabled: true)
+        XCTAssertTrue(db.items.allSatisfy { $0.isPreviewHidden && $0.isDeletionProtected })
+        try db.setPreviewHidden(ids: ids, enabled: false)
+        try db.setDeletionProtection(ids: ids, enabled: false)
+        _ = try db.setCloudLock(ids: ids, enabled: false)
+        XCTAssertTrue(db.items.allSatisfy { !$0.isPreviewHidden && !$0.isDeletionProtected })
+        try db.setPreviewHidden(ids: ids, enabled: true)
+        db.lock()
+        try db.unlock(credential: credential)
+        XCTAssertEqual(Set(db.items.map(\.id)), ids)
+        XCTAssertTrue(db.items.allSatisfy { $0.isPreviewHidden && !$0.isDeletionProtected })
+        let policy = try db.cloudPreferences()
+        for provider in CloudProvider.backupProviders {
+            XCTAssertTrue(policy[provider].blocked.isDisjoint(with: ids))
+        }
+    }
+
     func testCloudLockCommitsBothExclusionsOrNeither() throws {
         let db = try library("cloud-lock")
         let a = try add(1, to: db), b = try add(2, to: db), c = try add(3, to: db)

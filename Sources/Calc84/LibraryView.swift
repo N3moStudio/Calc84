@@ -86,6 +86,14 @@ private extension LibraryTab {
     }
 }
 
+private extension ToolbarContent {
+    @ToolbarContentBuilder
+    func albumGlassBackground() -> some ToolbarContent {
+        if #available(iOS 26.0, *) { sharedBackgroundVisibility(.hidden) }
+        else { self }
+    }
+}
+
 private struct LibraryExportSelection: Identifiable {
     let id = UUID()
     let items: [VaultItem]
@@ -150,6 +158,10 @@ private struct LibraryPane: View {
     @State private var customizingAlbum = false
     @State private var albumCreation: AlbumCreation?
     @State private var addingToAlbum = false
+    @State private var wideAlbumBar = false
+    private var inlineAlbumTools: Bool {
+        wideAlbumBar && textSize <= .large && verticalSize != .compact
+    }
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.scenePhase) private var scenePhase
@@ -216,31 +228,31 @@ private struct LibraryPane: View {
                         .toolbar(.visible, for: .navigationBar)
                         .toolbar(selecting ? .hidden : .visible, for: .tabBar)
                         .toolbar {
-                            if route.hasPrefix("album:"), !selecting && !textSize.isAccessibilitySize {
-                                ToolbarItem(placement: .topBarLeading) { sortMenu }
-                            }
-                            ToolbarItemGroup(placement: .topBarTrailing) {
-                                if selecting {
-                                    protectSelection
-                                    Button("Cancel") { selection = []; selecting = false }
+                            if route.hasPrefix("album:"), !selecting {
+                                if inlineAlbumTools {
+                                    ToolbarItem(placement: .topBarLeading) {
+                                        Calc84GlassGroup { sortMenu }.fixedSize()
+                                    }
+                                    .albumGlassBackground()
                                 }
-                                else {
-                                    Button("Lock", systemImage: "lock.fill") { vault.lock(); close() }
-                                    if route.hasPrefix("album:") {
-                                        Button("Add Snaps", systemImage: "plus") { addingToAlbum = true }
-                                            .accessibilityIdentifier("album.addSnaps").disabled(vault.busy)
-                                        Button("Customize \(albumTitle(route))", systemImage: "gearshape") {
-                                            customizingAlbum = true
-                                        }
-                                        .accessibilityIdentifier("album.customize")
-                                        if !textSize.isAccessibilitySize { selectButton }
+                                ToolbarItem(placement: .topBarTrailing) { albumActions(route) }
+                                    .albumGlassBackground()
+                            } else {
+                                ToolbarItemGroup(placement: .topBarTrailing) {
+                                    if selecting {
+                                        protectSelection
+                                        Button("Cancel") { selection = []; selecting = false }
                                     } else {
+                                        Button("Lock", systemImage: "lock.fill") { vault.lock(); close() }
                                         Button("Settings", systemImage: "gearshape") { settings = true }
                                     }
                                 }
                             }
                         }
                 }
+        }
+        .onGeometryChange(for: Bool.self) { $0.size.width >= 430 } action: { wide in
+            if showingAlbums { wideAlbumBar = wide }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if selecting { actionBar.modifier(AdaptiveLibraryBar()) }
@@ -373,7 +385,7 @@ private struct LibraryPane: View {
             if sharedFiles.hasPending { receivedFiles }
             if !selecting {
                 if searching { searchField }
-                if albumDetail && (!filter.hasPrefix("album:") || textSize.isAccessibilitySize) { filters }
+                if albumDetail && (!filter.hasPrefix("album:") || !inlineAlbumTools) { filters }
             }
             if albumDetail, !selecting, let smart = LibrarySmartAlbum(route: filter), !visible.isEmpty {
                 Text(smart.detail).font(.footnote).foregroundStyle(.secondary)
@@ -689,6 +701,31 @@ private struct LibraryPane: View {
             .modifier(Calc84Glass(tint: glassTint, shape: Capsule()))
         }
     }
+    // The system's grouped toolbar icons measured 41 × 36 pt. Host one
+    // stack so each button keeps the same hit area as the Library controls.
+    private func albumActions(_ route: String) -> some View {
+        Calc84GlassGroup {
+            HStack(spacing: 8) {
+                Button { vault.lock(); close() } label: { librarySymbol("lock.fill") }
+                    .accessibilityLabel("Lock & Return to Calculator")
+                    .accessibilityIdentifier("album.lock")
+                    .modifier(Calc84Glass(tint: glassTint, shape: Circle()))
+                Button { addingToAlbum = true } label: { addSymbol }
+                    .accessibilityLabel("Add Snaps")
+                    .accessibilityIdentifier("album.addSnaps").disabled(vault.busy)
+                    .modifier(Calc84Glass(tint: glassTint, shape: Circle()))
+                Button { customizingAlbum = true } label: { librarySymbol("gearshape") }
+                    .accessibilityLabel("Customize \(albumTitle(route))")
+                    .accessibilityIdentifier("album.customize")
+                    .modifier(Calc84Glass(tint: glassTint, shape: Circle()))
+                if inlineAlbumTools { selectButton.contentShape(Rectangle()) }
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Calc84Palette.color(.text, theme: theme))
+        }
+        .fixedSize()
+    }
+
     private var selectButton: some View {
         let unavailable = vault.busy || visible.isEmpty
         return Button { selection = []; selecting = true } label: {

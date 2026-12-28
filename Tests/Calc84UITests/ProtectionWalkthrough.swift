@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 extension Calc84UITests {
     /// Check both provider flags with no connected accounts. The sample photo
@@ -67,10 +68,9 @@ extension Calc84UITests {
         XCTAssertEqual(status.value as? String, "No verified backup")
     }
 
-    func testBulkProtectionWalkthrough() throws {
+    func selectTwoSeededPhotos() throws {
         openDisposableLibrary()
         let entries = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Photo, '"))
-        let protected = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Hidden photo'"))
         for count in ["1 Snap", "2 Snaps"] {
             try importSeededPhoto()
             tap("Keep Originals")
@@ -83,6 +83,72 @@ extension Calc84UITests {
         XCTAssertTrue(protect.isHittable && app.buttons["library.selection.album"].isHittable)
         entries.element(boundBy: 1).tap()
         XCTAssertTrue(app.staticTexts["2 Snaps Selected"].waitForExistence(timeout: 6))
+    }
+
+    func protectionControl(_ kind: String, _ on: Bool, line: UInt = #line) -> XCUIElement {
+        // In a native Form the identifier can belong to the containing
+        // row. Only its own switch may supply a tap or a switch value.
+        let id = "selection.protect." + kind
+        let named = app.switches[id].firstMatch
+        let row = named.exists ? named : app.descendants(matching: .any).matching(identifier: id).firstMatch
+        let child = row.switches.firstMatch
+        let expected = on ? "1" : "0"
+        func state(_ element: XCUIElement) -> String? {
+            let value = element.value
+            return (value as? String) ?? (value as? NSNumber)?.stringValue
+        }
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard row.exists, row.isEnabled else { return false }
+            let nested = child.exists
+            guard !nested || child.isEnabled else { return false }
+            guard (nested && child.isHittable) || (row.elementType == .switch && row.isHittable)
+            else { return false }
+            // A grouped row can expose the state on either element.
+            // Wait for both to agree if both expose a binary state.
+            let values = [state(row), nested ? state(child) : nil]
+                .compactMap { $0 }.filter { $0 == "0" || $0 == "1" }
+            return !values.isEmpty && values.allSatisfy { $0 == expected }
+        }, object: nil)
+        let outcome = XCTWaiter.wait(for: [ready], timeout: 10)
+        if outcome != .completed {
+            // Presence, enabled, hittable, expected value. No UI text.
+            func flags(_ element: XCUIElement) -> String {
+                guard element.exists else { return "0000" }
+                return [true, element.isEnabled, element.isHittable, state(element) == expected]
+                    .map { $0 ? "1" : "0" }.joined()
+            }
+            print("QA_PROTECT line=\(line) kind=\(kind) row=\(flags(row)) child=\(flags(child))")
+        }
+        XCTAssertEqual(outcome, .completed, "Expected a tappable \(kind) switch in the requested state", line: line)
+        return child.exists && child.isHittable ? child : row
+    }
+
+    /// The medium sheet can expose its first switch before the slide finishes.
+    /// Require two consecutive matching frames and one tap on the actual switch.
+    func hideSelectedPreviews(file: StaticString = #filePath, line: UInt = #line) throws {
+        let toggle = protectionControl("preview", false)
+        var previous: CGRect?
+        let stable = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard toggle.exists, toggle.isHittable, toggle.isEnabled else {
+                previous = nil
+                return false
+            }
+            let frame = toggle.frame
+            defer { previous = frame }
+            return !frame.isEmpty && frame == previous
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [stable], timeout: 5), .completed, file: file, line: line)
+        try checkSwitchThumb(toggle, file: file, line: line)
+        toggle.tap()
+        let on = protectionControl("preview", true, line: line)
+        try checkSwitchThumb(on, file: file, line: line)
+    }
+
+    func testBulkProtectionWalkthrough() throws {
+        try selectTwoSeededPhotos()
+        let entries = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Photo, '"))
+        let protected = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Hidden photo'"))
+        let protect = app.buttons["library.protect"].firstMatch
         let sheet = app.navigationBars["Protect"]
         let done = sheet.buttons["Done"]
         func edit() {
@@ -94,56 +160,19 @@ extension Calc84UITests {
             done.tap()
             XCTAssertTrue(sheet.waitForNonExistence(timeout: 6))
         }
-        func control(_ kind: String, _ on: Bool, line: UInt = #line) -> XCUIElement {
-            // In a native Form the identifier can belong to the containing
-            // row. Only its own switch may supply a tap or a switch value.
-            let id = "selection.protect." + kind
-            let named = app.switches[id].firstMatch
-            let row = named.exists ? named : app.descendants(matching: .any).matching(identifier: id).firstMatch
-            let child = row.switches.firstMatch
-            let expected = on ? "1" : "0"
-            func state(_ element: XCUIElement) -> String? {
-                let value = element.value
-                return (value as? String) ?? (value as? NSNumber)?.stringValue
-            }
-            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                guard row.exists, row.isEnabled else { return false }
-                let nested = child.exists
-                guard !nested || child.isEnabled else { return false }
-                guard (nested && child.isHittable) || (row.elementType == .switch && row.isHittable)
-                else { return false }
-                // A grouped row can expose the state on either element.
-                // Wait for both to agree if both expose a binary state.
-                let values = [state(row), nested ? state(child) : nil]
-                    .compactMap { $0 }.filter { $0 == "0" || $0 == "1" }
-                return !values.isEmpty && values.allSatisfy { $0 == expected }
-            }, object: nil)
-            let outcome = XCTWaiter.wait(for: [ready], timeout: 10)
-            if outcome != .completed {
-                // Presence, enabled, hittable, expected value. No UI text.
-                func flags(_ element: XCUIElement) -> String {
-                    guard element.exists else { return "0000" }
-                    return [true, element.isEnabled, element.isHittable, state(element) == expected]
-                        .map { $0 ? "1" : "0" }.joined()
-                }
-                print("QA_PROTECT line=\(line) kind=\(kind) row=\(flags(row)) child=\(flags(child))")
-            }
-            XCTAssertEqual(outcome, .completed, "Expected a tappable \(kind) switch in the requested state", line: line)
-            return child.exists && child.isHittable ? child : row
-        }
 
         edit()
         try captureCalculator("walk-protect")
         for kind in ["preview", "photo", "cloud"] {
-            try checkSwitchThumb(control(kind, false))
+            try checkSwitchThumb(protectionControl(kind, false))
         }
         for kind in ["cloud", "photo", "preview"] {
-            control(kind, false).tap()
-            _ = control(kind, true)
+            protectionControl(kind, false).tap()
+            _ = protectionControl(kind, true)
         }
         try captureCalculator("walk-protected")
         for kind in ["preview", "photo", "cloud"] {
-            try checkSwitchThumb(control(kind, true))
+            try checkSwitchThumb(protectionControl(kind, true))
         }
         finish()
         XCTAssertTrue(protected.element(boundBy: 1).waitForExistence(timeout: 6))
@@ -154,15 +183,15 @@ extension Calc84UITests {
                                       ("photo", "Unlock Selected Items?", "Unlock"),
                                       ("cloud", "Turn Off Cloud Lock?", "Turn Off")] {
             let alert = app.alerts[title]
-            control(kind, true).tap()
+            protectionControl(kind, true).tap()
             XCTAssertTrue(alert.waitForExistence(timeout: 6))
             alert.buttons["Cancel"].tap()
             XCTAssertTrue(alert.waitForNonExistence(timeout: 6))
-            control(kind, true).tap()
+            protectionControl(kind, true).tap()
             XCTAssertTrue(alert.waitForExistence(timeout: 6))
             alert.buttons[label].tap()
             XCTAssertTrue(alert.waitForNonExistence(timeout: 6))
-            _ = control(kind, false)
+            _ = protectionControl(kind, false)
         }
         finish()
         XCTAssertTrue(entries.element(boundBy: 1).waitForExistence(timeout: 6))
@@ -170,60 +199,16 @@ extension Calc84UITests {
         XCTAssertTrue(app.buttons["library.selection.delete"].isEnabled)
         XCTAssertTrue(app.buttons["library.selection.album"].isHittable)
 
-        // Reuse these two synthetic originals to exercise the enabled Custom
-        // Order control. The separate consent journey covers the one-item grid.
+        // Reopen after removing all three protections. The first tap must
+        // cover both photos again without enabling either other lock.
         edit()
-        control("preview", false).tap()
-        _ = control("preview", true)
+        try hideSelectedPreviews()
+        _ = protectionControl("photo", false)
+        _ = protectionControl("cloud", false)
         finish()
         XCTAssertTrue(protected.element(boundBy: 1).waitForExistence(timeout: 6))
+        XCTAssertFalse(entries.firstMatch.exists)
         tap("Cancel")
-        try checkHiddenCustomOrder()
-    }
-
-    private func checkHiddenCustomOrder() throws {
-        let menu = app.buttons["hidden.sortMenu"].firstMatch
-        let library = app.buttons["library.filterMenu"].firstMatch
-        func ready(_ button: XCUIElement, value: String? = nil, line: UInt = #line) {
-            let available = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                button.exists && button.isHittable && button.isEnabled &&
-                (value == nil || button.value as? String == value)
-            }, object: nil)
-            XCTAssertEqual(XCTWaiter.wait(for: [available], timeout: 10), .completed, line: line)
-        }
-        func openHidden(order: String) {
-            ready(library, value: "All, Date Captured, newest first")
-            app.tabBars.firstMatch.buttons["Collections"].tap()
-            let shortcut = app.buttons["Hidden"].firstMatch
-            ready(shortcut)
-            shortcut.tap()
-            ready(menu, value: order)
-        }
-        openHidden(order: "Date Captured, newest first")
-        menu.tap()
-        let custom = app.buttons["Custom Order"].firstMatch
-        ready(custom)
-        try captureCalculator("walk-hidden-menu")
-        custom.tap()
-        let editor = app.navigationBars["Custom Order"]
-        let save = editor.buttons["Save"]
-        ready(save)
-        for title in ["Hidden photo 1", "Hidden photo 2"] {
-            let row = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 5))
-        }
-        XCTAssertFalse(app.staticTexts["Classic.png"].exists)
-        try captureCalculator("walk-hidden-order")
-        save.tap()
-        XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
-        ready(menu, value: "Custom Order")
-        app.terminate()
-        app.launch()
-        ready(app.buttons["Equals"])
-        enter("963852"); holdEquals()
-        openHidden(order: "Custom Order")
-        menu.tap()
-        ready(app.buttons["Reorder Snaps"].firstMatch)
-        try captureCalculator("walk-hidden-restored")
+        assertLibraryTabSelected("Library")
     }
 }

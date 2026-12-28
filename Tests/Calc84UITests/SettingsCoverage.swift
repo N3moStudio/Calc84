@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 extension Calc84UITests {
     func testSettingsAndRecoveryMenusReturnWithoutChangingTheLibrary() {
@@ -66,6 +67,13 @@ extension Calc84UITests {
         XCTAssertFalse(run.isEnabled, "No cloud account has been approved")
         XCTAssertGreaterThanOrEqual(run.frame.height, 48)
         XCTAssertGreaterThan(run.frame.width, app.frame.width * 0.6)
+        // Sample the centered label and its gray fill on the default black theme.
+        // The old disabled rendering mixed both layers and lost the black ink.
+        let middle = CGPoint(x: run.frame.midX, y: run.frame.midY)
+        if let pixels = try? calculatorPixels(at: middle) {
+            XCTAssertTrue(pixels.contains { $0 < 32 }, "Disabled action lost its ink")
+            XCTAssertTrue(pixels.contains { (115...160).contains($0) }, "Expected a muted button fill")
+        } else { XCTFail("Missing disabled cloud button pixels") }
         for provider in ["MEGA","Koofr"] {
             let destination = app.buttons["cloud.service." + provider]
             reveal(destination)

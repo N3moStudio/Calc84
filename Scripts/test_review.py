@@ -272,7 +272,10 @@ class ReviewTests(unittest.TestCase):
         import copy
         import re
         from review_native import WALKS, WALK_METHODS, WALK_SCREENS, validate_candidate_phase
-        self.assertEqual((len(WALK_METHODS), len(WALK_SCREENS)), (5, 40))
+        self.assertEqual((len(WALK_METHODS), len(WALK_SCREENS)), (7, 43))
+        for method, prefix in [('testHiddenOrderWalkthrough', 'walk-hidden'),
+                               ('testDeletedOrderWalkthrough', 'walk-deleted')]:
+            self.assertEqual(WALKS[method], (prefix, [prefix + '-' + state for state in ('menu', 'order', 'restored')]))
         self.assertTrue({'walk-collections', 'walk-album-list', 'walk-add-albums', 'walk-folder',
                          'walk-album-cover', 'walk-add-snaps'} <= set(WALKS['testMediaWalkthrough'][1]))
         report = dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-2', defaultDevice='iPhone 17 Pro Max',

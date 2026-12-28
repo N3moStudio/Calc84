@@ -204,7 +204,9 @@ struct StudioAction: ButtonStyle {
     }
     private var fill: Color {
         switch kind {
-        case .primary: return accent
+        // Keep the label opaque on a disabled action. Fading both layers
+        // separately left dark gray text over a slightly lighter gray button.
+        case .primary: return enabled ? accent : accent.opacity(scheme == .dark ? 0.52 : 0.60)
         case .destructive: return danger.opacity(0.09)
         case .secondary: return .primary.opacity(0.07)
         case .row: return .clear
@@ -227,7 +229,7 @@ struct StudioAction: ButtonStyle {
                 .foregroundStyle(foreground)
                 .background(fill, in: shape)
                 .contentShape(shape)
-                .opacity(enabled ? 1 : 0.40)
+                .opacity(enabled || kind == .primary ? 1 : 0.40)
                 .studioPress(pressed)
         }
     }
