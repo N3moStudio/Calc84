@@ -216,7 +216,7 @@ extension Calc84UITests {
         try importSeededPhoto()
         tap("Keep Originals")
         XCTAssertTrue(app.buttons["1 Snap"].waitForExistence(timeout: 10))
-        tap("Settings"); tap("Backups"); tap("Create Backup")
+        openLibrarySettings(); tap("Backups"); tap("Create Backup")
         XCTAssertTrue(app.navigationBars["Create Backup"].waitForExistence(timeout: 8))
         let save = app.buttons["backup.saveToFiles"]
         let first = app.secureTextFields["backup.password"]
@@ -377,16 +377,11 @@ extension Calc84UITests {
         // navigation depth. Each overlapping archive adds just one file.
         for (sample, total) in [("Meadow", 2), ("Harbor", 3)] {
             let viaTransfer = sample == "Harbor"
-            if viaTransfer {
-                let albums = app.tabBars.firstMatch.buttons["Albums"]
-                albums.tap()
-                XCTAssertTrue(albums.isSelected)
-            }
-            tap("Settings")
+            openLibrarySettings()
             tap("Backups")
             if viaTransfer {
-                tap("Transfer to iPhone")
-                XCTAssertTrue(app.navigationBars["Transfer to iPhone"].waitForExistence(timeout: 8))
+                tap("Send via AirDrop")
+                XCTAssertTrue(app.navigationBars["Send via AirDrop"].waitForExistence(timeout: 8))
             }
             tap("Import Backup")
             tap("Choose Backup Files")
@@ -414,7 +409,7 @@ extension Calc84UITests {
             XCTAssertTrue(count.isHittable)
             XCTAssertTrue(app.tabBars.firstMatch.buttons["Library"].isSelected)
             XCTAssertFalse(app.navigationBars["Backups"].exists)
-            XCTAssertFalse(app.navigationBars["Transfer to iPhone"].exists)
+            XCTAssertFalse(app.navigationBars["Send via AirDrop"].exists)
             let added = app.descendants(matching: .any).matching(
                 NSPredicate(format: "label CONTAINS %@", "\(sample).txt")).firstMatch
             XCTAssertTrue(added.waitForExistence(timeout: 10))

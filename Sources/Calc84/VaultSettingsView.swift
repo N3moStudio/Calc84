@@ -9,11 +9,11 @@ extension StudioQuery {
     private static let backupFileActions = "Choose Backup Files Check a Backup"
 
     var matchesBackups: Bool {
-        matches("Backups Create Backup File Password Import Backup \(Self.backupFileActions) Transfer to iPhone Space Details " +
+        matches("Backups Create Backup File Password Import Backup \(Self.backupFileActions) Transfer to iPhone Send via AirDrop Space Details " +
                 "Add from Backup Review Backup Review Import " +
-                "Back Up to Connected Folder Automatic Daily Backup Backup Status Backup Health " +
-                "Require Cloud Backup Before Deletion Private Backup Reminders Backup Help How to Import from Files " +
-                "Restore after reinstalling export recovery AirDrop update updating")
+                "Back Up to Connected Folder Automatic Daily Backup Backup Settings Backup Status Backup Health " +
+                "Require Cloud Backup Before Deletion Private Backup Reminders Status & help Backup Help How to Import from Files " +
+                "Restore after reinstalling export recovery update updating")
     }
     var matchesCloudCopies: Bool {
         let common = "How Cloud Backups Work Cloud Copies MEGA Koofr sync Never Upload Back Up Now iCloud Drive & Files " +
@@ -32,9 +32,9 @@ extension StudioQuery {
         matches("Cloud Lock block uploads Never Upload")
     }
     var matchesPrivacy: Bool {
-        matches("Privacy & Access Code & Recovery Reset Key Change Calculator Code Forgot Your Calculator Code? Replace Recovery Key " +
-                "Photo Indexing Photo Lock Hide Preview protected deletion security Private storage " +
-                "Emergency access block Double Equals Show completed math publicly Live Activity Lock Screen Dynamic Island")
+        matches("Privacy & Access Code & Recovery Recovery Help Reset Key Change Calculator Code Forgot Your Calculator Code? Replace Recovery Key " +
+                "security Private storage Emergency lock access block Double Equals " +
+                "Show completed math publicly Live Activity Lock Screen Dynamic Island")
     }
     var matchesAbout: Bool {
         matches("Help About version Support & source " +
@@ -60,25 +60,24 @@ struct VaultSettingsView: View {
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
-    @Environment(\.calc84Theme) private var theme
 
     var body: some View {
         let query = StudioQuery(search)
         let icons = HomeIcon.allCases.map(\.title).joined(separator: " ")
         let themes = Calc84Theme.allCases.map(\.title).joined(separator: " ")
-        let look = query.matches("Appearance theme text spacing interface size ultra extra compact small standard large largest font color app icon \(icons) \(themes)")
+        let look = query.matches("Appearance display mode monochrome black white theme text spacing interface size ultra extra compact small standard large largest font color app icon \(icons) \(themes)")
         let backups = query.matchesBackups
         let cloud = query.matchesCloudCopies
         let privacy = query.matchesPrivacy
         let hidePreview = query.matches("Hide Preview Hidden thumbnails")
-        let photoLock = query.matches("Photo Lock Locked deletion protection")
+        let photoLock = query.matches("Photo Lock Locked deletion protection protected")
         let cloudLock = query.matchesCloudLock
         let protection = privacy || hidePreview || photoLock || cloudLock
         let indexing = query.matches("Photo Indexing Search Text OCR words in photos")
         let tools = query.matchesStorageOptimizer
         let about = query.matchesAbout
         let guides = BackupGuide.allCases.filter { $0.matches(query) }
-        return ThemedList {
+        return ThemedList(directory: true) {
             if look { Section { AppearanceSettingsCard() } }
             if backups || cloud {
                 Section {
@@ -108,7 +107,7 @@ struct VaultSettingsView: View {
                     }
                     if photoLock {
                         NavigationLink { PhotoLockView() } label: {
-                            SettingsRow("Photo Lock", symbol: "lock.fill", detail: LibraryProtectionDetail.lock)
+                            SettingsRow("Photo Lock", symbol: "lock", detail: LibraryProtectionDetail.lock)
                         }.accessibilityIdentifier("settings.photoLock")
                     }
                     if cloudLock {
@@ -151,12 +150,20 @@ struct VaultSettingsView: View {
                     .accessibilityIdentifier("settings.noResults")
             }
             Section {
-                Button("Lock & Return to Calculator", systemImage: "lock.fill") { vault.lock(); dismiss() }
-                    .buttonStyle(StudioAction(kind: .secondary, radius: CGFloat(theme.cornerRadius), compact: true, leading: true))
+                Button("Lock & Return to Calculator", systemImage: "lock") { vault.lock(); dismiss() }
+                    .buttonStyle(StudioAction(kind: .secondary, radius: 26))
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
             }
         }
-            .studioDirectory(title: "Settings", search: $search, largeTitle: false)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .studioDirectory(title: "Settings", search: $search)
+            .presentationDragIndicator(.visible)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done", systemImage: "xmark") { dismiss() }
+                        .labelStyle(.iconOnly).accessibilityLabel("Done")
+                }
+            }
             .alert("Couldn’t Complete", isPresented: Binding(get: { vault.message != nil }, set: { if !$0 { vault.message = nil } })) {
                 Button("Close", role: .cancel) { vault.message = nil }
             } message: { Text(vault.message ?? "") }
@@ -164,40 +171,38 @@ struct VaultSettingsView: View {
 }
 
 struct PrivacyAccessView: View {
-    @EnvironmentObject private var vault: VaultModel
     var body: some View {
-        ThemedList {
+        ThemedList(directory: true) {
             Section {
                 NavigationLink { ChangeCodeView() } label: { SettingsRow("Change Calculator Code", symbol: "lock.rotation") }
                 NavigationLink { ReplaceRecoveryKeyView() } label: {
-                    SettingsRow("Replace Recovery Key", symbol: "key.fill", detail: "Save and verify a new backup")
+                    SettingsRow("Replace Recovery Key", symbol: "key", detail: "Save and verify a new backup")
                 }.accessibilityIdentifier("privacy.replaceKey")
-                NavigationLink { RecoveryKeyHelpView() } label: { SettingsRow("Forgot Your Calculator Code?", symbol: "key") }
             } header: { StudioHeading("Calculator access") }
-            Section {
-                NavigationLink { PhotoLockView() } label: {
-                    SettingsRow("Photo Lock", symbol: "lock.fill", detail: LibraryProtectionDetail.lock)
-                }.accessibilityIdentifier("privacy.photoLock")
-                NavigationLink { PhotoLockView(hiding: true) } label: {
-                    SettingsRow("Hide Preview", symbol: "eye.slash", detail: LibraryProtectionDetail.hide)
-                }.accessibilityIdentifier("privacy.hidePreview")
-                NavigationLink { PhotoLockView(cloudLock: true) } label: {
-                    SettingsRow("Cloud Lock", symbol: "icloud.slash", detail: LibraryProtectionDetail.cloud)
-                }.accessibilityIdentifier("privacy.cloudLock")
-                NavigationLink { PrivateSearchSettings(search: vault.textSearch) } label: {
-                    SettingsRow("Photo Indexing", symbol: "text.viewfinder", detail: "Search for words in photos on this phone")
-                }
-            } header: { StudioHeading("Library privacy") }
             EmergencyAccessSection()
-            Section("Sharing") {
-                Text("Exported files are unencrypted and may include location.")
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("On this iPhone").font(.headline)
+                    Text("1. Tap AC, then hold =.")
+                        .accessibilityLabel("1. Tap Clear all, then use the Hold Equals action.")
+                    Text("2. Enter your current recovery key or original password.")
+                    Text("3. Choose a new calculator code.")
+                }
+                .padding(.vertical, 8)
+                .fixedSize(horizontal: false, vertical: true)
+                NavigationLink { RecoveryKeyHelpView() } label: {
+                    SettingsRow("Recovery Help", symbol: "questionmark.circle")
+                }
+            } header: {
+                StudioHeading("Forgot your code?")
+            } footer: {
+                Text("Older backups still need the key or file password used to create them.")
             }
-
-        }.navigationTitle("Code & Recovery").navigationBarTitleDisplayMode(.inline)
+        }.studioPageTitle("Code & Recovery")
+            .contentMargins(.top, 16, for: .scrollContent)
     }
 }
 struct RecoveryKeyHelpView: View {
-    @EnvironmentObject private var vault: VaultModel
     var body: some View {
         ThemedList {
             Section("Recover access on this installation") {
@@ -272,6 +277,7 @@ private struct BackupSavePicker: UIViewControllerRepresentable {
 struct BackupSettingsView: View {
     let onViewLibrary: () -> Void
     @EnvironmentObject private var vault: VaultModel
+    @Environment(\.calc84Theme) private var theme
     @AppStorage("backupFolderName") private var folderName = "Not connected"
     @AppStorage("privateBackupReminders") private var reminders = true
     // This screen owns exports; the visible Connected Folder page owns its folder picker.
@@ -279,40 +285,64 @@ struct BackupSettingsView: View {
     @State private var sheet: BackupSaveSession?
     @State private var visible = false
     var body: some View {
-        ThemedList {
+        ThemedList(directory: true) {
             Section {
-                NavigationLink {
-                    CreateFileBackupView()
-                } label: { SettingsRow("Create Backup", symbol: "square.and.arrow.down", detail: "Use your recovery key or a file password") }
-                    .disabled(vault.busy)
-                NavigationLink { BackupImportView(onViewLibrary: onViewLibrary) } label: { SettingsRow("Import Backup", symbol: "externaldrive.badge.plus", detail: "Add items to this library") }
-                    .disabled(vault.busy)
-                NavigationLink { RecoveryTestView() } label: { SettingsRow("Check a Backup", symbol: "checkmark.shield", detail: "Test a file without importing") }
-                    .disabled(vault.busy)
-                NavigationLink { OfflineTransferView(onViewLibrary: onViewLibrary) } label: {
-                    SettingsRow("Transfer to iPhone", symbol: "square.and.arrow.up", detail: "Send an encrypted backup with AirDrop")
-                }.disabled(vault.busy)
-            } footer: {
                 VStack(alignment: .leading, spacing: 12) {
                     BackupUpdateGuidance()
-                    StorageEstimateView(bytes: vault.items.reduce(Int64(0)) { $0 + Int64($1.byteCount) }, copies: 3)
+                    NavigationLink {
+                        CreateFileBackupView()
+                    } label: {
+                        Label("Create Backup", systemImage: "square.and.arrow.down")
+                    }
+                    .buttonStyle(StudioAction(accent: Calc84Palette.color(.accent, theme: theme),
+                                              ink: Calc84Palette.color(.onAccent, theme: theme), radius: 24))
+                    .disabled(vault.busy)
+                    .accessibilityLabel("Create Backup")
+                    .accessibilityHint("Save to Files with your recovery key or a file password.")
                 }
+                .accessibilityElement(children: .contain)
+                .padding(.vertical, 8)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            } footer: {
+                StorageEstimateView(bytes: vault.items.reduce(Int64(0)) { $0 + Int64($1.byteCount) }, copies: 3)
             }
             BackupActivitySection()
+            Section {
+                NavigationLink { BackupImportView(onViewLibrary: onViewLibrary) } label: {
+                    SettingsRow("Import Backup", symbol: "plus", detail: "Add items to this library")
+                }.disabled(vault.busy)
+                NavigationLink { RecoveryTestView() } label: {
+                    SettingsRow("Check a Backup", symbol: "checkmark.shield", detail: "Open a file without importing it")
+                }.disabled(vault.busy)
+                NavigationLink { OfflineTransferView(onViewLibrary: onViewLibrary) } label: {
+                    SettingsRow("Send via AirDrop", symbol: "square.and.arrow.up", detail: "Send an encrypted backup to another iPhone")
+                }.disabled(vault.busy)
+            } header: { StudioHeading("Other actions") }
             Section {
                 NavigationLink {
                     ConnectedBackupFolderSettings()
                 } label: { SettingsRow("Connected Folder", symbol: "folder", detail: folderName) }
-                NavigationLink { BackupStatusSettingsView() } label: { SettingsRow("Backup Status", symbol: "checkmark.shield") }
-            } header: { StudioHeading("Save & status") }
-            Section {
-                NavigationLink { BackupRemindersSettingsView() } label: {
-                    SettingsRow("Backup Reminders", symbol: "bell", value: reminders ? "On" : "Off")
+                Toggle(isOn: $reminders) {
+                    SettingsRow("Backup Reminders", symbol: "bell", detail: "Only inside your unlocked library")
                 }
-                NavigationLink { BackupHelpSettingsView() } label: { SettingsRow("Backup Help", symbol: "questionmark.circle") }
-            } header: { StudioHeading("Options & help") }
+                .accessibilityIdentifier("backup.reminders")
+            } header: { StudioHeading("Backup Settings") }
+            Section {
+                NavigationLink { BackupStatusSettingsView() } label: {
+                    SettingsRow("Backup Status", symbol: "checkmark.shield", detail: "Review copies in Files, MEGA and Koofr")
+                }
+                NavigationLink { BackupHelpSettingsView() } label: {
+                    SettingsRow("Backup Help", symbol: "questionmark.circle", detail: "Guides to saving, importing and recovery")
+                }
+            } header: {
+                StudioHeading("Status & help")
+            } footer: {
+                Text("Full backups in Files include hidden, locked and recently deleted items. Keep your key or file password separate.")
+            }
         }
-        .navigationTitle("Backups").navigationBarTitleDisplayMode(.inline)
+        .studioPageTitle("Backups")
+        .contentMargins(.top, 16, for: .scrollContent)
         .onAppear { visible = true }
         .onDisappear { visible = false }
         .task(id: readyBackupID) {

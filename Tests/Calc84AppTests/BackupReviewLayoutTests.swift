@@ -49,7 +49,7 @@ final class BackupReviewLayoutTests: XCTestCase {
                     let i = (y * width + x) * 4
                     let r = pixels[i], g = pixels[i + 1], b = pixels[i + 2]
                     if r > 235 && g > 165 && b < 180 { yellow += 1 }
-                    // An unloaded Bloom tile leaves a near-white strip much
+                    // An unloaded light tile leaves a near-white strip much
                     // taller than a toolbar button. Reject partial loads too.
                     blank = min(r, g, b) > 242 ? blank + 1 : 0
                     if blank >= 16 { return nil }
@@ -161,7 +161,7 @@ final class BackupReviewLayoutTests: XCTestCase {
                 previousSample = sample
             } while !ready && ContinuousClock.now < deadline
             let attachment = XCTAttachment(image: image)
-            attachment.name = "review-bloom-" + mode
+            attachment.name = "review-backup-layout-" + mode
             attachment.lifetime = .keepAlways
             add(attachment)
             XCTAssertTrue(ready, "Backup grid and controls did not settle in \(mode)")

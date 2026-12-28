@@ -3,7 +3,7 @@ import XCTest
 extension Calc84UITests {
     func testSettingsAndRecoveryMenusReturnWithoutChangingTheLibrary() {
         openDisposableLibrary()
-        tap("Settings")
+        openLibrarySettings()
         func visit(_ label: String, title: String? = nil, capture name: String? = nil) {
             let link = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
             for _ in 0..<6 where !link.exists || !link.isHittable { app.swipeUp() }
@@ -31,7 +31,23 @@ extension Calc84UITests {
         }
         visit("Backups")
         visit("Connected Folder", capture: "folder"); back()
-        visit("Backup Reminders", capture: "reminders"); back()
+        let reminders = app.switches["backup.reminders"].firstMatch
+        reveal(reminders)
+        XCTAssertNoThrow(try captureCalculator("reminders"))
+        let original = reminders.value as? String
+        XCTAssertTrue(original == "0" || original == "1")
+        func toggleReminder() {
+            let toggle = reminders.switches.firstMatch
+            (toggle.exists ? toggle : reminders).tap()
+        }
+        toggleReminder()
+        XCTAssertEqual(reminders.value as? String, original == "1" ? "0" : "1")
+        back()
+        visit("Backups")
+        reveal(reminders)
+        XCTAssertEqual(reminders.value as? String, original == "1" ? "0" : "1")
+        toggleReminder()
+        XCTAssertEqual(reminders.value as? String, original)
         visit("Backup Help", capture: "help")
         visit("How to Save a Backup")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(
@@ -58,7 +74,6 @@ extension Calc84UITests {
         back()
         back()
         visit("Code & Recovery", capture: "access")
-        visit("Photo Indexing", capture: "indexing"); back()
         visit("Replace Recovery Key", capture: "replace")
         let generate = app.buttons["replacement.generate"]
         reveal(generate)
@@ -69,9 +84,9 @@ extension Calc84UITests {
         XCTAssertFalse(save.isEnabled)
         back()
         XCTAssertTrue(save.waitForNonExistence(timeout: 8))
-        visit("Forgot Your Calculator Code?", title: "Recovery Key", capture: "code-guide")
+        visit("Recovery Help", title: "Recovery Key", capture: "code-guide")
         back(); back()
-        visit("Photo Indexing"); back()
+        visit("Photo Indexing", capture: "indexing"); back()
         visit("Library Tools", capture: "optimizer")
         visit("Largest Items", capture: "largest-items"); back()
         visit("Find Exact Copies", title: "Exact Copies"); back()
@@ -91,7 +106,7 @@ extension Calc84UITests {
         visit("Recovery guide", title: "Recovery Guide", capture: "recovery-guide"); back()
         visit("Privacy", capture: "privacy-guide"); back()
         visit("Third-party notices", title: "Notices", capture: "notices"); back()
-        back(); tap("Done")
+        back(); closeLibrarySettings()
         XCTAssertTrue(app.buttons["Add to Library"].waitForExistence(timeout: 10))
         tap("Lock & Return to Calculator")
         enter("963852"); holdEquals()

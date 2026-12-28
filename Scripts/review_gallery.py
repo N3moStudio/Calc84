@@ -21,10 +21,10 @@ ROUTES = {
     'selection': ('Selection', 'Press and hold the sample thumbnail.'),
     'viewer': ('Viewer', 'Cancel selection and open the sample image.'),
     'details': ('Item details', 'Swipe up on the open image.'),
-    'metadata': ('Capture metadata', 'Open Details and choose Edit Date & Location.'),
-    'settings': ('Settings', 'Open Settings from the library toolbar.'),
-    'appearance': ('Appearance', 'Open Settings and tap Appearance.'),
-    'backup': ('Backups', 'Open Settings and tap Backups.'),
+    'metadata': ('Capture metadata', 'Open Details and choose Date & Location.'),
+    'settings': ('Settings', 'Tap Collections, then the Settings gear.'),
+    'appearance': ('Appearance', 'Open Settings from Collections and tap Appearance.'),
+    'backup': ('Backups', 'Open Settings from Collections and tap Backups.'),
     'restore': ('Restore', 'Choose Import Backup from Backups.'),
     'verify': ('Recovery check', 'Open Backups and choose Check a Backup.'),
 }
@@ -56,8 +56,8 @@ section[hidden],figure[hidden]{display:none}footer{border-top:1px solid #344a56;
 <p>iPhone 17 Pro Max Simulator · iOS 26.2 · synthetic media. Swipe across the designs or open an image at full size.</p>
 <nav><button id="prev">← Previous</button><select id="screen" aria-label="Screen">OPTIONS</select><button id="next">Next →</button></nav>
 <main aria-live="polite">ROWS</main>
-<footer><strong>Recommendation · A</strong>
-<p>A uses Bloom. B uses Glacier and an alternative settings layout. The calculator follows the current theme in both modes.</p>
+<footer><strong>Display modes</strong>
+<p>A and B use System display mode. Light and Dark show the two simulator appearances. B has an alternate Settings layout.</p>
 <small>Original 0.17.0 (37) · BASE_REV<br>Review 0.17.0 (41) · HEAD_REV<br>Images show simulator builds. The separate device package uses design A.</small></footer>
 <script>
 const s=document.querySelector('#screen'), sections=Array.from(document.querySelectorAll('section'));

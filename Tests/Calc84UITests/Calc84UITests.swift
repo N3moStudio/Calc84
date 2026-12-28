@@ -74,8 +74,8 @@ final class Calc84UITests: XCTestCase {
         trash.tap()
         XCTAssertTrue(alert.waitForExistence(timeout: 8))
         alert.buttons["Move"].tap()
-        XCTAssertTrue(libraryTabBar.buttons["Albums"].waitForExistence(timeout: 10))
-        libraryTabBar.buttons["Albums"].tap()
+        XCTAssertTrue(libraryTabBar.buttons["Collections"].waitForExistence(timeout: 10))
+        libraryTabBar.buttons["Collections"].tap()
         let deleted = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Recently Deleted")).firstMatch
         reveal(deleted); deleted.tap()
         XCTAssertTrue(photo.waitForExistence(timeout: 10))
@@ -93,8 +93,8 @@ final class Calc84UITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Nothing Deleted"].waitForExistence(timeout: 10))
         libraryTabBar.buttons["Library"].tap()
         XCTAssertTrue(photo.waitForExistence(timeout: 10))
-        tap("Settings"); tap("Code & Recovery")
-        let lockSettings = app.buttons["privacy.photoLock"]
+        openLibrarySettings()
+        let lockSettings = app.buttons["settings.photoLock"]
         reveal(lockSettings); lockSettings.tap()
         XCTAssertTrue(app.navigationBars["Photo Lock"].waitForExistence(timeout: 10))
         XCTAssertTrue(photo.waitForExistence(timeout: 10))
@@ -105,7 +105,7 @@ final class Calc84UITests: XCTestCase {
         capture("review-lock")
         apply.tap()
         XCTAssertTrue(app.staticTexts["No Unlocked Items"].waitForExistence(timeout: 10))
-        back(); back(); tap("Done")
+        back(); closeLibrarySettings()
         let protected = app.descendants(matching: .any).matching(
             NSPredicate(format: "label BEGINSWITH 'Photo, ' AND label CONTAINS[c] 'protected from deletion'")).firstMatch
         XCTAssertTrue(protected.waitForExistence(timeout: 10))
@@ -205,14 +205,49 @@ final class Calc84UITests: XCTestCase {
     }
     func back() { app.navigationBars.buttons.element(boundBy: 0).tap() }
     private var libraryTabBar: XCUIElement { app.tabBars.firstMatch }
-    private func assertLibraryTabSelected(_ title: String) {
-        XCTAssertTrue(libraryTabBar.waitForExistence(timeout: 5))
-        XCTAssertEqual(app.tabBars.count, 1)
-        for label in ["Library", "Albums", "Search"] {
-            let button = libraryTabBar.buttons[label]
-            XCTAssertTrue(button.exists && button.isHittable, "Unreachable tab: \(label)")
-            XCTAssertEqual(button.isSelected, title == label, "Unexpected selection for \(label)")
+    // A Search tab can be a separate button beside the main dock on iOS 26.
+    // Match the exact title so a search field or filter cannot count as the tab.
+    var librarySearchTab: XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == 'Search'")).firstMatch
+    }
+    func assertLibraryTabSelected(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(libraryTabBar.waitForExistence(timeout: 5), file: file, line: line)
+        XCTAssertEqual(app.tabBars.count, 1, file: file, line: line)
+        for label in ["Library", "Collections", "Search"] {
+            let button = label == "Search" ? librarySearchTab : libraryTabBar.buttons[label]
+            XCTAssertTrue(button.exists && button.isHittable, "Unreachable tab: \(label)", file: file, line: line)
+            XCTAssertEqual(button.isSelected, title == label, "Unexpected selection for \(label)", file: file, line: line)
         }
+    }
+
+    func openLibrarySettings(file: StaticString = #filePath, line: UInt = #line) {
+        let collections = libraryTabBar.buttons["Collections"]
+        XCTAssertTrue(collections.waitForExistence(timeout: 8), file: file, line: line)
+        if !collections.isSelected { collections.tap() }
+        let add = app.buttons["collections.add"].firstMatch
+        // Returning to Collections may restore an album. Reselect to get
+        // the root gear instead of opening that album’s customization sheet.
+        if !add.waitForExistence(timeout: 2) { collections.tap() }
+        XCTAssertTrue(add.waitForExistence(timeout: 5), file: file, line: line)
+        XCTAssertTrue(collections.isSelected, file: file, line: line)
+        let gear = app.buttons["collections.settings"].firstMatch
+        XCTAssertTrue(gear.waitForExistence(timeout: 5) && gear.isHittable, file: file, line: line)
+        XCTAssertEqual(gear.label, "Settings", file: file, line: line)
+        gear.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 8), file: file, line: line)
+    }
+
+    func closeLibrarySettings(file: StaticString = #filePath, line: UInt = #line) {
+        let settings = app.navigationBars["Settings"]
+        let done = settings.buttons["Done"].firstMatch
+        XCTAssertTrue(done.waitForExistence(timeout: 8) && done.isHittable, file: file, line: line)
+        done.tap()
+        XCTAssertTrue(settings.waitForNonExistence(timeout: 8), file: file, line: line)
+        let library = libraryTabBar.buttons["Library"]
+        XCTAssertTrue(library.waitForExistence(timeout: 5), file: file, line: line)
+        if !library.isSelected { library.tap() }
+        XCTAssertTrue(app.buttons["library.filterMenu"].waitForExistence(timeout: 8), file: file, line: line)
+        XCTAssertTrue(library.isSelected, file: file, line: line)
     }
 
     private func checkAlbumEditorSegments() {
@@ -268,7 +303,7 @@ final class Calc84UITests: XCTestCase {
     }
 
     private func verifyPersonalCodeRequired() {
-        tap("Settings"); tap("Code & Recovery")
+        openLibrarySettings(); tap("Code & Recovery")
         XCTAssertFalse(app.switches["access.backup-code"].exists)
         tap("Change Calculator Code")
         XCTAssertTrue(app.secureTextFields["Current calculator code"].waitForExistence(timeout: 5))
@@ -277,7 +312,7 @@ final class Calc84UITests: XCTestCase {
         reveal(replace)
         replace.tap()
         XCTAssertTrue(app.navigationBars["Replace Recovery Key"].waitForExistence(timeout: 5))
-        back(); back(); tap("Done")
+        back(); back(); closeLibrarySettings()
         tap("Lock & Return to Calculator")
         app.terminate(); app.launch()
         enter("160160"); holdEquals()
@@ -555,7 +590,7 @@ final class Calc84UITests: XCTestCase {
             resume.tap()
         } else {
             // The full library journey also verifies the original Settings route.
-            tap("Settings"); tap("Backups")
+            openLibrarySettings(); tap("Backups")
         }
         XCTAssertTrue(save.waitForExistence(timeout: 15), "The encrypted archive must survive dismissal and be offered after authentication")
         let canSave = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: save)
@@ -572,7 +607,7 @@ final class Calc84UITests: XCTestCase {
             XCTAssertTrue(add.isEnabled)
             XCTAssertFalse(resume.exists)
             XCTAssertTrue(app.buttons["Add Photos or Files"].waitForExistence(timeout: 5))
-            tap("Settings"); tap("Backups")
+            openLibrarySettings(); tap("Backups")
         }
     }
 
@@ -655,16 +690,16 @@ final class Calc84UITests: XCTestCase {
         photo.tap()
         tap("Snap Options"); tap("Details")
         let hide = app.switches["media.hidePreview"].firstMatch
+        let photoLock = app.switches["media.protect"].firstMatch
+        let cloudLock = app.switches["media.cloudLock"].firstMatch
+        revealDetailsControl(cloudLock)
         revealDetailsControl(hide)
-        let lockHelp = app.staticTexts["Photo Lock blocks deletion and new uploads to MEGA and Koofr. Files backups still include locked items."]
-        let hideHelp = app.staticTexts["Hide Preview covers thumbnails and asks before viewing. It leaves backups and Photo Lock unchanged."]
-        if !hideHelp.exists || hideHelp.frame.maxY >= app.windows.firstMatch.frame.maxY - 34 {
-            revealDetailsControl(hideHelp)
+        for control in [hide, photoLock, cloudLock] {
+            XCTAssertTrue(control.exists && control.isHittable && control.isEnabled)
+            XCTAssertEqual(control.value as? String, "0")
         }
-        XCTAssertTrue(lockHelp.waitForExistence(timeout: 5))
-        XCTAssertTrue(hideHelp.waitForExistence(timeout: 5))
-        XCTAssertGreaterThanOrEqual(hideHelp.frame.minY, lockHelp.frame.maxY)
-        XCTAssertLessThan(hideHelp.frame.maxY, app.windows.firstMatch.frame.maxY - 34)
+        XCTAssertLessThan(hide.frame.midY, photoLock.frame.midY)
+        XCTAssertLessThan(photoLock.frame.midY, cloudLock.frame.midY)
         try captureCalculator("cover-controls")
         let toggle = hide.switches.firstMatch.exists ? hide.switches.firstMatch : hide
         XCTAssertTrue(toggle.isEnabled && toggle.isHittable)
@@ -692,7 +727,25 @@ final class Calc84UITests: XCTestCase {
         waitForControl(add)
         XCTAssertGreaterThanOrEqual(add.frame.height, 43.9)
         XCTAssertGreaterThanOrEqual(add.frame.width, 43.9)
-        tap("Settings")
+
+        // The Collections shortcut should open the covered items directly,
+        // with the same consent and selection protections as the manager.
+        libraryTabBar.buttons["Collections"].tap()
+        let hiddenShortcut = app.buttons["Hidden"].firstMatch
+        waitForControl(hiddenShortcut)
+        hiddenShortcut.tap()
+        let hiddenManager = app.navigationBars["Hide Preview"]
+        XCTAssertTrue(hiddenManager.waitForExistence(timeout: 8))
+        let segment = app.segmentedControls.buttons["Hidden"].firstMatch
+        waitForControl(segment)
+        XCTAssertTrue(segment.isSelected)
+        waitForControl(covered)
+        XCTAssertFalse(photo.exists)
+        XCTAssertFalse(app.buttons["preview.apply"].firstMatch.isEnabled)
+        hiddenManager.buttons["Done"].tap()
+        XCTAssertTrue(hiddenManager.waitForNonExistence(timeout: 8))
+
+        openLibrarySettings()
         let manager = app.buttons["settings.hidePreview"].firstMatch
         reveal(manager)
         waitForControl(manager)
@@ -700,7 +753,6 @@ final class Calc84UITests: XCTestCase {
         let visible = app.segmentedControls.buttons["Visible"].firstMatch
         waitForControl(visible)
         XCTAssertTrue(visible.isSelected)
-        let segment = app.segmentedControls.buttons["Hidden"].firstMatch
         waitForControl(segment)
         segment.tap()
         XCTAssertTrue(segment.isSelected)
@@ -723,7 +775,7 @@ final class Calc84UITests: XCTestCase {
         waitForControl(unlocked)
         XCTAssertTrue(unlocked.isSelected)
         back()
-        tap("Done")
+        closeLibrarySettings()
         waitForControl(covered)
         let question = app.staticTexts["View hidden photo?"]
         let checkbox = app.buttons["Don’t ask again for this session"]
@@ -843,7 +895,7 @@ final class Calc84UITests: XCTestCase {
 
     func testManualBackupAcrossBackground() throws {
         openDisposableLibrary()
-        tap("Settings"); tap("Backups")
+        openLibrarySettings(); tap("Backups")
         try verifyPreparedBackupSurvivesBackground(resumeFromLibrary: true)
         tap("Import Backup")
         XCTAssertTrue(app.buttons["Choose Backup Files"].waitForExistence(timeout: 5))
@@ -859,7 +911,7 @@ final class Calc84UITests: XCTestCase {
         capture("backup-check-files-picker-only")
         checkFilesPickerAndCancel()
         back()
-        back(); tap("Done")
+        back(); closeLibrarySettings()
         tap("Add to Library"); tap("Import from Files")
         XCTAssertTrue(app.buttons["Choose Files"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Or share from Files"].exists)
@@ -918,8 +970,8 @@ final class Calc84UITests: XCTestCase {
         createDisposableLibrary()
         assertLibraryTabSelected("Library")
         let libraryTab = libraryTabBar.buttons["Library"]
-        let albumsTab = libraryTabBar.buttons["Albums"]
-        let searchTab = libraryTabBar.buttons["Search"]
+        let collectionsTab = libraryTabBar.buttons["Collections"]
+        let searchTab = librarySearchTab
         let initial = app.staticTexts["Your memories go here"]
         let filtered = app.staticTexts["No Photos"]
         let showAll = app.buttons["Show All Snaps"].firstMatch
@@ -946,9 +998,9 @@ final class Calc84UITests: XCTestCase {
         try pressPhotos(select: false)
         try pressPhotos(select: true)
 
-        albumsTab.tap()
-        assertLibraryTabSelected("Albums")
-        XCTAssertTrue(app.buttons["album.smart.anniversary"].waitForExistence(timeout: 10))
+        collectionsTab.tap()
+        assertLibraryTabSelected("Collections")
+        XCTAssertTrue(app.buttons["album.moreUtilities"].waitForExistence(timeout: 10))
         let deleted = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Recently Deleted")).firstMatch
         reveal(deleted); deleted.tap()
         let nothingDeleted = app.staticTexts["Nothing Deleted"]
@@ -971,16 +1023,16 @@ final class Calc84UITests: XCTestCase {
         searchTab.tap()
         XCTAssertTrue(searchField.waitForExistence(timeout: 5))
         assertLibraryTabSelected("Search")
-        for tab in [libraryTab, albumsTab, libraryTab, searchTab, albumsTab] { tab.tap() }
+        for tab in [libraryTab, collectionsTab, libraryTab, searchTab, collectionsTab] { tab.tap() }
         XCTAssertTrue(nothingDeleted.waitForExistence(timeout: 5))
-        assertLibraryTabSelected("Albums")
+        assertLibraryTabSelected("Collections")
         capture("03-recently-deleted")
         libraryTab.tap()
-        albumsTab.doubleTap() // Return to the retained album, then immediately reselect to pop.
+        collectionsTab.doubleTap() // Return to the retained album, then immediately reselect to pop.
         XCTAssertTrue(deleted.waitForExistence(timeout: 5) && deleted.isHittable)
         XCTAssertFalse(nothingDeleted.exists && nothingDeleted.isHittable)
-        assertLibraryTabSelected("Albums")
-        libraryTab.tap(); tap("Settings")
+        assertLibraryTabSelected("Collections")
+        openLibrarySettings()
         capture("04-settings")
         XCTAssertFalse(app.buttons["Storage"].exists)
         tap("Library Tools"); tap("Largest Items")
@@ -991,14 +1043,17 @@ final class Calc84UITests: XCTestCase {
         tap("Find Exact Copies")
         XCTAssertTrue(app.navigationBars["Exact Copies"].waitForExistence(timeout: 10))
         back(); back()
-        let privacy = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Code & Recovery")).firstMatch
-        if !privacy.isHittable { app.swipeDown() }
-        tap("Code & Recovery"); tap("Photo Indexing")
+        let textSearch = app.buttons["settings.textSearch"].firstMatch
+        if !textSearch.isHittable { app.swipeDown() }
+        reveal(textSearch)
+        textSearch.tap()
         let indexing = app.switches["Photo Indexing"]
         XCTAssertTrue(indexing.waitForExistence(timeout: 5))
         let indexingToggle = indexing.switches.firstMatch.exists ? indexing.switches.firstMatch : indexing
         if indexing.value as? String == "1" { indexingToggle.tap() }
-        back(); back()
+        back()
+        let backups = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Backups")).firstMatch
+        if !backups.isHittable { app.swipeDown() }
         tap("Backups")
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Create Backup")).firstMatch.exists)
         try verifyPreparedBackupSurvivesBackground()
@@ -1015,7 +1070,7 @@ final class Calc84UITests: XCTestCase {
         capture("06-backup-check")
         checkFilesPickerAndCancel()
         back()
-        tap("Transfer to iPhone")
+        tap("Send via AirDrop")
         XCTAssertTrue(app.buttons["transfer.prepare"].waitForExistence(timeout: 10))
         back()
         tap("Backup Status")
@@ -1025,7 +1080,7 @@ final class Calc84UITests: XCTestCase {
         let toggle = deletionGuard.switches.firstMatch.exists ? deletionGuard.switches.firstMatch : deletionGuard
         XCTAssertEqual(toggle.value as? String, "0", "A new library must not require a cloud account")
         capture("backup-health")
-        back(); back(); tap("Done")
+        back(); back(); closeLibrarySettings()
         searchTab.tap()
         let namesOnly = app.textFields["Search names, albums or tags"]
         XCTAssertTrue(namesOnly.waitForExistence(timeout: 5))
@@ -1064,7 +1119,7 @@ final class Calc84UITests: XCTestCase {
         XCTAssertTrue(app.buttons["Add to Library"].isHittable,
                       "Dismissing a system alert must restore usable library controls")
         capture("populated-library")
-        tap("Settings"); tap("Library Tools"); tap("Largest Items")
+        openLibrarySettings(); tap("Library Tools"); tap("Largest Items")
         let largestItem = app.switches.matching(NSPredicate(format: "identifier BEGINSWITH %@", "largest.select.")).firstMatch
         XCTAssertTrue(largestItem.waitForExistence(timeout: 10))
         let largestToggle = largestItem.switches.firstMatch.exists ? largestItem.switches.firstMatch : largestItem
@@ -1079,7 +1134,7 @@ final class Calc84UITests: XCTestCase {
         tap("Clear Selection")
         XCTAssertEqual(largestItem.value as? String, "0")
         capture("largest-items-populated")
-        back(); back(); tap("Done")
+        back(); back(); closeLibrarySettings()
         XCTAssertTrue(app.buttons["1 Snap"].waitForExistence(timeout: 10))
         let importedPhoto = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Photo, ")).firstMatch
         XCTAssertTrue(importedPhoto.waitForExistence(timeout: 10))
@@ -1137,32 +1192,32 @@ final class Calc84UITests: XCTestCase {
         enter("963852"); holdEquals()
         XCTAssertTrue(app.buttons["Add to Library"].waitForExistence(timeout: 15))
         capture("08-library-accessibility")
-        tap("Settings")
+        openLibrarySettings()
         capture("09-settings-accessibility")
         let appearance = app.buttons["settings.appearance"].firstMatch
         reveal(appearance); appearance.tap()
-        reveal(app.buttons["Ion"])
-        app.buttons["Ion"].tap()
-        XCTAssertTrue(app.buttons["Ion"].isSelected)
+        reveal(app.buttons["Dark"])
+        app.buttons["Dark"].tap()
+        XCTAssertTrue(app.buttons["Dark"].isSelected)
         back()
-        capture("10-settings-ion-accessibility")
-        tap("Done")
+        capture("10-settings-dark-accessibility")
+        closeLibrarySettings()
         assertLibraryTabSelected("Library")
-        for tab in [albumsTab, libraryTab, searchTab] { tab.tap() }
+        for tab in [collectionsTab, libraryTab, searchTab] { tab.tap() }
         XCTAssertTrue(searchField.waitForExistence(timeout: 5))
         assertLibraryTabSelected("Search")
-        capture("search-ion-accessibility")
+        capture("search-dark-accessibility")
         libraryTab.tap()
         XCTAssertTrue(importedPhoto.waitForExistence(timeout: 5))
         importedPhoto.press(forDuration: 0.85)
         XCTAssertTrue(app.staticTexts["1 Snap Selected"].waitForExistence(timeout: 5))
         XCTAssertFalse(libraryTab.exists && libraryTab.isHittable)
-        capture("selection-ion-accessibility")
+        capture("selection-dark-accessibility")
         tap("Cancel")
         assertLibraryTabSelected("Library")
         tap("Lock & Return to Calculator")
         XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 10))
-        capture("11-calculator-ion-accessibility")
+        capture("11-calculator-dark-accessibility")
 
         try verifyNativeFilesImport()
     }

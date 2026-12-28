@@ -55,6 +55,14 @@ struct LibraryOverviewMonth: Identifiable {
     }
 }
 
+struct GridAlbumCover: Equatable {
+    let name: String
+    let count: Int
+    let tiles: [VaultItem]
+
+    var countLabel: String { count == 1 ? "1 Snap" : "\(count.formatted()) Snaps" }
+}
+
 struct MemoryGrid: UIViewControllerRepresentable {
     let sections: [LibrarySection]
     let engine: VaultEngine
@@ -72,8 +80,9 @@ struct MemoryGrid: UIViewControllerRepresentable {
     var documentSession: UUID? = nil
     var contentRevision: UUID? = nil
     var beginSelection: ((VaultItem) -> Void)? = nil
-    var theme: Calc84Theme = .bloom
+    var theme: Calc84Theme = .defaultStyle
     var indicators = BackupIndicators()
+    var albumCover: GridAlbumCover? = nil
     func makeUIViewController(context: Context) -> MemoryGridController { MemoryGridController(self, typeSize: context.environment.dynamicTypeSize) }
     func updateUIViewController(_ controller: MemoryGridController, context: Context) { controller.update(self, typeSize: context.environment.dynamicTypeSize) }
     static func dismantleUIViewController(_ controller: MemoryGridController, coordinator: ()) { controller.tearDown() }
@@ -82,8 +91,8 @@ struct MemoryGrid: UIViewControllerRepresentable {
 final class MemoryGridController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate {
     private var model: MemoryGrid
     private var typeSize: DynamicTypeSize
-    private lazy var layout = UICollectionViewCompositionalLayout { [weak self] _, environment in
-        self?.makeSection(environment)
+    private lazy var layout = UICollectionViewCompositionalLayout { [weak self] index, environment in
+        self?.makeSection(index, environment: environment)
     }
     private lazy var grid = UICollectionView(frame: .zero, collectionViewLayout: layout)
     private let images = NSCache<NSUUID, UIImage>()
@@ -96,6 +105,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     private var measuredMonthFont: UIFont?
     private var measuredMonthSize = CGSize.zero
     private var restoredVisibility = true
+    private var lockObserver: AnyCancellable?
     private var dragSelection: GridDragSelection?
     private var mediaHost: MediaViewerController?
     init(_ model: MemoryGrid, typeSize: DynamicTypeSize) { self.model = model; self.typeSize = typeSize; super.init(nibName: nil, bundle: nil) }
@@ -103,6 +113,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     deinit { NotificationCenter.default.removeObserver(self) }
     override func viewDidLoad() {
         super.viewDidLoad()
+        observeLock()
         for name in [UIScene.willDeactivateNotification, UIApplication.willResignActiveNotification,
                      UIApplication.protectedDataWillBecomeUnavailableNotification,
                      UIScene.didEnterBackgroundNotification, UIApplication.didEnterBackgroundNotification] {
@@ -156,7 +167,9 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     }
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        if !restoredVisibility { restoredVisibility = true; grid.reloadData(); view.setNeedsLayout() }
+        if !restoredVisibility, model.viewerVault?.unlocked != false {
+            restoredVisibility = true; grid.reloadData(); view.setNeedsLayout()
+        }
     }
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
@@ -166,6 +179,11 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         if mediaHost == nil { clearImages() }
     }
     @objc private func coverPrivateContent() { clearImages() }
+    private func observeLock() {
+        lockObserver = model.viewerVault?.$unlocked.dropFirst().sink { [weak self] unlocked in
+            if !unlocked { self?.clearImages() }
+        }
+    }
     @objc private func resumeVisibleContent() {
         guard viewIfLoaded?.window != nil, model.viewerVault?.unlocked != false else { return }
         if !restoredVisibility { restoredVisibility = true; grid.reloadData(); view.setNeedsLayout() }
@@ -175,6 +193,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         // SwiftUI calls this while destroying its view graph. Purge private
         // content synchronously without publishing back into that same graph.
         mediaHost?.closeForPrivacy(); mediaHost = nil
+        lockObserver = nil
         clearImages()
         NotificationCenter.default.removeObserver(self)
     }
@@ -194,9 +213,15 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         let newContent: Bool
         if let previous = model.contentRevision, let revision = next.contentRevision { newContent = previous != revision }
         else { newContent = model.sections != next.sections }
-        let newLayout = typeChanged || model.columns != next.columns || model.style != next.style || model.grouping != next.grouping
-        let reset = model.identity != next.identity || model.documentSession != next.documentSession
-        let insertions = newContent && !newLayout && !reset
+        let coverChanged = model.albumCover != next.albumCover
+        let coverLayoutChanged = (model.albumCover == nil) != (next.albumCover == nil)
+        let newLayout = typeChanged || model.columns != next.columns || model.style != next.style ||
+            model.grouping != next.grouping || coverLayoutChanged
+        let vaultChanged = model.viewerVault !== next.viewerVault
+        let reset = model.identity != next.identity || model.documentSession != next.documentSession || vaultChanged
+        // An insertion ahead of the first section also moves its cover to the new month.
+        let movesCover = next.albumCover != nil && model.sections.first?.id != next.sections.first?.id
+        let insertions = newContent && !newLayout && !reset && !movesCover
             ? MemoryGridInsertions(from: model.sections, to: next.sections) : nil
         let modeChanged = model.selecting != next.selecting
         let selectionChanged = model.indicators != next.indicators || model.selection != next.selection || modeChanged
@@ -209,6 +234,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         if insertions != nil, isViewLoaded { grid.layoutIfNeeded() }
         model = next
         guard isViewLoaded else { return }
+        if vaultChanged { observeLock() }
         let bottom: CGFloat = model.grouping == "Snaps" ? 0 : model.style == .clearGlass && !model.selecting ? 88 : 8
         if grid.contentInset.bottom != bottom { grid.contentInset.bottom = bottom }
         if themeChanged || typeChanged { applyDateStyle() }
@@ -240,13 +266,13 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
                     self.grid.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
                 }
             }
-            if newLayout && !reset && view.window != nil && mediaHost == nil && !UIAccessibility.isReduceMotionEnabled {
+            if newLayout && !coverChanged && !reset && view.window != nil && mediaHost == nil && !UIAccessibility.isReduceMotionEnabled {
                 UIView.transition(with: grid, duration: 0.15, options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState], animations: change)
             } else { UIView.performWithoutAnimation(change) }
         } else if selectionChanged || themeChanged {
             refreshSelection(model.selection)
         }
-        if newContent || newLayout || reset || themeChanged {
+        if newContent || newLayout || reset || themeChanged || coverChanged {
             for path in grid.indexPathsForVisibleSupplementaryElements(ofKind: UICollectionView.elementKindSectionHeader) {
                 if let header = grid.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader, at: path) as? MonthHeader {
                     configureHeader(header, at: path)
@@ -313,11 +339,11 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     }
     func collectionView(_ collectionView: UICollectionView, cellForItemAt path: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "photo", for: path) as! MemoryCell
-        if let item = item(at: path) {
+        if restoredVisibility, model.viewerVault?.unlocked != false, let item = item(at: path) {
             cell.configure(item, engine: model.engine, cache: images, vault: model.viewerVault,
                            documentSession: model.documentSession)
             cell.configureTypography(typeSize)
-            cell.contentView.layer.cornerRadius = model.grouping == "Snaps" ? 9 :
+            cell.contentView.layer.cornerRadius = model.style == .photoLibrary ? 3 :
                 (model.style == .nightroom || model.style == .timeline ? 12 : 0)
             cell.contentView.layer.cornerCurve = .continuous
             cell.accessibilityCustomActions = model.beginSelection == nil ? nil : [UIAccessibilityCustomAction(name: "Select Snap", actionHandler: { [weak self] _ in
@@ -327,16 +353,16 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
             cell.showBackup(model.indicators.status(item.id), excluded: model.indicators.exclusions(item.id))
             cell.setSelection((dragSelection?.selection ?? model.selection).contains(item.id),
                               selecting: model.selecting, theme: model.theme)
-        }
+        } else { cell.clear() }
         return cell
     }
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt path: IndexPath) {
         if let item = item(at: path) { open(item) }
     }
-    private func makeSection(_ environment: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection {
+    private func makeSection(_ index: Int, environment: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection {
         let style = model.style
-        let inset: CGFloat = model.grouping == "Snaps" ? 12 : CGFloat(style.inset)
-        let gap: CGFloat = model.grouping == "Snaps" ? 4 : CGFloat(style.gap)
+        let inset = CGFloat(style.inset)
+        let gap = CGFloat(style.gap)
         let available = max(1, environment.container.effectiveContentSize.width - inset * 2)
         let group: NSCollectionLayoutGroup
         if style == .timeline {
@@ -351,15 +377,9 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
             hero.contentInsets.trailing = gap
             group.interItemSpacing = .fixed(0)
         } else {
-            #if targetEnvironment(simulator) && CALC84_REVIEW_B
-            let count = model.grouping == "Snaps" && model.columns == 3 && available >= 375
-                ? 5 : max(2, model.columns)
-            #else
             let count = max(2, model.columns)
-            #endif
-            let width = (available - CGFloat(count - 1) * gap) / CGFloat(count)
-            // Reserve room for the two-line file caption and status marks on narrow phones.
-            let height = model.grouping == "Snaps" ? max(width, 140) : width / style.aspectRatio
+            let width = max(1, (available - CGFloat(count - 1) * gap) / CGFloat(count))
+            let height = width / style.aspectRatio
             let item = NSCollectionLayoutItem(layoutSize: .init(widthDimension: .fractionalWidth(1 / CGFloat(count)), heightDimension: .fractionalHeight(1)))
             group = .horizontal(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(height)), repeatingSubitem: item, count: count)
             group.interItemSpacing = .fixed(gap)
@@ -367,10 +387,11 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         let section = NSCollectionLayoutSection(group: group)
         section.interGroupSpacing = gap
         section.contentInsets = .init(top: 0, leading: inset, bottom: model.grouping == "Snaps" ? gap : style == .timeline ? 18 : 12, trailing: inset)
-        let font = MonthHeader.font(style: style, typeSize: typeSize)
-        let height = ceil(font.lineHeight) + (model.grouping == "Snaps" ? 14 : 24)
+        let hasCover = index == 0 && model.albumCover != nil && model.viewerVault != nil
+        let bannerHeight: CGFloat = hasCover ? min(320, max(typeSize.isAccessibilitySize ? 266 : 196, available * 0.62)) : 0
+        let height = MonthHeader.height(style: style, typeSize: typeSize, snaps: model.grouping == "Snaps") + bannerHeight
         let header = NSCollectionLayoutBoundarySupplementaryItem(layoutSize: .init(widthDimension: .fractionalWidth(1), heightDimension: .absolute(height)), elementKind: UICollectionView.elementKindSectionHeader, alignment: .top)
-        header.pinToVisibleBounds = style == .contactSheet || style == .photoLibrary
+        header.pinToVisibleBounds = !hasCover && (style == .contactSheet || style == .photoLibrary)
         section.boundarySupplementaryItems = [header]
         return section
     }
@@ -389,7 +410,16 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         let summary = LibraryOverviewMonth(section)
         let format: Date.FormatStyle = model.grouping == "Years" ? .dateTime.year() : model.grouping == "Days" ? .dateTime.month(.wide).day().year() : .dateTime.month(.wide).year()
         header.configure(summary?.date.formatted(format) ?? "Hidden", count: snaps ? nil : summary?.countLabel,
-                         style: model.style, theme: model.theme, typeSize: typeSize, inset: snaps ? 0 : 16)
+                         style: model.style, theme: model.theme, typeSize: typeSize, snaps: snaps,
+                         cover: path.section == 0 ? model.albumCover : nil, vault: model.viewerVault)
+    }
+    func collectionView(_ collectionView: UICollectionView, didEndDisplayingSupplementaryView view: UICollectionReusableView,
+                        forElementOfKind elementKind: String, at indexPath: IndexPath) {
+        (view as? MonthHeader)?.clear()
+    }
+    func collectionView(_ collectionView: UICollectionView, willDisplaySupplementaryView view: UICollectionReusableView,
+                        forElementKind elementKind: String, at indexPath: IndexPath) {
+        if let header = view as? MonthHeader, header.accessibilityLabel == nil { configureHeader(header, at: indexPath) }
     }
     func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         (cell as? MemoryCell)?.clear()
@@ -439,9 +469,13 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         // Follow the row under the handle, so the last month is reachable
         // even when several short sections fit together in one viewport.
         let y = grid.contentOffset.y + scrubber.thumbCenter
-        let path = layout.layoutAttributesForElements(in: grid.bounds)?.lazy
+        let visiblePath = layout.layoutAttributesForElements(in: grid.bounds)?.lazy
             .filter { $0.representedElementCategory == .cell && $0.frame.maxY > y }
             .map(\.indexPath).min()
+        // In landscape the cover can fill the viewport above the first row.
+        let first = IndexPath(item: 0, section: 0)
+        let path = visiblePath ?? (model.albumCover != nil &&
+            (layout.layoutAttributesForItem(at: first)?.frame.minY ?? 0) > y ? first : nil)
         guard let path, let item = item(at: path) else {
             month.alpha = 0; scrubber.accessibilityValue = nil
             return
@@ -601,6 +635,9 @@ final class MonthScrubber: UIView, UIGestureRecognizerDelegate {
 private final class MonthHeader: UICollectionReusableView {
     private let title = UILabel(), count = UILabel()
     private var inset: CGFloat = 16
+    private var monthHeight: CGFloat = 0
+    private var banner: UIView?
+    private var visibility: AnyCancellable?
     override init(frame: CGRect) {
         super.init(frame: frame)
         title.adjustsFontSizeToFitWidth = true
@@ -610,25 +647,69 @@ private final class MonthHeader: UICollectionReusableView {
         accessibilityIdentifier = "library.monthHeader"
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    static func font(style: GalleryStyle, typeSize: DynamicTypeSize) -> UIFont {
-        let size: CGFloat = style == .timeline ? 21 : style == .contactSheet ? 14 : 16
+    private static func font(style: GalleryStyle, typeSize: DynamicTypeSize) -> UIFont {
+        let size: CGFloat = style == .timeline ? 21 : style == .contactSheet ? 14 : style == .photoLibrary ? 18 : 16
         return UIFontMetrics(forTextStyle: .headline).scaledFont(for: .systemFont(ofSize: size, weight: .semibold),
             compatibleWith: UITraitCollection(preferredContentSizeCategory: typeSize.nativeCategory))
     }
+    static func height(style: GalleryStyle, typeSize: DynamicTypeSize, snaps: Bool) -> CGFloat {
+        ceil(font(style: style, typeSize: typeSize).lineHeight) + (snaps ? 20 : 24)
+    }
     func configure(_ value: String, count: String?, style: GalleryStyle, theme: Calc84Theme,
-                   typeSize: DynamicTypeSize, inset: CGFloat) {
+                   typeSize: DynamicTypeSize, snaps: Bool, cover: GridAlbumCover?, vault: VaultModel?) {
+        clear()
         backgroundColor = Calc84Palette.ui(.canvas, theme: theme)
         title.textColor = Calc84Palette.ui(.text, theme: theme)
         self.count.textColor = Calc84Palette.ui(.muted, theme: theme)
         title.text = value; self.count.text = count
         accessibilityLabel = count.map { "\(value), \($0)" } ?? value
-        self.inset = style.inset > 0 ? 0 : inset
+        inset = style.inset > 0 ? 0 : 16
+        monthHeight = Self.height(style: style, typeSize: typeSize, snaps: snaps)
         title.font = Self.font(style: style, typeSize: typeSize)
         self.count.font = UIFont.preferredFont(forTextStyle: .caption1,
             compatibleWith: UITraitCollection(preferredContentSizeCategory: typeSize.nativeCategory))
+        if let cover, let vault, vault.unlocked {
+            let content = UIHostingConfiguration {
+                AlbumCoverTiles(tiles: cover.tiles, engine: vault.engine)
+                    .environmentObject(vault)
+                    .environment(\.calc84Theme, theme)
+                    .overlay {
+                        LinearGradient(colors: [.clear, .black.opacity(0.2), .black.opacity(0.9)],
+                                       startPoint: .top, endPoint: .bottom)
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(cover.name).font(.largeTitle.weight(.heavy)).lineLimit(2).minimumScaleFactor(0.7)
+                            Text(cover.countLabel).font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+                        }
+                        .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.6), radius: 3)
+                        .padding(16)
+                    }
+                    .environment(\.dynamicTypeSize, min(typeSize, .accessibility2))
+                    .clipped()
+            }.margins(.all, 0).makeContentView()
+            content.isUserInteractionEnabled = false
+            content.accessibilityElementsHidden = true
+            content.accessibilityIdentifier = "library.albumCover"
+            banner = content
+            addSubview(content)
+            accessibilityLabel = "\(cover.name), \(cover.countLabel), \(value)"
+            // Withdraw an already rendered cover before the library regroups.
+            // The shared thumbnail view independently guards each async result.
+            let shown = Set(cover.tiles.filter { !$0.isPreviewHidden }.map(\.id))
+            visibility = vault.$items.dropFirst().sink { [weak self] next in
+                if !shown.allSatisfy({ id in
+                    next.contains { $0.id == id && $0.visible && !$0.isPreviewHidden }
+                }) { self?.clear() }
+            }
+        }
         setNeedsLayout()
     }
     func clear() {
+        visibility = nil
+        banner?.removeFromSuperview()
+        banner = nil
         title.text = nil
         count.text = nil
         accessibilityLabel = nil
@@ -641,10 +722,12 @@ private final class MonthHeader: UICollectionReusableView {
         count.isHidden = count.text == nil || title.intrinsicContentSize.width + countWidth + 12 > available
         let titleWidth = count.isHidden ? available : available - countWidth - 12
         let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
-        count.frame = CGRect(x: rtl ? inset : bounds.width - countWidth - inset, y: 0,
-                             width: max(0, countWidth), height: bounds.height)
-        title.frame = CGRect(x: rtl ? bounds.width - titleWidth - inset : inset, y: 0,
-                             width: titleWidth, height: bounds.height)
+        let top = max(0, bounds.height - monthHeight)
+        banner?.frame = CGRect(x: 0, y: 0, width: bounds.width, height: top)
+        count.frame = CGRect(x: rtl ? inset : bounds.width - countWidth - inset, y: top,
+                             width: max(0, countWidth), height: monthHeight)
+        title.frame = CGRect(x: rtl ? bounds.width - titleWidth - inset : inset, y: top,
+                             width: titleWidth, height: monthHeight)
     }
 }
 
@@ -688,10 +771,10 @@ final class MemoryCell: UICollectionViewCell {
         placeholder.tintColor = .tertiaryLabel
         placeholder.preferredSymbolConfiguration = .init(pointSize: 28, weight: .regular)
         duration.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(for: UIFont(descriptor: UIFont.systemFont(ofSize: 11, weight: .semibold).fontDescriptor.withDesign(.rounded)!, size: 11)); duration.adjustsFontForContentSizeCategory = true; duration.textColor = .white
+        duration.adjustsFontSizeToFitWidth = true; duration.minimumScaleFactor = 0.5
         duration.layer.shadowColor = UIColor.black.cgColor; duration.layer.shadowOpacity = 1; duration.layer.shadowRadius = 3; duration.layer.shadowOffset = .zero
         favorite.image = UIImage(systemName: "heart.fill"); favorite.tintColor = .white
         favorite.layer.shadowColor = UIColor.black.cgColor; favorite.layer.shadowOpacity = 1; favorite.layer.shadowRadius = 3
-        check.layer.cornerRadius = 13
         waiting.backgroundColor = .white; waiting.layer.cornerRadius = 3.5; waiting.isHidden = true
         transfer.color = .white; transfer.hidesWhenStopped = true
         protectionLock.image = UIImage(systemName: "lock.fill")
@@ -713,34 +796,50 @@ final class MemoryCell: UICollectionViewCell {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func layoutSubviews() {
         super.layoutSubviews(); photo.frame = contentView.bounds; cover.frame = contentView.bounds
-        let symbolSize = min(32, min(bounds.width, bounds.height) * 0.4)
-        placeholder.frame = CGRect(x: (bounds.width - symbolSize) / 2, y: (bounds.height - symbolSize) / 2,
-                                   width: symbolSize, height: symbolSize)
-        if fileCaption.text != nil {
-            // Leave space above for status marks and below for selection.
-            let available = bounds.height - 28 - 40
-            let line = ceil(fileCaption.font.lineHeight)
-            let lines = min(2, Int((available - symbolSize - 6) / line))
-            fileCaption.isHidden = lines < 1 || bounds.width < 70
-            if !fileCaption.isHidden {
-                let height = CGFloat(lines) * line
-                placeholder.frame.origin.y = floor(28 + (available - symbolSize - 6 - height) / 2)
-                fileCaption.numberOfLines = lines
-                fileCaption.frame = CGRect(x: 5, y: placeholder.frame.maxY + 6, width: bounds.width - 10, height: height)
-            }
-        }
-        let height = ceil(duration.font.lineHeight) + 8
-        duration.frame = CGRect(x: 6, y: max(0, bounds.height - height - 6), width: max(0, bounds.width - 12), height: height)
-        waiting.frame = CGRect(x: bounds.width - 14, y: 7, width: 7, height: 7)
-        transfer.frame = CGRect(x: bounds.width - 25, y: 5, width: 20, height: 20)
-        let crowded = bounds.width < 84
-        let badge: CGFloat = crowded ? 12 : 15
+        let crowded = bounds.width < 96
+        let badge: CGFloat = crowded ? 11 : 15
         let edge: CGFloat = crowded ? 4 : 6
+        // Keep status marks clear of the month grip, including while dragging.
+        let trailing: CGFloat = 12
+        waiting.frame = CGRect(x: bounds.width - trailing - 7, y: 7, width: 7, height: 7)
+        transfer.frame = CGRect(x: bounds.width - trailing - 20, y: 5, width: 20, height: 20)
         favorite.frame = CGRect(x: edge, y: 7, width: badge, height: badge)
         protectionLock.frame = CGRect(x: favorite.isHidden ? edge : favorite.frame.maxX + 2, y: 7, width: badge, height: badge)
-        let inset = transfer.isAnimating ? 26 : (waiting.isHidden ? edge : 17)
+        let inset = trailing + (transfer.isAnimating ? 22 : (waiting.isHidden ? 0 : 9))
         exclusionShield.frame = CGRect(x: bounds.width - inset - badge, y: 6, width: badge, height: badge)
-        check.frame = CGRect(x: bounds.width - 32, y: max(6, bounds.height - 36), width: 26, height: 26)
+        let checkSize: CGFloat = crowded ? 20 : 26
+        check.layer.cornerRadius = checkSize / 2
+        check.frame = CGRect(x: bounds.width - checkSize - edge, y: max(edge, bounds.height - checkSize - edge),
+                             width: checkSize, height: checkSize)
+        let end = check.isHidden ? bounds.width - trailing : check.frame.minX - 2
+        let height = ceil(duration.font.lineHeight) + 4
+        duration.frame = CGRect(x: edge, y: max(0, bounds.height - height - edge), width: max(0, end - edge), height: height)
+
+        var symbolSize = min(32, min(bounds.width, bounds.height) * 0.4)
+        var centerY = bounds.midY
+        if fileCaption.text != nil {
+            // Fit one or two complete lines between only the marks that are visible.
+            let marked = !favorite.isHidden || !protectionLock.isHidden || !exclusionShield.isHidden || !waiting.isHidden
+            let top: CGFloat = bounds.height >= 140 || transfer.isAnimating ? 28 : marked ? 10 + badge : edge
+            let bottom = bounds.height >= 140 ? 40 : check.isHidden ? edge : checkSize + edge + 4
+            let available = bounds.height - top - bottom
+            let line = ceil(fileCaption.font.lineHeight)
+            let lines = min(2, Int((available - 18 - 4) / line))
+            fileCaption.isHidden = lines < 1 || (!check.isHidden && bounds.width < 70)
+            if !fileCaption.isHidden {
+                let height = CGFloat(lines) * line
+                symbolSize = min(symbolSize, available - height - 4)
+                centerY = top + (available - height - 4) / 2
+                fileCaption.numberOfLines = lines
+                fileCaption.frame = CGRect(x: edge, y: centerY + symbolSize / 2 + 4,
+                                           width: bounds.width - 2 * edge, height: height)
+            } else if available > 0 {
+                symbolSize = min(symbolSize, available)
+                centerY = top + available / 2
+            }
+        }
+        placeholder.frame = CGRect(x: (bounds.width - symbolSize) / 2, y: centerY - symbolSize / 2,
+                                   width: symbolSize, height: symbolSize)
     }
     func configureTypography(_ size: DynamicTypeSize) {
         let font = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: UITraitCollection(preferredContentSizeCategory: size.nativeCategory))
@@ -881,6 +980,7 @@ final class MemoryCell: UICollectionViewCell {
         photo.alpha = selected ? 0.7 : 1
         accessibilityTraits = selected ? [.button, .selected] : [.button]
         accessibilityHint = selecting ? (selected ? "Double-tap to deselect." : "Double-tap to select.") : "Double-tap to open."
+        setNeedsLayout()
     }
     func clear() {
         visibility = nil

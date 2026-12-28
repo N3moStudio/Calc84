@@ -35,6 +35,15 @@ def boot(device):
     simctl('bootstatus', device, '-b')
 
 
+def set_simulator_appearance(device, mode):
+    # Ensure SpringBoard and the app both inherit the selected appearance.
+    # Use the same cold-start sequence for the paired designs and mode tests.
+    simctl('ui', device, 'appearance', mode)
+    simctl('shutdown', device)
+    boot(device)
+    time.sleep(5)
+
+
 def check_capture(data, state, display):
     """Make sure the exported file still matches the oriented XCTest window."""
     require(state in display and data[:16] == b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' and len(data) >= 24,
@@ -85,8 +94,8 @@ ROTATION_METHODS = {UI + '/' + UI + '/' + method for method in (
     'testCalculatorScientificFunctionsAndLandscape',
     'testReviewWideScientific')}
 ROTATION_SCREENS = [*DEVICE_SCREENS, 'scientific', 'scientific-wide', 'history']
-PALETTE = ['palette-' + name for name in
-           'bloom glacier alpine afterhours ion ember porcelain blueprint sand petal'.split()] + ['history']
+DISPLAY_MODES = ('system', 'light', 'dark')
+PALETTE = ['palette-' + mode for mode in DISPLAY_MODES] + ['history']
 
 # Split independent long journeys across jobs. Every test must still be discovered.
 PALETTE_TEST = UI + '/' + UI + '/testCompactPalettesAndSizing'
@@ -130,12 +139,12 @@ def device_choices():
 
 
 FILTER_SCREENS = ['filter-all', 'filter-photos']
-LIBRARY_FILTERS = ['library-all', 'library-sort', 'library-videos', 'library-added', 'library-details']
-GALLERY_SCREENS = ['gallery-bloom', 'gallery-afterhours', 'gallery-accessibility', 'gallery-month']
+LIBRARY_FILTERS = ['library-all', 'library-sort', 'library-videos', 'library-added', 'library-details', 'library-grid']
+GALLERY_SCREENS = ['gallery-light', 'gallery-dark', 'gallery-accessibility', 'gallery-month']
 HIDDEN_SCREENS = ['cover-controls', 'concealed', 'hidden-manager', 'consent']
-BACKUP_SCREENS = ['bloom-default', 'bloom-manual', 'bloom-end']
+BACKUP_SCREENS = ['backup-layout-default', 'backup-layout-manual', 'backup-layout-end']
 STUDIO_SCREENS = ['size-ultra', 'size-extra-compact', 'size-compact', 'size-small', 'size-standard',
-                  'size-large', 'size-largest', 'sand', 'alpine', 'petal']
+                  'size-large', 'size-largest'] + ['mode-' + mode for mode in DISPLAY_MODES]
 WALKS = {
     'testWalkthroughCalculatorThemeEditingAndReturn': ('walk-calculator', [
         'walk-calculator-settings', 'walk-calculator-theme', 'walk-calculator-result',
@@ -144,7 +153,8 @@ WALKS = {
     'testMediaWalkthrough': ('walk-media', [
         'walk-library', 'walk-selection', 'walk-album-editor', 'walk-albums', 'walk-album-options', 'walk-album-grid',
         'walk-search-empty', 'walk-search-results', 'walk-viewer',
-        'walk-new-album', 'walk-utilities', 'walk-collapsed', 'walk-album-choices']),
+        'walk-new-album', 'walk-utilities', 'walk-collapsed', 'walk-album-choices', 'walk-collections',
+        'walk-album-list', 'walk-add-albums', 'walk-folder', 'walk-album-cover', 'walk-add-snaps']),
     'testCloudLockSettings': ('cloud-lock', ['cloud-settings', 'cloud-manager', 'cloud-locked']),
     'testBulkProtectionWalkthrough': ('walk-protection', ['walk-protect', 'walk-protected']),
     'testSettingsSearchAndReturnWalkthrough': ('walk-settings', [
@@ -186,7 +196,7 @@ def capture_geometry(log):
     """Keep only approved XCTest window sizes, including the backup journeys."""
     approved = {*DIRECTORY_SCREENS, *FILTER_SCREENS, *LIBRARY_FILTERS, *HIDDEN_SCREENS, *WALK_SCREENS, *PALETTE,
                 *DEVICE_SCREENS, *STUDIO_SCREENS, *BACKUP_ROUTE_SCREENS, 'resume-backup', *PASSWORD_SCREENS,
-                'emergency', 'albums', 'search', 'scientific', 'scientific-wide',
+                'emergency', 'collections', 'search', 'scientific', 'scientific-wide',
                 'delete', 'protected', 'permanent', 'lock', 'icons', 'studio-accessibility'}
     display = {}
     for state, width, height, scale in re.findall(r'QA_SCREEN ([a-z-]+) (\d{2,4}) (\d{2,4}) ([123])\b', log):
@@ -279,6 +289,8 @@ class Review:
             command.extend(['-resultBundlePath', result])
             command.extend('-only-testing:' + m for m in sorted(methods))
         env = dict(os.environ)
+        if name in ('palette-light', 'palette-dark'):
+            env['TEST_RUNNER_CALC84_QA_APPEARANCE'] = name.removeprefix('palette-')
         if motion:
             env['TEST_RUNNER_CALC84_MOTION_QA'] = '1'
             env['TEST_RUNNER_CALC84_REVIEW_DEVICE'] = self.device
@@ -319,7 +331,7 @@ class Review:
         for measure in re.findall(r'QA_FILES line=\d{1,4} selected=(?:true|false) confirmations=[012] alert=(?:true|false)|'
                                   r'QA_ALBUM field=(?:true|false) hasText=(?:true|false) placeholder=(?:true|false)|'
                                   r'QA_DETAILS bar=\d{1,4} row=-?\d{1,4} ready=(?:true|false)|'
-                                  r'QA_TAB line=\d{1,4} arrived=(?:true|false) library=(?:true|false) albums=(?:true|false) search=(?:true|false)|'
+                                  r'QA_TAB line=\d{1,4} arrived=(?:true|false) library=(?:true|false) collections=(?:true|false) search=(?:true|false)|'
                                   r'QA_EXPORT verified=(?:true|false) check=(?:true|false) cancelled=(?:true|false) locked=(?:true|false)|'
                                   r'QA_BOUNDS line=\d{1,4} x=-?\d{1,4} y=-?\d{1,4} w=\d{1,4} h=\d{1,4}|'
                                   r'QA_TARGET line=\d{1,4} exists=(?:true|false) enabled=(?:true|false) hit=(?:true|false)|'
@@ -339,7 +351,7 @@ class Review:
                     method for method in methods if method.split('/', 1)[1] in observed)
             if not building and result.is_dir():
                 self.preserve_partial(name, result)
-            if name == 'calculator':
+            if name in ('calculator', 'palette-light', 'palette-dark'):
                 for issue in ('Multiple matching elements', 'No matches found', 'not hittable',
                               'Failed to synthesize event', 'matching elements found', 'Failed to find'):
                     if issue.lower() in log.lower():
@@ -426,7 +438,7 @@ class Review:
         elif name == 'testStudioIconSelectionAndRelaunch':
             approved = {'review-icons'}
         elif name == 'motion':
-            approved = {'review-albums', 'review-search'}
+            approved = {'review-collections', 'review-search'}
         elif name == 'components':
             approved = {'review-' + state for state in COMPONENTS + BACKUP_SCREENS}
         elif name in ('review-layout', 'independent'):
@@ -482,7 +494,7 @@ class Review:
         approved = {'review-' + key for key in allow}
         # Native layout tests draw only their own test window or a SwiftUI component.
         # The widget components are not system Lock Screen or Island screenshots.
-        display = None if name in ('bloom', 'components', 'gallery') else self.report.get('display', {}).get(result.stem, {})
+        display = None if name in ('backup-layout', 'components', 'gallery') else self.report.get('display', {}).get(result.stem, {})
         hashes = export_screens(folder, OUT / 'screens' / name, approved, display=display)
         require(set(hashes) == approved, 'Missing review pictures for ' + name)
         self.report.setdefault('extraScreens', {})[name] = hashes
@@ -493,10 +505,7 @@ class Review:
             name = variant + '-' + mode
             try:
                 with self.fresh():
-                    simctl('ui', self.device, 'appearance', mode)
-                    simctl('shutdown', self.device)
-                    boot(self.device)
-                    time.sleep(5)
+                    set_simulator_appearance(self.device, mode)
                     simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
                     methods = {REVIEW, REVIEW_WIDE}
                     # Run each method once. XCTest can still reach Details when
@@ -529,10 +538,10 @@ class Review:
         failed = []
         for mode in ('light', 'dark'):
             with self.fresh():
-                simctl('ui', self.device, 'appearance', mode)
+                set_simulator_appearance(self.device, mode)
                 name = 'palette-' + mode
                 try:
-                    result = self.xcode(name, {UI + '/' + UI + '/testCompactPalettesAndSizing'})
+                    result = self.xcode(name, {PALETTE_TEST})
                     self.record_extra(name, result, PALETTE)
                 except GROUP_ERRORS:
                     failed.append(name)
@@ -664,9 +673,9 @@ class Review:
         folder = self.path / 'navigation-raw'
         subprocess.run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', result,
                         '--output-path', folder], stdout=subprocess.DEVNULL, check=True)
-        hashes = export_screens(folder, OUT / 'screens/navigation', {'review-albums', 'review-search'},
+        hashes = export_screens(folder, OUT / 'screens/navigation', {'review-collections', 'review-search'},
                                 display=self.report.get('display', {}).get('motion', {}))
-        require('review-albums' in hashes, 'Missing Albums review')
+        require('review-collections' in hashes, 'Missing Collections review')
         self.report.setdefault('extraScreens', {})['navigation'] = hashes
 
     def media(self):
@@ -680,7 +689,7 @@ class Review:
                 '/MemoryGridTests/', '/ActivityPrivacyTests/', '/BackupUpdateGuidanceTests/',
                 '/BackupReviewLayoutTests/', '/CalculatorCopyTests/'))}
             result = self.xcode('independent', independent)
-            self.record_extra('bloom', result, BACKUP_SCREENS)
+            self.record_extra('backup-layout', result, BACKUP_SCREENS)
             raise
         methods = media_cases()
         require(HEAVY in methods, 'Missing high-bitrate fixture test')
@@ -705,7 +714,7 @@ class Review:
         review_layout = {m for m in methods if '/BackupReviewLayoutTests/' in m}
         try:
             layout = self.xcode('review-layout', review_layout)
-            self.record_extra('bloom', layout, BACKUP_SCREENS)
+            self.record_extra('backup-layout', layout, BACKUP_SCREENS)
         except GROUP_ERRORS:
             component_error = True
             print('Backup layout failed. Continuing independent media and recovery checks.', flush=True)
@@ -731,7 +740,7 @@ class Review:
         require(len(tests) == 5, 'Missing activity, backup or consent coverage')
         result = self.xcode('components', tests)
         self.record_extra('components', result, COMPONENTS)
-        self.record_extra('bloom', result, BACKUP_SCREENS)
+        self.record_extra('backup-layout', result, BACKUP_SCREENS)
         validate_components(self.report)
         verify_screens(OUT / 'screens', self.report)
 
@@ -965,7 +974,7 @@ class Review:
             failed.append('readout')
         try:
             result = self.xcode('review-layout', layout)
-            self.record_extra('bloom', result, BACKUP_SCREENS)
+            self.record_extra('backup-layout', result, BACKUP_SCREENS)
         except GROUP_ERRORS:
             failed.append('review-layout')
         require(not failed, 'Failed checks ' + ', '.join(failed))
@@ -996,7 +1005,7 @@ class Review:
         self.keypad(ui={REVIEW})
 
     def keypad(self, app=frozenset(), ui=frozenset(), errors=(), *, focused=False):
-        # One current-phone session plus an isolated theme and menu journey.
+        # One current-phone session plus an isolated display mode and menu journey.
         methods = {UI + '/' + UI + '/' + name for name in (
             'testCalculatorBasicAndScientificKeySizes',
             'testCalculatorAcceptsOffCenterAndRapidKeypadTaps',
@@ -1150,8 +1159,12 @@ def validate_candidate_phase(data, phase):
         require(set(data.get('extraScreens', {}).get('settings', {})) == {'review-' + s for s in DIRECTORY_SCREENS},
                 'Incomplete settings directory')
     if phase == 'appearance':
+        screens = data.get('extraScreens', {})
+        require(set(screens.get('studio', {})) == {'review-' + state for state in STUDIO_SCREENS},
+                'Incomplete interface size or display mode evidence')
         for mode in ('light', 'dark'):
-            require(set(data['extraScreens']['palette-' + mode]) == {'review-' + name for name in PALETTE}, 'Incomplete palette evidence')
+            require(set(screens.get('palette-' + mode, {})) == {'review-' + state for state in PALETTE},
+                    'Incomplete calculator display mode evidence for ' + mode)
 
 
 def verify_screens(folder, result):

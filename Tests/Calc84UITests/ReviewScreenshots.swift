@@ -3,11 +3,11 @@ import UIKit
 
 extension Calc84UITests {
     private func launchReviewCalculator() {
-        #if CALC84_REVIEW_B || CALC84_BASELINE
+        #if CALC84_BASELINE
         app.launchArguments += ["-arithen.theme.v1", "glacier"]
         #else
-        // The old opt-out must not override the user's current theme.
-        app.launchArguments += ["-arithen.theme.v1", "bloom", "-calculator.useThemeColors", "NO"]
+        // The old opt-out must not override the selected display mode.
+        app.launchArguments += ["-arithen.theme.v1", "system", "-calculator.useThemeColors", "NO"]
         #endif
         launchBasicPortrait()
         enter("128"); tap("Add"); tap("3"); tap("6"); tap("Equals")
@@ -38,7 +38,7 @@ extension Calc84UITests {
         startReviewLibrary()
         let tabs = app.tabBars.firstMatch
         let library = tabs.buttons["Library"]
-        let search = tabs.buttons["Search"]
+        let search = librarySearchTab
         let menu = app.buttons["library.filterMenu"].firstMatch
         let filterNames = ["All", "Photos", "Videos", "Favs", "Not in an Album"]
         let noVideos = app.staticTexts["No Videos"]
@@ -58,7 +58,7 @@ extension Calc84UITests {
             XCTAssertEqual(menu.label, "Filter and Sort", line: line)
             let frame = menu.frame
             if let menuFrame {
-                XCTAssertEqual(frame.midX, menuFrame.midX, accuracy: 1, line: line)
+                XCTAssertEqual(frame.minX, menuFrame.minX, accuracy: 1, line: line)
                 XCTAssertEqual(frame.midY, menuFrame.midY, accuracy: 1, line: line)
             } else { menuFrame = frame }
         }
@@ -93,6 +93,9 @@ extension Calc84UITests {
         XCTAssertEqual(entries.count, 0)
         let plus = app.buttons["Add to Library"].firstMatch
         XCTAssertTrue(plus.isHittable)
+        let select = app.buttons["library.select"].firstMatch
+        XCTAssertTrue(select.exists && !select.isEnabled)
+        XCTAssertFalse(app.buttons["collections.settings"].exists)
         XCTAssertEqual(plus.frame.width, 44, accuracy: 1)
         XCTAssertEqual(plus.frame.height, 44, accuracy: 1)
         XCTAssertFalse(app.buttons["library.hidden"].exists)
@@ -108,6 +111,7 @@ extension Calc84UITests {
         XCTAssertFalse(app.buttons["backup.reminder.open"].exists)
         selected()
         checkPhoto()
+        XCTAssertTrue(select.isHittable && select.isEnabled)
         let originalLabel = photo.label
         try recordReview("review-library-added")
 
@@ -172,6 +176,20 @@ extension Calc84UITests {
         XCTAssertEqual(field.value as? String, query)
         checkPhoto()
         XCTAssertEqual(photo.label, originalLabel)
+        let searchMenu = app.buttons["search.filterMenu"].firstMatch
+        XCTAssertTrue(searchMenu.isHittable)
+        searchMenu.tap()
+        let videos = option("Videos")
+        XCTAssertTrue(videos.waitForExistence(timeout: 5))
+        videos.tap()
+        let widen = option("Search All Snaps")
+        XCTAssertTrue(widen.waitForExistence(timeout: 8))
+        XCTAssertTrue(photo.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, query)
+        widen.tap()
+        checkPhoto()
+        XCTAssertEqual(field.value as? String, query)
+        XCTAssertEqual(photo.label, originalLabel)
         library.tap()
         selected("Photos")
         checkPhoto()
@@ -203,10 +221,7 @@ extension Calc84UITests {
         choose("Date Captured")
         selected()
         for newestFirst in [false, true] {
-            menu.tap()
-            XCTAssertTrue(newest.waitForExistence(timeout: 5))
-            newest.tap()
-            XCTAssertTrue(newest.waitForNonExistence(timeout: 5))
+            choose(newestFirst ? "Newest First" : "Oldest First")
             selected(newest: newestFirst)
         }
         checkPhoto()
@@ -239,13 +254,25 @@ extension Calc84UITests {
         selected()
         XCTAssertTrue(photo.label == originalLabel)
 
-        // Two rows in landscape make the real handle scrollable without a
-        // test-only entry path or modifying the library outside the app.
-        for total in 2...4 {
+        // Fill one five-column row and wrap to a second row. The real month
+        // scrubber only appears when the content scrolls in landscape.
+        for total in 2...6 {
             try importSeededPhoto()
             tap("Keep Originals")
             XCTAssertTrue(app.buttons["\(total) Snaps"].waitForExistence(timeout: 10))
         }
+        XCTAssertTrue(entries.element(boundBy: 5).waitForExistence(timeout: 10))
+        let frames = entries.allElementsBoundByIndex.map(\.frame).sorted {
+            $0.minY == $1.minY ? $0.minX < $1.minX : $0.minY < $1.minY
+        }
+        guard frames.count == 6 else { return XCTFail("Expected six synthetic photos in Library") }
+        for offset in 1..<5 {
+            XCTAssertEqual(frames[offset].minY, frames[0].minY, accuracy: 1)
+            XCTAssertGreaterThanOrEqual(frames[offset].minX, frames[offset - 1].maxX - 0.5)
+        }
+        XCTAssertEqual(frames[5].minX, frames[0].minX, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(frames[5].minY, frames[0].maxY - 0.5)
+        try recordReview("review-library-grid")
         defer { XCUIDevice.shared.orientation = .portrait }
         XCUIDevice.shared.orientation = .landscapeLeft
         let handle = app.descendants(matching: .any).matching(identifier: "library.monthScrubber").firstMatch
@@ -285,7 +312,11 @@ extension Calc84UITests {
         XCTAssertFalse(reminder.exists || snooze.exists)
         #endif
         try recordReview("review-empty")
+        #if CALC84_BASELINE
         tap("Settings")
+        #else
+        openLibrarySettings()
+        #endif
         XCTAssertTrue(app.buttons.matching(NSPredicate(format:"label BEGINSWITH %@", "Backups")).firstMatch.waitForExistence(timeout: 12))
         try recordReview("review-settings")
         #if CALC84_BASELINE
@@ -311,7 +342,12 @@ extension Calc84UITests {
         XCTAssertTrue(app.buttons["Choose Backup File"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["Sharing from Files is also available."].exists)
         try recordReview("review-verify")
-        back(); back(); tap("Done")
+        back(); back()
+        #if CALC84_BASELINE
+        tap("Done")
+        #else
+        closeLibrarySettings()
+        #endif
         tap("Add to Library"); tap("Import from Files")
         XCTAssertTrue(app.buttons["Choose Files"].waitForExistence(timeout: 10))
         try recordReview("review-import")
@@ -334,6 +370,7 @@ extension Calc84UITests {
         #if !CALC84_BASELINE
         XCTAssertTrue(reminder.waitForNonExistence(timeout: 5))
         XCTAssertFalse(snooze.exists)
+        XCTAssertFalse(app.buttons["library.filterMenu"].exists)
         #endif
         try recordReview("review-selection")
         tap("Cancel")
@@ -364,11 +401,18 @@ extension Calc84UITests {
         try recordReview("review-details")
         let editor = app.buttons["media.editMetadata"].firstMatch
         revealDetailsControl(editor)
+        #if !CALC84_BASELINE
+        let dateSummary = try XCTUnwrap(editor.value as? String)
+        XCTAssertTrue(dateSummary.contains("Date taken") && dateSummary.contains("Imported"))
+        #endif
         editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.navigationBars["Date & Location"].waitForExistence(timeout: 10))
         #if !CALC84_BASELINE
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Seconds'")).firstMatch.exists)
         XCTAssertFalse(app.switches["Store a location"].exists)
+        let importedDate = app.descendants(matching: .any).matching(identifier: "metadata.imported").firstMatch
+        XCTAssertTrue(importedDate.waitForExistence(timeout: 5))
+        XCTAssertFalse(importedDate.elementType == .datePicker)
         #endif
         try recordReview("review-metadata")
     }
@@ -398,17 +442,20 @@ extension Calc84UITests {
 extension Calc84UITests {
     /// The same test is compiled against the unchanged comparison app.
     func testCompactPalettesAndSizing() throws {
-        let themes = ["bloom", "glacier", "alpine", "afterhours", "ion", "ember", "porcelain", "blueprint", "sand", "petal"]
+        let modes = ["system", "light", "dark"]
         let keys = ["Delete last character", "Clear all", "Percent", "Divide",
                     "7", "8", "9", "Multiply", "4", "5", "6", "Subtract",
                     "1", "2", "3", "Add", "Change sign", "0", ".", "Equals"]
         var reference: [CGRect]?
-        for (index, theme) in themes.enumerated() {
-            app.launchArguments = ["-arithen.theme.v1", theme, "-personal.studio.interfaceSize.v1", String(index % 7 - 2)]
+        // The harness repeats this journey under both system appearances.
+        // Exercise each mode and all seven size steps without duplicate captures.
+        for (index, size) in (-2...4).enumerated() {
+            let mode = modes[index % modes.count]
+            app.launchArguments = ["-arithen.theme.v1", mode, "-personal.studio.interfaceSize.v1", String(size)]
             if index == 0 {
                 launchBasicPortrait()
             } else {
-                // Changing theme or size must retain the explicitly selected Basic keypad.
+                // Changing display mode or size must retain the explicitly selected Basic keypad.
                 app.launch()
                 XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 15))
                 XCTAssertFalse(app.buttons["sin"].exists)
@@ -438,7 +485,21 @@ extension Calc84UITests {
             #endif
             if let reference { XCTAssertEqual(reference, frames) }
             else { reference = frames }
-            try captureCalculator("palette-" + theme)
+            if index < modes.count {
+                try captureCalculator("palette-" + mode)
+                #if !CALC84_COMPARISON && !CALC84_BASELINE
+                // Check the actual canvas between the toolbar and the Basic
+                // readout. A selected button alone cannot prove the override.
+                let system = ProcessInfo.processInfo.environment["CALC84_QA_APPEARANCE"]
+                if let expected = mode == "system" ? system : mode {
+                    let frame = app.frame
+                    let sample = CGPoint(x: frame.midX, y: frame.minY + frame.height * 0.22)
+                    let pixels = try calculatorPixels(at: sample)
+                    XCTAssertTrue(pixels.allSatisfy { expected == "dark" ? $0 < 16 : $0 > 224 },
+                                  "Unexpected calculator canvas for " + mode)
+                }
+                #endif
+            }
             if index == 0 {
                 tap("History")
                 XCTAssertTrue(app.buttons["history.equation"].firstMatch.waitForExistence(timeout: 6))

@@ -88,7 +88,7 @@ def main():
             assert prompt.encode() in binary, 'Missing expected recovery/viewer UI: '+prompt
         for prompt in ('Importing Backup',):
             assert prompt.encode() in binary, 'Missing expected motion/progress UI: '+prompt
-        for prompt in ('Reset Appearance', 'Import from Files'):
+        for prompt in ('Reset to Standard', 'Import from Files'):
             assert prompt.encode() in binary, 'Missing expected appearance UI: '+prompt
         for prompt in ('Your backup copies', 'No recovery check recorded for this backup',
                        'Index New Photos'):

@@ -41,11 +41,12 @@ final class PrivacyDelegate: NSObject, UIApplicationDelegate {
             let window = UIWindow(windowScene: scene)
             window.windowLevel = .alert + 10
             let controller = UIViewController()
-            controller.view.backgroundColor = .systemBackground
+            let theme = Calc84Palette.theme
+            controller.view.backgroundColor = Calc84Palette.ui(.canvas, theme: theme)
             let label = UILabel()
             label.text = "0"
             label.font = .monospacedDigitSystemFont(ofSize: 56, weight: .regular)
-            label.textColor = .label
+            label.textColor = Calc84Palette.ui(.text, theme: theme)
             label.translatesAutoresizingMaskIntoConstraints = false
             controller.view.addSubview(label)
             NSLayoutConstraint.activate([

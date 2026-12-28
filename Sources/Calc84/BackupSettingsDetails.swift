@@ -15,6 +15,22 @@ enum BackupUpdateStep: Equatable {
         let records = try? JSONDecoder().decode([RecoveryCheck].self, from: evidence)
         self = records?.contains(where: { $0.matchesFiles(digest: digest) }) == true ? .checked : .check
     }
+
+    var title: String {
+        switch self {
+        case .create: "Files backup needed"
+        case .check: "File saved"
+        case .checked: "Recovery checked"
+        }
+    }
+
+    var guidance: String {
+        switch self {
+        case .create: "Before updating, save a full copy outside Calc84 and check that it opens."
+        case .check: "Before updating, check that this file opens with its key or password."
+        case .checked: "This backup opened successfully. Keep the file and its key or password separate."
+        }
+    }
 }
 
 struct BackupUpdateGuidance: View {
@@ -25,15 +41,17 @@ struct BackupUpdateGuidance: View {
 
     var body: some View {
         if vault.unlocked {
-            let current = !changed && vault.cloud.backupHealth(for: vault).currentFilesCopy
-            switch BackupUpdateStep(currentFilesCopy: current, digest: digest, evidence: evidence) {
-            case .create:
-                Text("**Before updating**, save a backup outside Calc84. Use Check a Backup to make sure you can open it.")
-            case .check:
-                Text("**Before updating**, check the saved file with its key or password.")
-            case .checked:
-                Text("Your latest backup passed. Keep the file and its key or password in separate places.")
+            // Files evidence belongs to the library. No per-item coverage scan is needed here.
+            let current = !changed && vault.cloud.backupHealth(for: vault, items: []).currentFilesCopy
+            let step = BackupUpdateStep(currentFilesCopy: current, digest: digest, evidence: evidence)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(step.title).font(.headline)
+                Text(step.guidance).font(.subheadline).fixedSize(horizontal: false, vertical: true)
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(step.title)
+            .accessibilityValue(step.guidance)
+            .accessibilityIdentifier("backup.guidance")
         }
     }
 }
@@ -175,19 +193,6 @@ struct BackupStatusSettingsView: View {
             BackupActivitySection()
             BackupCoverageView()
         }.navigationTitle("Backup Status").navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-struct BackupRemindersSettingsView: View {
-    @AppStorage("privateBackupReminders") private var reminders = true
-    var body: some View {
-        ThemedForm {
-            Section {
-                Toggle("Private Backup Reminders", isOn: $reminders)
-            } footer: {
-                Text("Reminders appear only inside your unlocked library.")
-            }
-        }.navigationTitle("Backup Reminders").navigationBarTitleDisplayMode(.inline)
     }
 }
 

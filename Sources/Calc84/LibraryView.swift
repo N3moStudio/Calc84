@@ -50,8 +50,10 @@ struct LibraryView: View {
         if #available(iOS 18.0, *) {
             TabView(selection: selected) {
                 Tab("Library", systemImage: LibraryTab.library.symbol, value: LibraryTab.library) { pane(.library) }
-                Tab("Albums", systemImage: LibraryTab.albums.symbol, value: LibraryTab.albums) { pane(.albums) }
-                Tab("Search", systemImage: LibraryTab.search.symbol, value: LibraryTab.search) { pane(.search) }
+                Tab("Collections", systemImage: LibraryTab.albums.symbol, value: LibraryTab.albums) { pane(.albums) }
+                Tab(value: LibraryTab.search, role: .search) { pane(.search) } label: {
+                    Label("Search", systemImage: LibraryTab.search.symbol)
+                }
             }
         } else {
             TabView(selection: selected) {
@@ -77,8 +79,8 @@ struct LibraryView: View {
 private extension LibraryTab {
     var symbol: String {
         switch self {
-        case .library: "photo.on.rectangle"
-        case .albums: "rectangle.stack"
+        case .library: "photo.on.rectangle.fill"
+        case .albums: "rectangle.stack.fill"
         case .search: "magnifyingglass"
         }
     }
@@ -142,6 +144,12 @@ private struct LibraryPane: View {
     @State private var deletion: LibraryDeletion?
     @State private var protection: ProtectionRequest?
     @State private var albumSheet = false
+    @State private var customizingAlbum = false
+    @State private var albumCreation: AlbumCreation?
+    @State private var addingToAlbum = false
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.scenePhase) private var scenePhase
     @State private var exportSelection: LibraryExportSelection?
     private var showingAlbums: Bool { pageTab == .albums }
     private var visible: [VaultItem] { content.visible }
@@ -183,6 +191,9 @@ private struct LibraryPane: View {
                         .toolbar(.visible, for: .navigationBar)
                         .toolbar(selecting ? .hidden : .visible, for: .tabBar)
                         .toolbar {
+                            if route.hasPrefix("album:"), !selecting && !textSize.isAccessibilitySize {
+                                ToolbarItem(placement: .topBarLeading) { sortMenu }
+                            }
                             ToolbarItemGroup(placement: .topBarTrailing) {
                                 if selecting {
                                     protectSelection
@@ -190,7 +201,17 @@ private struct LibraryPane: View {
                                 }
                                 else {
                                     Button("Lock", systemImage: "lock.fill") { vault.lock(); close() }
-                                    Button("Settings", systemImage: "gearshape") { settings = true }
+                                    if route.hasPrefix("album:") {
+                                        Button("Add Snaps", systemImage: "plus") { addingToAlbum = true }
+                                            .accessibilityIdentifier("album.addSnaps").disabled(vault.busy)
+                                        Button("Customize \(albumTitle(route))", systemImage: "gearshape") {
+                                            customizingAlbum = true
+                                        }
+                                        .accessibilityIdentifier("album.customize")
+                                        if !textSize.isAccessibilitySize { selectButton }
+                                    } else {
+                                        Button("Settings", systemImage: "gearshape") { settings = true }
+                                    }
                                 }
                             }
                         }
@@ -231,6 +252,19 @@ private struct LibraryPane: View {
             SelectionProtectionSheet(request: request)
         }
         .sheet(isPresented: $albumSheet) { albumEditor }
+        .sheet(isPresented: $addingToAlbum) {
+            if showingAlbums, filter.hasPrefix("album:") {
+                NavigationStack { AlbumSnapPicker(name: albumTitle(filter), generation: session) }
+            }
+        }
+        .sheet(isPresented: $customizingAlbum) {
+            if showingAlbums, filter.hasPrefix("album:") {
+                let name = albumTitle(filter)
+                NavigationStack {
+                    AlbumCustomizationView(name: name, preference: vault.albumPreferences[name] ?? .init())
+                }
+            }
+        }
         .sheet(isPresented: $files) {
             NavigationStack { SharedFilesImportView(onViewLibrary: viewLibraryAfterImport($files)) }
         }
@@ -250,6 +284,7 @@ private struct LibraryPane: View {
             selection = content.visibleSelection(selection)
         }
         .onChange(of: selection) { _, value in if value.isEmpty { selecting = false } }
+        .onChange(of: selecting) { _, active in if active { searchFocused = false } }
         .onChange(of: search) { _, _ in
             selection = []
             content.cancelPendingSearch()
@@ -305,15 +340,17 @@ private struct LibraryPane: View {
     }
     private func screen(albumDetail: Bool) -> some View {
         VStack(spacing: 0) {
-            if !albumDetail { header }
+            if !albumDetail && !(showingAlbums && navigation.allAlbums) { header }
             if pageTab == .library && !selecting {
                 BackupReminderView { backupCenter = true }
             }
             if shared.entry != nil || shared.working || shared.error != nil { receivedBackup }
             if sharedFiles.hasPending { receivedFiles }
-            if searching { searchField }
-            if !showingAlbums || albumDetail { filters }
-            if albumDetail, let smart = LibrarySmartAlbum(route: filter), !visible.isEmpty {
+            if !selecting {
+                if searching { searchField }
+                if albumDetail && (!filter.hasPrefix("album:") || textSize.isAccessibilitySize) { filters }
+            }
+            if albumDetail, !selecting, let smart = LibrarySmartAlbum(route: filter), !visible.isEmpty {
                 Text(smart.detail).font(.footnote).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 15).padding(.vertical, 6)
             }
@@ -343,16 +380,20 @@ private struct LibraryPane: View {
                 Button("Retry \(vault.failedImportCount) Unimported Items") { vault.retryImports() }.frame(minHeight: 44)
             }
             if showingAlbums && !albumDetail {
-                AlbumLibraryView(items: content.albumItems, engine: vault.engine, smartCounts: content.smartCounts) { value in
+                AlbumLibraryView(items: content.albumItems, engine: vault.engine, smartCounts: content.smartCounts,
+                                 allAlbums: $navigation.allAlbums, creation: $albumCreation,
+                                 lock: { vault.lock(); close() }) { value in
                     navigation.openAlbum(value); selection = []
                 }
             } else {
-                MemoryGrid(sections: sections, engine: vault.engine, columns: textSize.isAccessibilitySize ? 2 : 3,
-                    style: .clearGlass, grouping: "Snaps", selection: selection, selecting: selecting,
+                MemoryGrid(sections: sections, engine: vault.engine, columns: textSize.isAccessibilitySize ? 2 : (pageTab == .library ? 5 : 3),
+                    style: .photoLibrary, grouping: "Snaps", selection: selection, selecting: selecting,
                     busy: vault.busy, setSelection: { selection = $0; selecting = !$0.isEmpty },
                     identity: filter + "|" + search + "|" + dateSource + "|" + String(newestFirst), open: open, action: itemAction,
                     viewerVault: vault, documentSession: pageTab == .library ? session : nil,
-                    contentRevision: content.revision, beginSelection: { item in selection = [item.id]; selecting = true }, theme: theme, indicators: cloud.indicators(for: vault.cloudPreferences))
+                    contentRevision: content.revision, beginSelection: { item in selection = [item.id]; selecting = true }, theme: theme,
+                    indicators: cloud.indicators(for: vault.cloudPreferences),
+                    albumCover: albumDetail ? albumCover : nil)
                     .opacity(visible.isEmpty ? 0 : 1)
                     .overlay {
                         // Keep the presentation owner alive if unfavoriting the
@@ -366,6 +407,14 @@ private struct LibraryPane: View {
             }
         }
         .background(Calc84Palette.color(.canvas, theme: theme))
+    }
+    private var albumCover: GridAlbumCover? {
+        guard filter.hasPrefix("album:"), !visible.isEmpty else { return nil }
+        let name = albumTitle(filter)
+        // The navigation destination can arrive one update before the filtered data.
+        guard visible.first?.albumNames.contains(name) == true else { return nil }
+        let preference = vault.albumPreferences[name] ?? .init()
+        return GridAlbumCover(name: name, count: visible.count, tiles: preference.coverItems(in: visible, album: name))
     }
     private var searchField: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -390,11 +439,18 @@ private struct LibraryPane: View {
                     }
                     .accessibilityLabel("Clear Search Query")
                 }
+                sortMenu
             }
             .frame(minHeight: 44)
             .padding(.leading, 14)
-            .padding(.trailing, search.isEmpty ? 14 : 0)
-            .background(Calc84Palette.color(.surface, theme: theme), in: RoundedRectangle(cornerRadius: 12))
+            .background(Calc84Palette.color(.surface, theme: theme), in: Capsule())
+            if searchFilter != "All" || !search.isEmpty {
+                HStack {
+                    Text(filterTitle).font(.headline)
+                    Spacer()
+                    snapCount
+                }
+            }
             if textSize.isAccessibilitySize {
                 Text(searchScope)
                     .font(.caption)
@@ -416,6 +472,7 @@ private struct LibraryPane: View {
         } description: {
             Text(vault.pendingBackup != nil && search.isEmpty && ["All", "Photos", "Videos"].contains(filter)
                 ? "Save or cancel the backup before adding more items."
+                : !search.isEmpty && filter != "All" ? "Try the same words without the filter."
                 : !search.isEmpty ? (photoIndexingEnabled ? "Try a different name, album, tag or word inside an indexed photo." : "Try a different name, album or tag. Turn on Photo Indexing to search words in photos.")
                 : filter == "Recently Deleted" ? "Deleted items stay here until you remove them permanently."
                 : filter == "Favorites" ? "Open a snap and use its options menu to add it to Favs."
@@ -427,8 +484,14 @@ private struct LibraryPane: View {
         } actions: {
             if !search.isEmpty {
                 VStack(spacing: 8) {
-                    Button("Clear Search", systemImage: "xmark.circle", action: clearSearch)
-                        .buttonStyle(.bordered).controlSize(.large).buttonBorderShape(.capsule)
+                    if filter != "All" {
+                        Button("Search All Snaps", systemImage: "magnifyingglass", action: resetFilter)
+                            .buttonStyle(.bordered).controlSize(.large).buttonBorderShape(.capsule)
+                            .accessibilityHint("Keeps your search and removes the filter.")
+                    } else {
+                        Button("Clear Search", systemImage: "xmark.circle", action: clearSearch)
+                            .buttonStyle(.bordered).controlSize(.large).buttonBorderShape(.capsule)
+                    }
                     if !photoIndexingEnabled {
                         Button("Photo Indexing") { showingPhotoIndexing = true }
                             .frame(minHeight: 44)
@@ -452,7 +515,10 @@ private struct LibraryPane: View {
         }
     }
     private var emptyTitle: String {
-        if !search.isEmpty { return filteringUnfiledSnaps ? "No Unfiled Matches" : "No Matches" }
+        if !search.isEmpty {
+            if filteringUnfiledSnaps { return "No Unfiled Matches" }
+            return filter == "All" ? "No Matches" : "No Matches in \(filterTitle)"
+        }
         if let smart = LibrarySmartAlbum(route: filter) {
             return smart == .anniversary ? "No Memories Today" : smart == .unprotected ? "No Unprotected Items" : "No \(smart.title)"
         }
@@ -466,23 +532,44 @@ private struct LibraryPane: View {
         }
     }
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Button { vault.lock(); close() } label: {
-                    librarySymbol("lock.fill")
-                }.accessibilityLabel("Lock & Return to Calculator")
-                    .modifier(Calc84Glass(tint: glassTint, shape: Circle()))
-                if !textSize.isAccessibilitySize { headerTitle }
-                Spacer(minLength: 0)
-                if selecting {
-                    protectSelection
-                    Button("Cancel") { selection = []; selecting = false }
-                        .font(.body.weight(.semibold)).fixedSize(horizontal: true, vertical: false).frame(minHeight: 44)
-                } else { headerActions }
+        ViewThatFits(in: .horizontal) {
+            if !textSize.isAccessibilitySize {
+                HStack(spacing: 8) {
+                    headerTitle
+                        .frame(minWidth: pageTab == .library ? 124 : nil, alignment: .leading)
+                    Spacer(minLength: 0)
+                    headerButtons
+                }
             }
-            // Give large text its own row instead of shrinking it beside the controls.
-            if textSize.isAccessibilitySize { headerTitle.padding(.horizontal, 2) }
-        }.padding(.horizontal, 14).padding(.vertical, Calc84Layout.headerInset)
+            VStack(alignment: .leading, spacing: 6) {
+                headerTitle
+                HStack(spacing: 8) {
+                    headerButtons
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            if pageTab == .library && !opaque && contrast != .increased && scenePhase == .active,
+               !visible.isEmpty && vault.unlocked && vault.generation == session {
+                LibraryGlassBackdrop(items: Array(visible.prefix(5)), engine: vault.engine, theme: theme)
+                    .ignoresSafeArea(edges: .top)
+            }
+        }
+    }
+    @ViewBuilder private var headerButtons: some View {
+        Button { vault.lock(); close() } label: { librarySymbol("lock.fill") }
+            .accessibilityLabel("Lock & Return to Calculator")
+            .modifier(Calc84Glass(tint: glassTint, shape: Circle()))
+        if selecting {
+            protectSelection
+            Button("Cancel") { selection = []; selecting = false }
+                .font(.body.weight(.semibold)).frame(minHeight: 44)
+        } else {
+            headerActions
+        }
     }
     private func librarySymbol(_ symbol: String) -> some View {
         Image(systemName: symbol).font(.title3.weight(.semibold))
@@ -508,28 +595,51 @@ private struct LibraryPane: View {
         }
     }
     @ViewBuilder private var headerActions: some View {
-        let add = Button { adding = true } label: {
-            librarySymbol("plus")
+        switch pageTab {
+        case .library:
+            Button { adding = true } label: { librarySymbol("plus") }
+                .accessibilityLabel("Add to Library").disabled(vault.busy)
+                .modifier(Calc84Glass(tint: glassTint, shape: Circle()))
+            sortMenu
+            selectButton
+        case .albums:
+            Menu {
+                Button("New Album", systemImage: "rectangle.stack.badge.plus") { albumCreation = .album }
+                Button("New Folder", systemImage: "folder.badge.plus") { albumCreation = .folder }
+            } label: { librarySymbol("plus") }
+                .accessibilityLabel("Create Album or Folder").accessibilityIdentifier("collections.add")
+                .disabled(vault.busy)
+                .modifier(Calc84Glass(tint: glassTint, shape: Circle()))
+            Button { settings = true } label: { librarySymbol("gearshape") }
+                .accessibilityLabel("Settings").accessibilityIdentifier("collections.settings")
+                .modifier(Calc84Glass(tint: glassTint, shape: Circle()))
+        case .search:
+            Button("Done") {
+                searchFocused = false
+                navigation.finishSearch()
+            }
+            .font(.body.weight(.semibold)).padding(.horizontal, 16).frame(minHeight: 44)
+            .modifier(Calc84Glass(tint: glassTint, shape: Capsule()))
         }
-        .accessibilityLabel("Add to Library").disabled(vault.busy)
-        let settingsButton = Button { settings = true } label: { librarySymbol("gearshape") }
-            .accessibilityLabel("Settings")
-        #if targetEnvironment(simulator) && CALC84_REVIEW_B
-        HStack(spacing: 0) {
-            add
-            Divider().frame(height: 20).accessibilityHidden(true)
-            settingsButton
-        }.modifier(Calc84Glass(tint: glassTint, shape: Capsule(), interactive: false))
-        #else
-        add.foregroundStyle(Calc84Palette.color(.onAccent, theme: theme))
-            .background(Calc84Palette.color(.accent, theme: theme).opacity(vault.busy ? 0.45 : 1), in: Circle())
-        settingsButton.modifier(Calc84Glass(tint: glassTint, shape: Circle()))
-        #endif
+    }
+    private var selectButton: some View {
+        Button { selection = []; selecting = true } label: {
+            Text("Select").font(.body.weight(.semibold)).fixedSize()
+                .padding(.horizontal, 14).frame(minHeight: 44)
+        }
+        .accessibilityIdentifier("library.select")
+        .disabled(vault.busy || visible.isEmpty)
+        .modifier(Calc84Glass(tint: glassTint, shape: Capsule()))
     }
     private var headerTitle: some View {
-        Text(selecting ? "\(selection.count.formatted()) \(selection.count == 1 ? "Snap Selected" : "Snaps Selected")" : showingAlbums ? "Albums" : searching ? "Search" : "Library")
-            .font(Calc84Layout.headerFont).monospacedDigit()
-            .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 0) {
+            Text(selecting ? "\(selection.count.formatted()) \(selection.count == 1 ? "Snap Selected" : "Snaps Selected")" : pageTab.rawValue)
+                .font(selecting ? .title3.bold() : .largeTitle.bold())
+                .monospacedDigit().fixedSize(horizontal: !textSize.isAccessibilitySize, vertical: true).accessibilityAddTraits(.isHeader)
+            if !selecting && pageTab == .library {
+                snapCount
+            }
+        }
     }
     private func resumeBackup(requestID: UUID) -> some View {
         Button {
@@ -601,9 +711,10 @@ private struct LibraryPane: View {
     }
     private var filters: some View {
         HStack(spacing: 8) {
-            snapCount
+            if !filter.hasPrefix("album:") || visible.isEmpty { snapCount }
             Spacer(minLength: 0)
             sortMenu
+            selectButton
         }
         .padding(.horizontal, 16).padding(.bottom, 8)
     }
@@ -611,14 +722,13 @@ private struct LibraryPane: View {
         let source = LibraryDateSource(rawValue: dateSource) ?? .captured
         let order = newestFirst ? "newest first" : "oldest first"
         let summary = "\(source.title), \(order)"
-        let filtered = !showingAlbums && filter != "All"
         return Menu {
             sortAndFilterOptions
         } label: {
             librarySymbol(showingAlbums ? "arrow.up.arrow.down" : "line.3.horizontal.decrease")
-                .foregroundStyle(Calc84Palette.color(filtered ? .accent : .text, theme: theme))
-                .modifier(Calc84Glass(tint: glassTint, shape: Circle()))
+                .foregroundStyle(Calc84Palette.color(.text, theme: theme))
         }
+        .modifier(Calc84Glass(tint: glassTint, shape: Circle()))
         .menuOrder(.fixed)
         .accessibilityIdentifier(showingAlbums ? "albums.sortMenu" : searching ? "search.filterMenu" : "library.filterMenu")
         .accessibilityLabel(showingAlbums ? "Sort Snaps" : "Filter and Sort")
@@ -640,7 +750,11 @@ private struct LibraryPane: View {
         Picker("Sort by", selection: $dateSource) {
             ForEach(LibraryDateSource.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
         }
-        Toggle("Newest First", isOn: $newestFirst)
+        Divider()
+        Picker("Order", selection: $newestFirst) {
+            Text("Newest First").tag(true)
+            Text("Oldest First").tag(false)
+        }
     }
     @ViewBuilder private var snapCount: some View {
         let count = "\(visible.count.formatted()) \(visible.count == 1 ? "Snap" : "Snaps")"
@@ -649,19 +763,16 @@ private struct LibraryPane: View {
             label.frame(minHeight: 44)
         } else {
             Button(action: resetFilter) {
-                HStack(spacing: 8) {
-                    label
-                    if filter != "All" {
-                        Text(filterTitle)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Calc84Palette.color(.accent, theme: theme))
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                            .font(.subheadline)
+                HStack(spacing: 4) {
+                    if !searching && filter != "All" {
+                        Text(filterTitle).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        Text("·")
                     }
+                    label
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
+                .lineLimit(1).minimumScaleFactor(0.82)
+                .frame(minWidth: 44, minHeight: 28, alignment: .leading)
+                .contentShape(Rectangle().inset(by: -8))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(count)
@@ -787,6 +898,29 @@ private struct LibraryPane: View {
         }
     }
 }
+/// Use the same covered-thumbnail component as the album browser. A hidden
+/// snap contributes no pixels, even behind translucent navigation controls.
+private struct LibraryGlassBackdrop: View {
+    let items: [VaultItem]
+    let engine: VaultEngine
+    let theme: Calc84Theme
+
+    var body: some View {
+        let base = Calc84Palette.color(.canvas, theme: theme)
+        HStack(spacing: 2) {
+            ForEach(items) { item in
+                if item.isPreviewHidden { base }
+                else { LibraryThumbnail(item: item, engine: engine) }
+            }
+        }
+        .blur(radius: 20, opaque: false)
+        .background(base)
+        .overlay(LinearGradient(colors: [base.opacity(0.6), base.opacity(0.48), base],
+                                startPoint: .top, endPoint: .bottom))
+        .clipped().accessibilityHidden(true).allowsHitTesting(false)
+    }
+}
+
 private struct AdaptiveLibraryBar: ViewModifier {
     @Environment(\.dynamicTypeSize) private var textSize
     func body(content: Content) -> some View {

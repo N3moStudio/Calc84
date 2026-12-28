@@ -58,7 +58,7 @@ enum CopyReviewLabel {
     }
 }
 
-private struct ExactCopiesView: View {
+struct ExactCopiesView: View {
     @EnvironmentObject private var vault: VaultModel
     @State private var review: DuplicateReview?
     @State private var request: UUID? = UUID()

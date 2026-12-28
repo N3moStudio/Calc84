@@ -106,13 +106,56 @@ class ReviewTests(unittest.TestCase):
             print(target, len(methods), 'methods', len({s.split('/')[1] for s in methods}), 'suites')
 
     def test_gallery_capture_allowlist(self):
+        import re
         from review_native import LIBRARY_FILTERS, GALLERY_SCREENS, capture_geometry
         self.assertIn(APP + '/LibraryGalleryTests/testLibraryGallery', expected(APP))
         self.assertIn(UI + '/' + UI + '/testLibraryFiltersAndViewer', expected(UI))
-        self.assertEqual(set(GALLERY_SCREENS), {'gallery-bloom', 'gallery-afterhours', 'gallery-accessibility', 'gallery-month'})
-        self.assertEqual(len(set(LIBRARY_FILTERS)), 5)
+        self.assertEqual(set(GALLERY_SCREENS), {'gallery-light', 'gallery-dark', 'gallery-accessibility', 'gallery-month'})
+        self.assertEqual(len(set(LIBRARY_FILTERS)), 6)
+        self.assertIn('library-grid', LIBRARY_FILTERS)
+        screenshots = (ROOT / 'Tests' / UI / 'ReviewScreenshots.swift').read_text()
+        self.assertEqual(set(re.findall(r'recordReview\("review-(library-[a-z-]+)"\)', screenshots)), set(LIBRARY_FILTERS))
+        navigation = (ROOT / 'Tests' / UI / 'NativeSelectionJourney.swift').read_text()
+        self.assertEqual(set(re.findall(r'captureCalculator\("([a-z-]+)"\)', navigation)), {'collections', 'search'})
         fake = ' '.join('QA_SCREEN ' + label + ' 440 956 3' for label in LIBRARY_FILTERS + ['private', 'failure-screen'])
         self.assertEqual(capture_geometry(fake), {k: [440, 956, 3] for k in LIBRARY_FILTERS})
+
+    def test_display_modes_and_sizes_require_matching_evidence(self):
+        from contextlib import nullcontext
+        from unittest.mock import Mock, call
+        from review_native import (DISPLAY_MODES, PALETTE, PHONE, STUDIO_SCREENS, Review,
+                                   capture_geometry, validate_candidate_phase)
+        self.assertEqual(DISPLAY_MODES, ('system', 'light', 'dark'))
+        self.assertEqual(PALETTE, ['palette-system', 'palette-light', 'palette-dark', 'history'])
+        self.assertEqual(STUDIO_SCREENS, [
+            'size-ultra', 'size-extra-compact', 'size-compact', 'size-small', 'size-standard',
+            'size-large', 'size-largest', 'mode-system', 'mode-light', 'mode-dark'])
+        approved = PALETTE + STUDIO_SCREENS
+        fake = ' '.join('QA_SCREEN ' + name + ' 440 956 3' for name in approved + ['mode-private', 'palette-other'])
+        self.assertEqual(capture_geometry(fake), {name: [440, 956, 3] for name in approved})
+
+        stub = Mock()
+        stub.fresh.side_effect = nullcontext
+        with patch('review_native.simctl') as simctl, patch('review_native.time.sleep'):
+            Review.palettes(stub)
+        self.assertEqual(simctl.call_args_list, [
+            command for mode in ('light', 'dark') for command in (
+                call('ui', stub.device, 'appearance', mode), call('shutdown', stub.device),
+                call('bootstatus', stub.device, '-b'))])
+        self.assertEqual(stub.xcode.call_args_list, [call('palette-' + mode, {PALETTE_TEST}) for mode in ('light', 'dark')])
+        screens = {'studio': {'review-' + state: 'hash' for state in STUDIO_SCREENS}}
+        for name, _, states in (entry.args for entry in stub.record_extra.call_args_list):
+            screens[name] = {'review-' + state: 'hash' for state in states}
+        report = dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-2', defaultDevice=PHONE,
+                      activityExtension=True, runs={'suite': 1}, extraScreens=screens)
+        validate_candidate_phase(report, 'appearance')
+        for group, images in screens.items():
+            for name in list(images):
+                with self.subTest(group=group, name=name):
+                    digest = images.pop(name)
+                    with self.assertRaises(ValueError):
+                        validate_candidate_phase(report, 'appearance')
+                    images[name] = digest
 
     def test_xctest_results(self):
         log = "Test Case '-[Calc84UITests.Calc84UITests testReviewScreenshots]' passed (0.1 seconds)."
@@ -189,6 +232,7 @@ class ReviewTests(unittest.TestCase):
                 build(root, current, root/'missing-upgrade')
             current.update(scope='current-only', installed={'name': 'Calc84'})
             build(root, current, root/'clean')
+            self.assertIn('System display mode', (root/'clean/index.html').read_text())
             self.assertEqual(len(list((root/'clean').rglob('*.png'))), 68)
             wide = root/'calculator-A-light'/'review-scientific-wide.png'
             wide.write_bytes(b'corrupt')
@@ -228,7 +272,9 @@ class ReviewTests(unittest.TestCase):
         import copy
         import re
         from review_native import WALKS, WALK_METHODS, WALK_SCREENS, validate_candidate_phase
-        self.assertEqual((len(WALK_METHODS), len(WALK_SCREENS)), (5, 31))
+        self.assertEqual((len(WALK_METHODS), len(WALK_SCREENS)), (5, 37))
+        self.assertTrue({'walk-collections', 'walk-album-list', 'walk-add-albums', 'walk-folder',
+                         'walk-album-cover', 'walk-add-snaps'} <= set(WALKS['testMediaWalkthrough'][1]))
         report = dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-2', defaultDevice='iPhone 17 Pro Max',
                       runs={}, extraScreens={}, display={}, passed=sorted(WALK_METHODS), activityExtension=True)
         for method, (group, states) in WALKS.items():
@@ -359,10 +405,10 @@ class ReviewTests(unittest.TestCase):
 
     def test_review_grid_includes_its_last_scroll_position(self):
         from review_native import BACKUP_SCREENS
-        self.assertEqual(BACKUP_SCREENS, ['bloom-default', 'bloom-manual', 'bloom-end'])
+        self.assertEqual(BACKUP_SCREENS, ['backup-layout-default', 'backup-layout-manual', 'backup-layout-end'])
         swift = (ROOT / 'Tests' / APP / 'BackupReviewLayoutTests.swift').read_text()
         self.assertIn('for mode in ["default", "manual", "end"]', swift)
-        self.assertIn('attachment.name = "review-bloom-" + mode', swift)
+        self.assertIn('attachment.name = "review-backup-layout-" + mode', swift)
         self.assertIn('grid.setContentOffset', swift)
 
     def test_current_reports_cannot_authorize_delivery(self):

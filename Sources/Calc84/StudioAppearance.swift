@@ -110,10 +110,23 @@ struct StudioPresentation: ViewModifier {
 }
 
 struct StudioHeading: View {
+    @Environment(\.calc84Theme) private var theme
     let title: LocalizedStringKey
     init(_ title: LocalizedStringKey) { self.title = title }
     var body: some View {
-        Text(title).font(.headline.weight(.semibold)).foregroundStyle(.primary).textCase(nil)
+        Text(title).font(.headline.weight(.semibold))
+            .foregroundStyle(Calc84Palette.color(.muted, theme: theme)).textCase(nil)
+    }
+}
+
+private struct StudioPageTitle: ViewModifier {
+    let title: LocalizedStringKey
+    @Environment(\.verticalSizeClass) private var heightClass
+    @Environment(\.dynamicTypeSize) private var size
+
+    func body(content: Content) -> some View {
+        content.navigationTitle(title)
+            .navigationBarTitleDisplayMode(heightClass == .compact || size >= .xxLarge ? .inline : .large)
     }
 }
 
@@ -137,9 +150,11 @@ extension View {
             .contentShape(Rectangle())
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] + 42 }
     }
-    func studioDirectory(title: LocalizedStringKey, search: Binding<String>, largeTitle: Bool) -> some View {
-        navigationTitle(title)
-            .navigationBarTitleDisplayMode(largeTitle ? .large : .inline)
+    func studioPageTitle(_ title: LocalizedStringKey) -> some View {
+        modifier(StudioPageTitle(title: title))
+    }
+    func studioDirectory(title: LocalizedStringKey, search: Binding<String>) -> some View {
+        studioPageTitle(title)
             .searchable(text: search, placement: .navigationBarDrawer(displayMode: .always),
                         prompt: "Find a setting")
             .contentMargins(.top, 8, for: .scrollContent)
@@ -340,7 +355,7 @@ private struct StudioSizeSlider: UIViewRepresentable {
         control.preview = preview
         control.commit = commit
         control.isEnabled = context.environment.isEnabled
-        control.tintColor = Calc84Palette.ui(.accent, theme: context.environment.calc84Theme)
+        control.tintColor = Calc84Palette.ui(.controlTrack, theme: context.environment.calc84Theme)
         control.display(size)
     }
 }
@@ -349,9 +364,7 @@ struct StudioSizeSection: View {
     @AppStorage(StudioSize.preference, store: .standard) private var raw = StudioSize.ultraCompact.rawValue
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.colorScheme) private var scheme
-    var surface: Color
-    var symbolColor: Color
-    var valueColor: Color = .secondary
+    @Environment(\.calc84Theme) private var theme
     // Applying Dynamic Type while a finger is on the slider moves the
     // track under it. Preview the stop locally and reflow on release.
     @State private var dragSize: StudioSize?
@@ -371,18 +384,39 @@ struct StudioSizeSection: View {
         .accessibilityIdentifier(step < 0 ? "appearance.decrease" : "appearance.increase")
         .disabled(next == nil)
     }
+    private var sizeAndReset: some View {
+        let stacked = type >= .xLarge
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            ZStack(alignment: .leading) {
+                // Reserve the longest title's height even when a stop wraps.
+                Text(StudioSize.extraCompact.title).hidden().accessibilityHidden(true)
+                Text(displayedSize.title).accessibilityIdentifier("appearance.scaleTitle")
+            }
+            .font(.body.weight(.medium))
+            .foregroundStyle(Calc84Palette.color(.text, theme: theme))
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(minHeight: 44)
+            if scale != .standard {
+                if !stacked { Spacer(minLength: 0) }
+                Button { raw = StudioSize.standard.rawValue } label: {
+                    Text("Reset to Standard").font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Calc84Palette.color(.accent, theme: theme))
+                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(StudioTileStyle())
+                .accessibilityIdentifier("appearance.resetScale")
+            }
+        }
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            VStack(alignment: .leading, spacing: 8) {
-                let header = type >= .xxLarge
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-                    : AnyLayout(HStackLayout(spacing: 8))
-                header {
-                    StudioHeading("Interface size").accessibilityAddTraits(.isHeader)
-                    if type < .xxLarge { Spacer(minLength: 0) }
-                    Text(displayedSize.title).foregroundStyle(valueColor)
-                        .accessibilityIdentifier("appearance.scaleTitle")
-                }
+            StudioHeading("Interface size").padding(.horizontal, 16).accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 0) {
+                sizeAndReset
                 HStack(spacing: 8) {
                     change(-1, icon: "textformat.size.smaller", title: "Decrease interface size")
                     StudioSizeSlider(size: scale, preview: { dragSize = $0 }, commit: { raw = $0.rawValue })
@@ -391,7 +425,7 @@ struct StudioSizeSection: View {
                             // Raise contrast under the translucent dark track.
                             // Keep the native thumb, stops, and interaction.
                             if #available(iOS 26.0, *), scheme == .dark {
-                                Capsule().fill(valueColor.opacity(0.66))
+                                Capsule().fill(Calc84Palette.color(.muted, theme: theme).opacity(0.5))
                                     .frame(height: 5).padding(.horizontal, 1)
                                     .allowsHitTesting(false).accessibilityHidden(true)
                             }
@@ -399,22 +433,10 @@ struct StudioSizeSection: View {
                     change(1, icon: "textformat.size.larger", title: "Increase interface size")
                 }
             }
-            if scale != .standard {
-                Divider()
-                Button { raw = StudioSize.standard.rawValue } label: {
-                    Label("Reset to Standard", systemImage: "arrow.counterclockwise")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(symbolColor)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(StudioTileStyle())
-                .accessibilityIdentifier("appearance.resetScale")
-            }
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            .background(Calc84Palette.color(.surface, theme: theme),
+                        in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
-        .padding(16)
-        .background(surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 }
 #endif

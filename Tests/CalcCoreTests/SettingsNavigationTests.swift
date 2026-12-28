@@ -16,6 +16,23 @@ final class SettingsNavigationTests: XCTestCase {
         XCTAssertEqual(navigation, LibraryTabNavigation())
     }
 
+    func testDoneInSearchReturnsToExactOrigin() {
+        var navigation = LibraryTabNavigation()
+        navigation.libraryFilter = "Videos"
+        navigation.select(.search)
+        navigation.select(.search)
+        navigation.finishSearch()
+        XCTAssertEqual(navigation.selected, .library)
+        XCTAssertEqual(navigation.libraryFilter, "Videos")
+        navigation.openAlbum("album:Coast")
+        navigation.select(.search)
+        navigation.finishSearch()
+        XCTAssertEqual(navigation.selected, .albums)
+        XCTAssertEqual(navigation.albumPath, ["album:Coast"])
+        navigation.finishSearch()
+        XCTAssertEqual(navigation.albumPath, ["album:Coast"])
+    }
+
     func testExplicitAllClearsHistoryAndSessionsAreIndependent() {
         var navigation = LibraryTabNavigation()
         navigation.libraryFilter = "Favorites"
@@ -77,6 +94,25 @@ final class SettingsNavigationTests: XCTestCase {
         navigation.select(.albums)
         XCTAssertTrue(navigation.albumPath.isEmpty)
         XCTAssertEqual(navigation.libraryFilter, "Videos")
+    }
+
+    func testCollectionsRetainsNestedAlbumOnSwitchAndResetsOnReselection() {
+        XCTAssertEqual(LibraryTab.allCases.map(\.rawValue), ["Library", "Collections", "Search"])
+        var navigation = LibraryTabNavigation()
+        navigation.libraryFilter = "Photos"
+        navigation.select(.albums)
+        navigation.allAlbums = true
+        navigation.openAlbum("album:Garden")
+        navigation.select(.search)
+        navigation.select(.albums)
+        XCTAssertTrue(navigation.allAlbums)
+        XCTAssertEqual(navigation.albumPath, ["album:Garden"])
+        navigation.select(.albums, selecting: true)
+        XCTAssertTrue(navigation.allAlbums)
+        navigation.select(.albums)
+        XCTAssertFalse(navigation.allAlbums)
+        XCTAssertTrue(navigation.albumPath.isEmpty)
+        XCTAssertEqual(navigation.libraryFilter, "Photos")
     }
 
     func testAlbumRouteSurvivesTabChangesAndReselectPopsIt() {

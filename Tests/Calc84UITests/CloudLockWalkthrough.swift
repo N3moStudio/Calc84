@@ -19,7 +19,7 @@ extension Calc84UITests {
         ready(photo)
         let original = photo.label
         XCTAssertFalse(original.contains("Protected from deletion"))
-        tap("Settings")
+        openLibrarySettings()
         let settings = app.navigationBars["Settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 8))
         let row = app.buttons["settings.cloudLock"].firstMatch
@@ -72,7 +72,7 @@ extension Calc84UITests {
         XCTAssertFalse(apply.isEnabled)
         back()
         XCTAssertTrue(settings.waitForExistence(timeout: 8))
-        tap("Done")
+        closeLibrarySettings()
         ready(count)
         ready(photo)
         XCTAssertTrue(app.tabBars.firstMatch.buttons["Library"].isSelected)

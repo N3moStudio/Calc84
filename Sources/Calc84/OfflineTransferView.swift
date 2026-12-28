@@ -133,7 +133,7 @@ struct OfflineTransferView: View {
                 NavigationLink("Import Backup") { BackupImportView(onViewLibrary: onViewLibrary) }
             }.disabled(vault.busy)
         }
-        .navigationTitle("Transfer to iPhone").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Send via AirDrop").navigationBarTitleDisplayMode(.inline)
         .alert("Prepare the entire library?", isPresented: $confirming) {
             Button("Prepare Backup") { transfer.prepare(vault: vault) }
             Button("Cancel", role: .cancel) {}

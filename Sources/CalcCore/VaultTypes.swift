@@ -47,6 +47,8 @@ public struct VaultItem: Codable, Identifiable, Equatable, Sendable {
     public var album: String? = nil
     // Optional additions keep pre-0.10 archives readable. `album` mirrors the first membership.
     public var albums: [String]? = nil
+    /// Parallel to albumNames. Older vaults have no membership order.
+    var albumOrder: [UInt32]? = nil
     public var tags: [String]? = nil
     public var deletedAt: Date? = nil
     public var storageVersion: Int? = nil
@@ -154,6 +156,7 @@ struct VaultManifest: Codable {
     var items: [VaultItem] = []
     var cloudPreferences: CloudPreferences? = nil
     var albumPreferences: [String: AlbumPreference]? = nil
+    var albumDirectory: AlbumDirectory? = nil
 }
 
 struct VaultHeader: Codable, Sendable {

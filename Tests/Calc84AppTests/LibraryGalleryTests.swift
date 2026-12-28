@@ -83,25 +83,25 @@ final class LibraryGalleryTests: XCTestCase {
         }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let states: [(String, Calc84Theme, DynamicTypeSize)] = [
-            ("review-gallery-bloom", .bloom, .large),
-            ("review-gallery-afterhours", .afterhours, .large),
-            ("review-gallery-accessibility", .afterhours, .accessibility5),
-            ("review-gallery-month", .afterhours, .large)
+            ("review-gallery-light", .light, .large),
+            ("review-gallery-dark", .dark, .large),
+            ("review-gallery-accessibility", .dark, .accessibility5),
+            ("review-gallery-month", .dark, .large)
         ]
         for (name, theme, size) in states {
             let scrub = name == "review-gallery-month"
             if scrub {
                 // Only the final window needs a scrollable library. Import unique
-                // close-ups in four older months through the regular vault path.
+                // close-ups in eight older months through the regular vault path.
                 var expanded = [VaultItem]()
-                for index in (9..<21).reversed() {
+                for index in (9..<33).reversed() {
                     let date = try XCTUnwrap(Calendar.current.date(byAdding: .month,
                         value: -1 - (index - 9) / 3, to: baseDate))
                     expanded = try await importPhoto(index, date: date.addingTimeInterval(-Double(index)))
                 }
                 vault.items = expanded
                 originals = vault.items.filter(\.visible)
-                guard originals.count == 21 else { return XCTFail("Incomplete monthly gallery") }
+                guard originals.count == 33 else { return XCTFail("Incomplete monthly gallery") }
             }
             defaults.set(theme.rawValue, forKey: Calc84Palette.themeKey)
             let content = LibraryView(close: { XCTFail("Unexpected library dismissal") })
@@ -160,13 +160,18 @@ final class LibraryGalleryTests: XCTestCase {
                 guard cells.count >= (size.isAccessibilitySize ? 2 : scrub ? 6 : originals.count) else {
                     return ("Too few gallery cells", #line)
                 }
-                let columns = cells.filter { abs($0.frame.minY - top) < 1 }.count
-                guard columns == (size.isAccessibilitySize ? 2 : 3) else {
-                    return ("Wrong gallery column count", #line)
+                if !scrub {
+                    let columns = cells.filter { abs($0.frame.minY - top) < 1 }.count
+                    guard columns == (size.isAccessibilitySize ? 2 : 5) else {
+                        return ("Wrong gallery column count", #line)
+                    }
+                }
+                guard cells.allSatisfy({ abs($0.frame.width - $0.frame.height) < 2 && $0.frame.width >= 44 }) else {
+                    return ("Unexpected square tile geometry", #line)
                 }
                 if scrub {
                     let siblings = grid.superview?.subviews ?? []
-                    guard grid.numberOfSections == 5, grid.contentOffset.y > 0,
+                    guard grid.numberOfSections == 9, grid.contentOffset.y > 0,
                           let rail = siblings.compactMap({ $0 as? MonthScrubber }).first, !rail.isHidden,
                           let badge = siblings.first(where: { $0.accessibilityIdentifier == "library.monthBadge" }) as? UILabel,
                           badge.alpha == 1, badge.text != nil, badge.text == rail.accessibilityValue,

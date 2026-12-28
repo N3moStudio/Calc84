@@ -15,24 +15,16 @@ struct PhotoLockToggle: View {
             if enabled { Task { await vault.setDeletionProtection([item.id], enabled: true) } }
             else { confirming = true }
         })) {
-            Label("Photo Lock", systemImage: "lock.fill")
+            SettingsRow("Photo Lock", symbol: "lock.fill", detail: "Prevent deletion and new cloud uploads")
         }
         .disabled(vault.busy)
         .accessibilityIdentifier("media.protect")
+        .accessibilityLabel("Photo Lock")
         .accessibilityHint(lockSummary)
         .photoSafetyAlert("Unlock This Item?", isPresented: $confirming, presenting: item.id,
                           action: { _ in "Unlock" }, message: { _ in unlockSummary }) { id in
             Task { await vault.setDeletionProtection([id], enabled: false) }
         }
-        if item.supportsConcealment { HidePreviewToggle(item: item) }
-        VStack(alignment: .leading, spacing: 6) {
-            Text(lockSummary)
-            if item.supportsConcealment { Text(hideSummary) }
-        }
-        .font(.footnote)
-        .foregroundStyle(Calc84Palette.color(.muted))
-        .fixedSize(horizontal: false, vertical: true)
-        .accessibilityElement(children: .contain)
     }
 }
 
@@ -47,14 +39,17 @@ struct HidePreviewToggle: View {
         Toggle(isOn: Binding(get: { item.isPreviewHidden }, set: { enabled in
             if enabled { Task { await vault.setPreviewHidden([item.id], enabled: true) } }
             else { confirming = true }
-        })) { Label("Hide Preview", systemImage: "eye.slash") }
-            .disabled(vault.busy)
-            .accessibilityIdentifier("media.hidePreview")
-            .accessibilityHint(hideSummary)
-            .photoSafetyAlert("Show Preview?", isPresented: $confirming, presenting: item.id,
-                              action: { _ in "Show" }, message: { _ in showSummary }) { id in
-                Task { await vault.setPreviewHidden([id], enabled: false) }
-            }
+        })) {
+            SettingsRow("Hide Preview", symbol: "eye.slash", detail: "Cover thumbnails and ask before viewing")
+        }
+        .disabled(vault.busy)
+        .accessibilityIdentifier("media.hidePreview")
+        .accessibilityLabel("Hide Preview")
+        .accessibilityHint(hideSummary)
+        .photoSafetyAlert("Show Preview?", isPresented: $confirming, presenting: item.id,
+                          action: { _ in "Show" }, message: { _ in showSummary }) { id in
+            Task { await vault.setPreviewHidden([id], enabled: false) }
+        }
     }
 }
 
@@ -73,8 +68,9 @@ struct PhotoLockView: View {
     @State private var selection: Set<UUID> = []
     @State private var removal: ProtectionRequest?
 
-    init(hiding: Bool = false) {
+    init(hiding: Bool = false, initiallyHidden: Bool = false) {
         mode = hiding ? .preview : .photo
+        _locked = State(initialValue: hiding && initiallyHidden)
     }
 
     init(cloudLock: Bool) {
@@ -169,8 +165,8 @@ struct PhotoLockView: View {
                 ContentUnavailableView(filters.empty, systemImage: filters.icon)
             } else {
                 MemoryGrid(sections: LibraryPresentation.sections(items, source: .captured, newestFirst: true, component: .month),
-                    engine: vault.engine, columns: textSize.isAccessibilitySize ? 2 : 3, style: .contactSheet,
-                    grouping: "Months", selection: selection, selecting: true, busy: vault.busy,
+                    engine: vault.engine, columns: textSize.isAccessibilitySize ? 2 : 3, style: .photoLibrary,
+                    grouping: "Snaps", selection: selection, selecting: true, busy: vault.busy,
                     setSelection: { selection = $0 }, identity: locked ? "locked" : "unlocked",
                     open: { item in
                         guard !vault.busy else { return }
@@ -192,7 +188,7 @@ struct PhotoLockView: View {
             }
         }
         .background(Calc84Palette.color(.canvas, theme: theme).ignoresSafeArea())
-        .navigationTitle(mode.rawValue).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(mode.rawValue).navigationBarTitleDisplayMode(textSize.isAccessibilitySize ? .inline : .large)
         .photoSafetyAlert(warning.title, isPresented: Binding(
             get: { removal != nil }, set: { if !$0 { removal = nil } }
         ), presenting: removal, action: { _ in action.label }, message: { _ in warning.message }) { request in

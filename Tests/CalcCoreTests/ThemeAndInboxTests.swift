@@ -3,18 +3,29 @@ import XCTest
 
 final class ThemeAndInboxTests: XCTestCase {
     func testThemeDefaultsAndLegacyMigration() throws {
-        XCTAssertEqual(Calc84Theme.allCases.map(\.rawValue), ["glacier", "afterhours", "porcelain", "ion", "ember", "bloom", "blueprint", "sand", "alpine", "petal"])
-        XCTAssertEqual(Calc84Theme(storedValue: nil), .bloom)
-        XCTAssertEqual(Calc84Theme(storedValue: "titanium"), .bloom)
-        XCTAssertEqual(try JSONDecoder().decode(Calc84Theme.self, from: Data("\"titanium\"".utf8)), .bloom)
-        XCTAssertEqual(Calc84Theme(storedValue: "abyss"), .bloom)
-        XCTAssertEqual(try JSONDecoder().decode(Calc84Theme.self, from: Data("\"abyss\"".utf8)), .bloom)
+        XCTAssertEqual(Calc84Theme.allCases.map(\.rawValue), ["system", "light", "dark"])
+        XCTAssertEqual(Calc84Theme.allCases.map(\.title), ["System", "Light", "Dark"])
+        XCTAssertEqual(Calc84Theme.defaultStyle, .dark)
+        for raw: String? in [nil, "", "unknown"] {
+            let fallback = Calc84Theme(storedValue: raw)
+            XCTAssertEqual(fallback, .dark)
+            XCTAssertEqual(fallback.hex(.canvas, dark: fallback.isDark(systemDark: false)), 0x000000)
+        }
+        XCTAssertNil(Calc84Theme.resolve("unknown"))
         XCTAssertThrowsError(try JSONDecoder().decode(Calc84Theme.self, from: Data("\"unknown\"".utf8)))
+        for legacy in ["glacier", "afterhours", "porcelain", "ion", "ember", "bloom", "blueprint",
+                       "sand", "alpine", "petal", "titanium", "abyss"] {
+            XCTAssertEqual(Calc84Theme.resolve(legacy), .dark, legacy)
+            XCTAssertEqual(Calc84Theme(storedValue: legacy), .dark, legacy)
+            let data = try JSONEncoder().encode(legacy)
+            XCTAssertEqual(try JSONDecoder().decode(Calc84Theme.self, from: data), .dark, legacy)
+        }
         for theme in Calc84Theme.allCases {
+            XCTAssertEqual(Calc84Theme(storedValue: theme.rawValue), theme)
             XCTAssertEqual(try JSONDecoder().decode(Calc84Theme.self, from: JSONEncoder().encode(theme)), theme)
         }
     }
-    func testEveryPaletteIsDistinctWithReadableActionAndBodyColors() {
+    func testEveryDisplayModeUsesReadableMonochromeColors() {
         func brightness(_ color: Int) -> Double {
             let components = [16, 8, 0].map { shift -> Double in
                 let value = Double((color >> shift) & 255) / 255
@@ -22,15 +33,17 @@ final class ThemeAndInboxTests: XCTestCase {
             }
             return components[0] * 0.2126 + components[1] * 0.7152 + components[2] * 0.0722
         }
-        for dark in [false, true] {
-            var palettes: Set<[Int]> = []
+        for systemDark in [false, true] {
             for theme in Calc84Theme.allCases {
-                XCTAssertEqual(Calc84Theme(storedValue: theme.rawValue), theme)
-                let colors = Calc84Theme.Ink.allCases.map { theme.hex($0, dark: dark) }
-                XCTAssertTrue(colors.allSatisfy { (0...0xFFFFFF).contains($0) })
-                XCTAssertTrue(palettes.insert(colors).inserted, "\(theme.title) duplicates an existing palette")
+                let dark = theme.isDark(systemDark: systemDark)
+                for ink in Calc84Theme.Ink.allCases {
+                    let rgb = theme.hex(ink, dark: dark)
+                    XCTAssertTrue((0...0xFFFFFF).contains(rgb))
+                    XCTAssertEqual(rgb, (rgb & 255) * 0x010101, "\(theme.title) \(ink) must be neutral")
+                }
                 let pairs: [(Calc84Theme.Ink, Calc84Theme.Ink)] = [
-                    (.onAccent, .accent), (.text, .canvas), (.text, .surface), (.muted, .canvas), (.muted, .surface)
+                    (.onAccent, .accent), (.text, .canvas), (.text, .surface), (.muted, .canvas), (.muted, .surface),
+                    (.secondary, .surface), (.accent, .surface), (.accent, .canvas)
                 ]
                 for (label, fill) in pairs {
                     let a = brightness(theme.hex(label, dark: dark))
@@ -38,19 +51,24 @@ final class ThemeAndInboxTests: XCTestCase {
                     XCTAssertGreaterThanOrEqual((max(a, b) + 0.05) / (min(a, b) + 0.05), 4.5,
                                                 "\(theme.title) \(label) on \(fill), dark=\(dark)")
                 }
+                let track = brightness(theme.hex(.controlTrack, dark: dark))
+                XCTAssertGreaterThanOrEqual(1.05 / (track + 0.05), 3, "White thumb on active track")
+                let surface = brightness(theme.hex(.surface, dark: dark))
+                XCTAssertGreaterThanOrEqual((max(track, surface) + 0.05) / (min(track, surface) + 0.05), 3,
+                                            "Active track on settings surface")
             }
         }
-        XCTAssertEqual(Calc84Theme.sand.cornerRadius, 13)
     }
-    func testWholeBloomPaletteAndThemeColorModes() {
-        XCTAssertEqual(Calc84Theme.Ink.allCases.map { Calc84Theme.bloom.hex($0, dark: false) },
-                       [0xA62E76, 0xFFFFFF, 0x81516C, 0xF8EFF3, 0xFFF9FC, 0x352131, 0x755C6D])
-        for theme in [Calc84Theme.afterhours, .ion, .ember] { XCTAssertTrue(theme.isDark(systemDark: false)) }
-        for theme in [Calc84Theme.porcelain, .bloom, .blueprint, .sand, .petal] { XCTAssertFalse(theme.isDark(systemDark: true)) }
-        XCTAssertTrue(Calc84Theme.alpine.isDark(systemDark: true))
-        XCTAssertFalse(Calc84Theme.alpine.isDark(systemDark: false))
-        XCTAssertTrue(Calc84Theme.glacier.isDark(systemDark: true))
-        XCTAssertFalse(Calc84Theme.glacier.isDark(systemDark: false))
+    func testSystemTracksDeviceAndExplicitDisplayModesOverrideIt() {
+        for dark in [false, true] {
+            XCTAssertEqual(Calc84Theme.system.isDark(systemDark: dark), dark)
+            XCTAssertFalse(Calc84Theme.light.isDark(systemDark: dark))
+            XCTAssertTrue(Calc84Theme.dark.isDark(systemDark: dark))
+        }
+        XCTAssertEqual(Calc84Theme.light.hex(.canvas, dark: false), 0xF2F2F2)
+        XCTAssertEqual(Calc84Theme.dark.hex(.canvas, dark: true), 0x000000)
+        XCTAssertEqual(Calc84Theme.light.hex(.accent, dark: false), 0x000000)
+        XCTAssertEqual(Calc84Theme.dark.hex(.accent, dark: true), 0xFFFFFF)
         XCTAssertFalse(ThemeSurface.theme.usesGlass)
         XCTAssertFalse(ThemeSurface.solid.usesGlass)
         XCTAssertTrue(ThemeSurface.glass.usesGlass)

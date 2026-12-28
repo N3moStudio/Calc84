@@ -58,6 +58,65 @@ final class LibraryContentStoreTests: XCTestCase {
         XCTAssertNil(Summary(ids: [photo.id, UUID()], items: library))
     }
 
+    func testAlbumSnapPickerShowsOnlyEligibleOriginalsAndKeepsCoveredChoicesHidden() throws {
+        let covered = try item("private.jpg", metadata: ["previewHidden": true, "captured": 3])
+        let filed = try item("other.jpg", metadata: ["albums": ["Sky"], "captured": 2])
+        let unfiled = try item("walk.mov", type: "com.apple.quicktime-movie")
+        let library = [unfiled, filed, covered,
+                       try item("legacy.jpg", metadata: ["album": "Garden"]),
+                       try item("member.jpg", metadata: ["albums": ["Sky", "Garden"]]),
+                       try item("trashed.jpg", metadata: ["deletedAt": 1]),
+                       try item("video.mov", metadata: ["isCompanion": true]),
+                       try item("preview.jpg", metadata: ["isThumbnail": true]),
+                       try item("staged.jpg", metadata: ["pendingImport": true])]
+        let choices = AlbumSnapPicker.Choices(library, excluding: "Garden")
+        XCTAssertEqual(choices.ids, [unfiled.id, filed.id, covered.id])
+        let ordered = choices.sections.flatMap(\.items)
+        XCTAssertEqual(ordered.map(\.id), [covered.id, filed.id, unfiled.id])
+        XCTAssertEqual(ordered.first?.isPreviewHidden, true)
+    }
+
+    func testAlbumSnapPickerCommitsOnlyCurrentSelectionsAndKeepsLocksAndTags() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let defaults = UserDefaults.standard
+        let keys = ["libraryNeedsBackup"] + CloudProvider.backupProviders.map { "cloudReceipt." + $0.rawValue }
+        let prior = keys.map { defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, prior) { defaults.set(value, forKey: key) } }
+        let engine = VaultEngine(root: root)
+        _ = try await engine.create(password: VaultCode.generateRecovery())
+        let first = try await engine.add(data: Data([1]), name: "one.jpg", contentType: "public.jpeg")
+        let id = try XCTUnwrap(first.first?.id)
+        _ = try await engine.add(data: Data([2]), name: "two.jpg", contentType: "public.jpeg")
+        _ = try await engine.organize(ids: [id], albums: ["Sky"], tags: ["sun"], mode: .add)
+        _ = try await engine.setPreviewHidden(ids: [id], enabled: true)
+        let vault = VaultModel(engine: engine, privacyNotifications: NotificationCenter())
+        vault.albumPreferences = try await engine.setAlbumPreference(.init(pinned: true), name: "Garden")
+        vault.items = try await engine.setDeletionProtection(ids: [id], enabled: true)
+        vault.unlocked = true
+        defer { vault.lock() }
+        let ticket = vault.generation
+        let before = vault.items
+        let ids = Set(before.map(\.id))
+        XCTAssertEqual(ids.count, 2)
+        for (selection, album, generation) in [(ids, "Garden", UUID()), (ids, "Missing", ticket),
+                                              (ids.union([UUID()]), "Garden", ticket), (ids, "Sky", ticket)] {
+            let saved = await AlbumSnapPicker.add(selection, to: album, generation: generation, vault: vault)
+            XCTAssertFalse(saved)
+            XCTAssertEqual(vault.items, before)
+        }
+        let saved = await AlbumSnapPicker.add(ids, to: "Garden", generation: ticket, vault: vault)
+        XCTAssertTrue(saved)
+        XCTAssertEqual(Set(vault.items.map(\.id)), ids)
+        XCTAssertTrue(AlbumSnapPicker.Choices(vault.items, excluding: "Garden").ids.isEmpty)
+        XCTAssertEqual(vault.albumPreferences["Garden"]?.pinned, true)
+        let protected = try XCTUnwrap(vault.items.first { $0.id == id })
+        XCTAssertEqual(protected.albumNames, ["Sky", "Garden"])
+        XCTAssertEqual(protected.tags, ["sun"])
+        XCTAssertTrue(protected.isPreviewHidden && protected.isDeletionProtected)
+        XCTAssertTrue(defaults.bool(forKey: "libraryNeedsBackup"))
+    }
+
     func testAlbumEditorCanOrganizeTheEntireMixedSelectionWithoutUnhiding() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

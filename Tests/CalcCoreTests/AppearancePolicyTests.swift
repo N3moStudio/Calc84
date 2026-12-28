@@ -11,16 +11,19 @@ final class AppearancePolicyTests: XCTestCase {
             return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
         }
         func ratio(_ a: Double, _ b: Double) -> Double { (max(a, b) + 0.05) / (min(a, b) + 0.05) }
-        // The previous Bloom glyph over untinted dark viewer glass.
-        XCTAssertLessThan(ratio(luminance(0x352131), luminance(0x1F161B)), 1.2)
+        // Reproduces the old failure when light-mode glyphs sit on dark video.
+        let lightInk = luminance(Calc84Theme.light.hex(.text, dark: false))
+        XCTAssertLessThan(ratio(lightInk, luminance(0x101010)), 1.2)
         for theme in Calc84Theme.allCases {
             for systemDark in [false, true] {
                 let dark = theme.isDark(systemDark: systemDark)
                 let ink = luminance(theme.hex(.text, dark: dark))
+                let accent = luminance(theme.hex(.accent, dark: dark))
                 for backdrop in [0.0, 1.0] {
                     for opacity in [Calc84Theme.mediaControlSurfaceOpacity, 1.0] {
                         let surface = luminance(theme.hex(.surface, dark: dark), opacity: opacity, over: backdrop)
                         XCTAssertGreaterThanOrEqual(ratio(ink, surface), 4.5, theme.rawValue)
+                        XCTAssertGreaterThanOrEqual(ratio(accent, surface), 4.5, theme.rawValue)
                     }
                 }
             }

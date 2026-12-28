@@ -17,11 +17,13 @@ struct EmergencyAccessSection: View {
     @AppStorage(EmergencyAccess.shareKey) private var share = false
     var body: some View {
         Section {
-            Toggle("Double Equals", isOn: $enabled)
-                .accessibilityIdentifier("privacy.doubleEquals")
-                .onChange(of: enabled) { _, value in
-                    if !value { share = false; CalculatorActivity.shared.clear() }
-                }
+            Toggle(isOn: $enabled) {
+                SettingsRow("Double Equals", symbol: "equal")
+            }
+            .accessibilityIdentifier("privacy.doubleEquals")
+            .onChange(of: enabled) { _, value in
+                if !value { share = false; CalculatorActivity.shared.clear() }
+            }
             if enabled {
                 Toggle("Show completed math publicly", isOn: $share)
                     .accessibilityIdentifier("privacy.publicMath")
@@ -30,14 +32,15 @@ struct EmergencyAccessSection: View {
                     }
             }
         } header: {
-            Text("Emergency access block")
+            StudioHeading("Emergency lock")
         } footer: {
             VStack(alignment: .leading, spacing: 8) {
-                Text("When Double Equals is on, two quick taps on = block access to your library, even after a restart. Pause, then tap = twice again to remove the block. You’ll still need your code.")
-                Text("Repeating = during math can trigger the block. You can turn off Double Equals in Code & Recovery.")
-                Text("A Live Activity can show Calc84 on the Lock Screen, Dynamic Island and paired displays. If you allow public math, others can see completed equations and answers.")
+                Text("When enabled, tap = twice quickly to block library access. Pause and repeat to lift the block. You’ll still need your code.")
+                Text("Two quick taps during math can also trigger the block. It stays on after a restart.")
+                Text("A Live Activity can show Calc84 on the Lock Screen, Dynamic Island and paired displays. Sharing completed math lets others see equations and answers.")
             }
             .font(.footnote)
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

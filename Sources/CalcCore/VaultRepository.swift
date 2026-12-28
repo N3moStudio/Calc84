@@ -338,13 +338,18 @@ public final class VaultRepository {
         if deleted == true { try checkDeletion(ids, in: next.items) }
         let date = Date()
         let names = album.map { LibraryOrganization.names([$0]) }
+        let order = names == nil ? 0 : next.nextAlbumOrder
+        var changedAlbums = Set<String>()
         for i in indices {
+            if names != nil || deleted != nil { changedAlbums.formUnion(next.items[i].albumNames) }
             if let favorite { next.items[i].favorite = favorite }
             if let names {
-                next.items[i].albums = names; next.items[i].album = names.first
+                next.items[i].setAlbums(names) { _ in order }
+                changedAlbums.formUnion(names)
             }
             if let deleted { next.items[i].deletedAt = deleted ? date : nil }
         }
+        next.touchAlbums(changedAlbums)
         cleanAlbumCovers(&next)
         try persist(next, key: key, header: header); manifest = next
     }
@@ -354,12 +359,17 @@ public final class VaultRepository {
     }
     public func organize(ids: Set<UUID>, albums: [String], tags: [String], mode: OrganizationMode) throws {
         guard let key, let header, var next = manifest else { throw VaultError.locked }
+        let order = mode == .add && !albums.isEmpty ? next.nextAlbumOrder : 0
+        var changedAlbums = Set<String>()
         for i in try selectedIndices(ids) {
             let names = LibraryOrganization.applying(albums, to: next.items[i].albumNames, mode: mode, limit: 100)
             let labels = LibraryOrganization.applying(tags, to: next.items[i].tags ?? [], mode: mode, limit: 64)
             guard names.count <= 24, labels.count <= 32 else { throw VaultError.limit }
-            next.items[i].albums = names; next.items[i].album = names.first; next.items[i].tags = labels
+            changedAlbums.formUnion(Set(next.items[i].albumNames).symmetricDifference(names))
+            next.items[i].setAlbums(names) { _ in order }
+            next.items[i].tags = labels
         }
+        next.touchAlbums(changedAlbums)
         cleanAlbumCovers(&next)
         try persist(next, key: key, header: header); manifest = next
     }
@@ -387,17 +397,54 @@ public final class VaultRepository {
             guard (next.albumPreferences?.count ?? 0) < 500 else { throw NewAlbumError.full }
         }
         guard let clean = LibraryOrganization.names([name]).first else { throw VaultError.missing }
-        var preferences = next.albumPreferences ?? [:]; preferences[clean] = value
+        var preferences = next.albumPreferences ?? [:]
+        var updated = value
+        updated.rank = preferences[clean]?.rank
+        preferences[clean] = updated
         next.albumPreferences = preferences
+        next.touchAlbums([clean])
         try persist(next, key: key, header: header); manifest = next
     }
+    /// Commit the complete order at once. Reject a stale sheet without changing
+    /// memberships, covers or pins, including albums awaiting their first item.
+    public func setAlbumOrder(_ names: [String]) throws {
+        guard let key, let header, var next = manifest else { throw VaultError.locked }
+        guard names.count <= 500 else { throw NewAlbumError.full }
+        var preferences = next.albumPreferences ?? [:]
+        var existing = Set(preferences.keys)
+        for item in next.items where item.visible && item.deletedAt == nil { existing.formUnion(item.albumNames) }
+        guard !names.isEmpty, names.count == existing.count, Set(names) == existing else { throw VaultError.changed }
+        for (rank, name) in names.enumerated() {
+            preferences[name, default: .init()].rank = rank
+        }
+        next.albumPreferences = preferences
+        try Task.checkCancellation()
+        try persist(next, key: key, header: header)
+        manifest = next
+    }
+    public func albumDirectory() throws -> AlbumDirectory {
+        guard let manifest else { throw VaultError.locked }
+        return manifest.albumDirectory ?? .init()
+    }
+    public func changeFolder(_ change: AlbumFolderChange) throws {
+        guard let key, let header, var next = manifest else { throw VaultError.locked }
+        var directory = next.albumDirectory ?? .init()
+        try directory.apply(change, albums: next.albumNames)
+        next.albumDirectory = directory
+        try Task.checkCancellation()
+        try persist(next, key: key, header: header)
+        manifest = next
+    }
     private func cleanAlbumCovers(_ next: inout VaultManifest) {
-        guard let preferences = next.albumPreferences, preferences.values.contains(where: { $0.coverID != nil }) else { return }
+        next.pruneAlbums()
+        guard let preferences = next.albumPreferences, preferences.values.contains(where: { !$0.chosenIDs.isEmpty }) else { return }
         let lookup = Self.positions(in: next.items)
-        for (name, preference) in preferences {
-            guard let id = preference.coverID else { continue }
-            if let i = lookup[id], next.items[i].visible, next.items[i].albumNames.contains(name) { continue }
-            next.albumPreferences?[name]?.coverID = nil
+        for (name, preference) in preferences where !preference.chosenIDs.isEmpty {
+            let cleaned = preference.remappingCovers { id in
+                guard let i = lookup[id], next.items[i].visible, next.items[i].albumNames.contains(name) else { return nil }
+                return id
+            }
+            if cleaned != preference { next.albumPreferences?[name] = cleaned }
         }
     }
     public func searchIndex() throws -> PrivateSearchIndex {
@@ -546,8 +593,9 @@ public final class VaultRepository {
         subset.version = committed.version
         subset.items = committed.items.filter { resourceIDs.contains($0.id) }
         let names = Set(roots.flatMap(\.albumNames))
+        subset.albumDirectory = committed.albumDirectory?.subset(names)
         subset.albumPreferences = (committed.albumPreferences ?? [:]).filter { names.contains($0.key) }
-            .mapValues { AlbumPreference(pinned: $0.pinned, coverID: $0.coverID.flatMap { selected.contains($0) ? $0 : nil }) }
+            .mapValues { $0.remappingCovers { selected.contains($0) ? $0 : nil } }
         guard subset.items.count == resourceIDs.count,
               subset.items.allSatisfy({ item in
                   item.pendingImport != true && (selected.contains(item.id) || !item.visible)
@@ -633,6 +681,7 @@ public final class VaultRepository {
         let index = try Self.read(root.appendingPathComponent("index.enc"), limit: VaultLimits.manifestBytes)
         let committed = try Self.decodeManifest(index, header: header, key: key)
         guard committed.items == manifest.items, committed.version == manifest.version,
+              committed.albumDirectory == manifest.albumDirectory,
               committed.albumPreferences == manifest.albumPreferences,
               committed.cloudPreferences == manifest.cloudPreferences else { throw VaultError.changed }
         var candidate = VaultHeader(version: 2, id: header.id, salt: VaultCrypto.random(32), rounds: VaultCrypto.rounds)
@@ -653,6 +702,7 @@ public final class VaultRepository {
         try test.restore(from: archive, password: recovery)
         guard !test.restorationRecoveredMetadata, test.items == items,
               test.header?.wrappedKey == candidate.wrappedKey,
+              test.manifest?.albumDirectory == manifest.albumDirectory,
               test.manifest?.albumPreferences == manifest.albumPreferences,
               test.manifest?.cloudPreferences == manifest.cloudPreferences else { throw VaultError.invalidBackup }
         return RecoveryReplacement(libraryID: header.id, digest: try BackupCopy.digest(archive),
@@ -684,6 +734,7 @@ public final class VaultRepository {
         let committed = try Self.decodeManifest(index, header: header, key: key)
         guard committed.version == manifest.version, committed.items == manifest.items,
               committed.cloudPreferences == manifest.cloudPreferences,
+              committed.albumDirectory == manifest.albumDirectory,
               committed.albumPreferences == manifest.albumPreferences else { throw VaultError.changed }
         var resources: [UUID: URL] = [:]
         progress(.init(stage: .checkingItems, completed: 0, total: Int64(items.count)))
@@ -708,6 +759,7 @@ public final class VaultRepository {
         let committed = try Self.decodeManifest(index, header: header, key: key)
         guard committed.version == manifest.version, committed.items == manifest.items,
               committed.cloudPreferences == manifest.cloudPreferences,
+              committed.albumDirectory == manifest.albumDirectory,
               committed.albumPreferences == manifest.albumPreferences else { throw VaultError.changed }
         let resources = Dictionary(uniqueKeysWithValues: manifest.items.map { ($0.id, assetURL($0.id)) })
         let wrapper = try password.map { password in
@@ -852,9 +904,9 @@ public final class VaultRepository {
             let removed = Set(originalItems.map(\.id)).subtracting(retained)
             index.cloudPreferences?.remove(removed)
             index.albumPreferences = index.albumPreferences?.mapValues { preference in
-                AlbumPreference(pinned: preference.pinned,
-                    coverID: preference.coverID.flatMap { retained.contains($0) ? $0 : nil })
+                preference.remappingCovers { retained.contains($0) ? $0 : nil }
             }
+            index.pruneAlbums()
             for id in intact.subtracting(retained) { try fm.removeItem(at: stage.appendingPathComponent(id.uuidString + ".enc")) }
             guard !index.items.isEmpty else { throw VaultError.invalidBackup }
         }
@@ -902,6 +954,7 @@ public final class VaultRepository {
         defer { destination.lock() }
         try destination.create(password: recovery)
         var emptyAlbums: [String: AlbumPreference] = [:]
+        var folders = AlbumDirectory()
         for (index, input) in sources.enumerated() {
             try Task.checkCancellation()
             let source = VaultRepository(root: transaction.appendingPathComponent("source-\(index)"))
@@ -918,13 +971,14 @@ public final class VaultRepository {
             // emptiness from the authenticated source, never an item selection.
             let occupied = Set(source.items.flatMap(\.albumNames))
             for (name, preference) in try source.albumPreferences()
-                where preference.coverID == nil && !occupied.contains(name) && emptyAlbums[name] == nil {
+                where preference.chosenIDs.isEmpty && !occupied.contains(name) && emptyAlbums[name] == nil {
                 emptyAlbums[name] = preference
             }
+            try folders.merge(source.albumDirectory())
             progress(index + 1, sources.count)
         }
         try Task.checkCancellation()
-        try destination.restoreEmptyAlbums(emptyAlbums)
+        try destination.restoreEmptyAlbums(emptyAlbums, folders: folders)
         try Task.checkCancellation()
         // Rename on the same volume publishes the complete new library at once.
         // A competing/existing destination makes this fail without overwriting it.
@@ -932,8 +986,8 @@ public final class VaultRepository {
         header = destination.header; key = destination.key; manifest = destination.manifest
     }
 
-    private func restoreEmptyAlbums(_ emptyAlbums: [String: AlbumPreference]) throws {
-        guard !emptyAlbums.isEmpty else { return }
+    private func restoreEmptyAlbums(_ emptyAlbums: [String: AlbumPreference], folders: AlbumDirectory) throws {
+        guard !emptyAlbums.isEmpty || !folders.folders.isEmpty else { return }
         guard let key, let header, var next = manifest else { throw VaultError.locked }
         // A populated album or an already remapped cover from any source wins.
         let occupied = Set(next.items.flatMap(\.albumNames))
@@ -941,9 +995,11 @@ public final class VaultRepository {
         for (name, preference) in emptyAlbums where !occupied.contains(name) && preferences[name] == nil {
             preferences[name] = preference
         }
-        guard preferences.count > (next.albumPreferences?.count ?? 0) else { return }
         guard preferences.count <= 500 else { throw NewAlbumError.full }
         next.albumPreferences = preferences
+        var directory = next.albumDirectory ?? .init()
+        try directory.merge(folders.subset(next.albumNames, includeEmpty: true))
+        next.albumDirectory = directory
         try persist(next, key: key, header: header)
         manifest = next
     }
@@ -1108,6 +1164,12 @@ public final class VaultRepository {
             var claimed = Set<UUID>()
             var exclusions: [CloudProvider: Set<UUID>] = [:]
             let input = review?.sources.first(where: { $0.root == source.root })
+            // Existing memberships keep their position. Append incoming batches
+            // in their source order, including when a duplicate maps to a local ID.
+            let orderOffset: UInt32 = next.items.isEmpty ? 0 : next.nextAlbumOrder
+            func importedOrder(_ item: VaultItem, _ name: String) -> UInt32 {
+                UInt32(clamping: UInt64(orderOffset) + UInt64(item.order(in: name)))
+            }
             for item in roots {
                 try Task.checkCancellation()
                 let resources = try source.importResources(for: item)
@@ -1139,7 +1201,8 @@ public final class VaultRepository {
                         let names = LibraryOrganization.names(next.items[index].albumNames + item.albumNames)
                         let tags = LibraryOrganization.names((next.items[index].tags ?? []) + (item.tags ?? []), limit: 64)
                         guard names.count <= 24, tags.count <= 32 else { throw VaultError.limit }
-                        next.items[index].albums = names; next.items[index].album = names.first; next.items[index].tags = tags
+                        next.items[index].setAlbums(names) { importedOrder(item, $0) }
+                        next.items[index].tags = tags
                         // The signature covers the original and any paired motion.
                         // Fill missing capture dates only. Keep local adjustments,
                         // import times and location choices, including removed GPS.
@@ -1182,6 +1245,8 @@ public final class VaultRepository {
                     copy.latitude = resource.latitude; copy.longitude = resource.longitude
                     copy.favorite = resource.favorite; copy.album = resource.album; copy.storageVersion = 2
                     copy.albums = resource.albums; copy.tags = resource.tags
+                    copy.albumOrder = orderOffset == 0 || resource.albumNames.isEmpty ? resource.albumOrder :
+                        resource.albumNames.map { importedOrder(resource, $0) }
                     copy.deletedAt = includingDeleted ? resource.deletedAt : nil
                     copy.companionID = resource.companionID.flatMap { ids[$0] }; copy.companionType = resource.companionType
                     copy.thumbnailID = resource.thumbnailID.flatMap { ids[$0] }
@@ -1212,10 +1277,15 @@ public final class VaultRepository {
             var albumPreferences = next.albumPreferences ?? [:]
             for (name, preference) in source.manifest?.albumPreferences ?? [:] where selectedNames.contains(name) {
                 if albumPreferences[name] == nil {
-                    albumPreferences[name] = AlbumPreference(pinned: preference.pinned, coverID: preference.coverID.flatMap { mapping[$0] })
+                    albumPreferences[name] = preference.remappingCovers { mapping[$0] }
                 }
             }
             next.albumPreferences = albumPreferences
+            if let incoming = source.manifest?.albumDirectory {
+                var directory = next.albumDirectory ?? .init()
+                try directory.merge(incoming.subset(selectedNames))
+                next.albumDirectory = directory
+            }
         }
         cleanAlbumCovers(&next)
         try next.cloudPreferences?.validate(items: next.items)

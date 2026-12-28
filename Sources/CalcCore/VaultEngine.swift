@@ -42,6 +42,15 @@ public actor VaultEngine {
         try repository.setAlbumPreference(value, name: name, createOnly: createOnly)
         return try repository.albumPreferences()
     }
+    public func albumDirectory() throws -> AlbumDirectory { try repository.albumDirectory() }
+    public func changeFolder(_ change: AlbumFolderChange) throws -> [String: AlbumPreference] {
+        try repository.changeFolder(change)
+        return try repository.albumPreferences()
+    }
+    public func setAlbumOrder(_ names: [String]) throws -> [String: AlbumPreference] {
+        try repository.setAlbumOrder(names)
+        return try repository.albumPreferences()
+    }
     public func searchIndex() throws -> PrivateSearchIndex { try repository.searchIndex() }
     public func saveSearchIndex(_ value: PrivateSearchIndex) throws { try repository.saveSearchIndex(value) }
     public func storageReport() throws -> LibraryStorageReport { try repository.storageReport() }

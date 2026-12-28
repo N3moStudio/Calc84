@@ -22,7 +22,7 @@ extension Calc84UITests {
 
         // Only the empty library's directory and three read-only overviews
         // are recorded. Do this before focusing search or opening any editor.
-        tap("Settings")
+        openLibrarySettings()
         XCTAssertTrue(card.waitForExistence(timeout: 8))
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         XCTAssertTrue(card.isHittable)
@@ -40,24 +40,43 @@ extension Calc84UITests {
         XCTAssertTrue(emergency.waitForExistence(timeout: 8))
         XCTAssertEqual(emergency.value as? String, "0")
         XCTAssertFalse(app.switches["privacy.publicMath"].firstMatch.exists)
-        try captureCalculator("walkthrough-privacy")
-        for (identifier, emptyState) in [("privacy.photoLock", "No Unlocked Items"),
-                                         ("privacy.hidePreview", "No Visible Items"),
-                                         ("privacy.cloudLock", "No Items With Cloud Lock Off")] {
-            let link = app.buttons[identifier].firstMatch
-            XCTAssertTrue(link.waitForExistence(timeout: 8))
-            link.tap()
-            XCTAssertTrue(app.staticTexts[emptyState].waitForExistence(timeout: 8))
-            returnTo("Code & Recovery")
+        XCTAssertLessThan(row("Change Calculator Code").frame.midY, row("Replace Recovery Key").frame.midY)
+        XCTAssertLessThan(row("Replace Recovery Key").frame.midY, emergency.frame.midY)
+        XCTAssertFalse(row("Photo Indexing").exists)
+        for name in ["Hide Preview", "Photo Lock", "Cloud Lock"] {
+            XCTAssertFalse(row(name).exists, name)
         }
+        try captureCalculator("walkthrough-privacy")
+        let help = row("Recovery Help")
+        reveal(help)
+        XCTAssertLessThan(emergency.frame.midY, help.frame.midY)
         returnTo("Settings")
 
         visit("Backups")
-        XCTAssertTrue(row("Create Backup").waitForExistence(timeout: 8))
-        XCTAssertTrue(row("Check a Backup").isEnabled)
+        let guidance = app.descendants(matching: .any).matching(identifier: "backup.guidance").firstMatch
+        XCTAssertTrue(guidance.waitForExistence(timeout: 8))
+        XCTAssertTrue(guidance.label.contains("Files backup needed"))
+        var previous = guidance
+        for name in ["Create Backup", "Import Backup", "Check a Backup", "Send via AirDrop"] {
+            let buttons = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name))
+            XCTAssertTrue(buttons.firstMatch.waitForExistence(timeout: 8), name)
+            XCTAssertEqual(buttons.count, 1, name)
+            XCTAssertTrue(buttons.firstMatch.isEnabled && buttons.firstMatch.isHittable, name)
+            XCTAssertLessThan(previous.frame.midY, buttons.firstMatch.frame.midY, name)
+            previous = buttons.firstMatch
+        }
         Thread.sleep(forTimeInterval: 0.25)
         try captureCalculator("walkthrough-backups")
         returnTo("Settings")
+        for (identifier, emptyState) in [("settings.hidePreview", "No Visible Items"),
+                                         ("settings.photoLock", "No Unlocked Items"),
+                                         ("settings.cloudLock", "No Items With Cloud Lock Off")] {
+            let link = app.buttons[identifier].firstMatch
+            reveal(link)
+            link.tap()
+            XCTAssertTrue(app.staticTexts[emptyState].waitForExistence(timeout: 8))
+            returnTo("Settings")
+        }
         reveal(row("About"))
         visit("About")
         let size = app.descendants(matching: .any).matching(identifier: "settings.librarySize").firstMatch
@@ -69,12 +88,12 @@ extension Calc84UITests {
         Thread.sleep(forTimeInterval: 2.5)
         returnTo("About")
         returnTo("Settings")
-        tap("Done")
+        closeLibrarySettings()
         XCTAssertTrue(empty.waitForExistence(timeout: 10))
 
         // Narrow a shared term, replace the query in the same focused field,
         // and follow the filtered destination without changing its switches.
-        tap("Settings")
+        openLibrarySettings()
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         XCTAssertTrue(card.waitForExistence(timeout: 8))
         field.tap()
@@ -113,10 +132,11 @@ extension Calc84UITests {
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         field.typeText("hide preview\n")
         XCTAssertTrue(backups.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(privacy.isHittable)
-        visit("Code & Recovery")
-        XCTAssertTrue(app.buttons["privacy.hidePreview"].waitForExistence(timeout: 8))
-        XCTAssertEqual(emergency.value as? String, "0")
+        XCTAssertFalse(privacy.exists)
+        let preview = app.buttons["settings.hidePreview"].firstMatch
+        XCTAssertTrue(preview.isHittable)
+        preview.tap()
+        XCTAssertTrue(app.staticTexts["No Visible Items"].waitForExistence(timeout: 8))
         back()
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         tap("Lock & Return to Calculator")
@@ -127,11 +147,11 @@ extension Calc84UITests {
         enter("963852")
         holdEquals()
         XCTAssertTrue(empty.waitForExistence(timeout: 15))
-        tap("Settings")
+        openLibrarySettings()
         XCTAssertTrue(card.waitForExistence(timeout: 8))
         XCTAssertEqual(card.label, originalAppearance)
         XCTAssertTrue(backups.exists && cloud.exists && privacy.exists)
-        tap("Done")
+        closeLibrarySettings()
         XCTAssertTrue(app.buttons["Add to Library"].waitForExistence(timeout: 10))
         XCTAssertTrue(empty.exists)
     }

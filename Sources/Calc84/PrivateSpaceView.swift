@@ -19,7 +19,7 @@ struct PrivateSpaceView: View {
         }.tint(Calc84Palette.color(.accent, theme: theme))
             // The library is a separate full-screen presentation. Updating only
             // the calculator's window preference can leave its status bar stale.
-            .preferredColorScheme(theme.colorMode == "system" ? nil : theme.colorMode == "dark" ? .dark : .light)
+            .preferredColorScheme(theme.preferredScheme)
             .onChange(of: vault.unlocked) { old, new in if old && !new { close() } }
     }
 }

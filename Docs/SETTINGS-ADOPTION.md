@@ -1,6 +1,6 @@
 # Native Settings Kit adoption
 
-> Use the [current feature map](SETTINGS-FEATURE-MAP.md) for navigation. This adoption record includes earlier design iterations and describes the seven-theme interface, Bloom migration and standard Liquid Glass.
+> Use the [current feature map](SETTINGS-FEATURE-MAP.md) for navigation. The current design uses a single black-and-white palette with System, Light and Dark modes. The following record documents earlier design iterations.
 
 November 7, 2026 · 0.12.4/build 20 target. The user subsequently requested a GitHub IPA build and delivery. The earlier 0.12.3/build 19 IPA does not contain these settings changes.
 
@@ -11,7 +11,7 @@ The inventory was recorded before moving controls in [SETTINGS-FEATURE-MAP.md](S
 - Calculator Settings and private Settings start with the larger branded appearance card: existing Calc84 artwork at 70pt, a semantic title, and the current theme/surface summary. About has the larger identity treatment too. At accessibility text sizes, art and text stack vertically.
 - Native rows share simple accent symbols and wrapping semantic text. Related rows share an opaque themed panel rather than each having a separate rounded icon/background. Spacing is consistent across themes; normal rows keep a minimum 52pt height and custom controls a 44pt hit area.
 - Appearance uses larger adaptive theme tiles, one column at accessibility sizes, and selected-state announcements. Solid and Liquid Glass appear first. This **existing** app also retains Theme default and its original Bloom/theme reset semantics; no stored choice is normalized or overwritten merely by visiting the page.
-- Backup Center keeps Create, Import and Test at the top, plus current progress/errors and the actual free-space estimate. Connected Folder, Backup Status, Backup Reminders and Backup Help now have focused native detail pages. Last Saved Copy, recovery-key guidance, restore instructions, provider coverage and every original action remain reachable.
+- Backup Center keeps Create, Import and Test at the top, plus current progress/errors and the actual free-space estimate. Backup Reminders is an inline switch. Connected Folder, Backup Status and Backup Help have focused native detail pages. Last Saved Copy, recovery-key guidance, restore instructions, provider coverage and every original action remain reachable.
 - The export preparation task, `PreparedBackup`, file-picker sheet, security-scoped result lifetime and completion/cancellation callbacks remain owned by `BackupSettingsView`. The connected-folder page invokes its parent's picker action; it does not create another picker/model owner.
 - Cloud account/policy/recovery controls stay in their original views. Provider labels use the shared row treatment and long cloud guidance has a focused help page. About's help pages use the same surfaces.
 - The existing AppearanceRoot remains the single compact-typography owner, including its accessibility passthrough. There is no `.id(theme)`, new navigation root, database, sample settings store, global UIKit appearance change or extra timer/task.

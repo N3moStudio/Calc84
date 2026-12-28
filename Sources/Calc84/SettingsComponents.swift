@@ -30,7 +30,7 @@ struct SettingsRow: View {
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                     : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
                 layout {
-                    Text(title).font(.body.weight(detail == nil ? .regular : .medium))
+                    Text(title).font(.body)
                         .foregroundStyle(Calc84Palette.color(.text, theme: theme))
                         .fixedSize(horizontal: false, vertical: true)
                     if !size.isAccessibilitySize { Spacer(minLength: 0) }
@@ -58,7 +58,7 @@ struct AppearanceSettingsCard: View {
     @Environment(\.studioSize) private var scale
     var body: some View {
         NavigationLink { AppearanceSettingsView().onAppear(perform: onOpen) } label: {
-            HStack(spacing: 15) {
+            HStack(spacing: 16) {
                 if !size.isAccessibilitySize {
                     Calc84Artwork().frame(width: 62, height: 62).accessibilityHidden(true)
                 }
@@ -79,66 +79,94 @@ struct AppearanceSettingsCard: View {
                 }
                 .accessibilityElement(children: .combine)
         }
-        .accessibilityHint("Change text, spacing and theme")
+        .accessibilityHint("Change app icon, interface size and display mode")
         .accessibilityIdentifier("settings.appearance")
     }
 }
 
-struct SettingsThemeTile: View {
-    let theme: Calc84Theme
+struct DisplayModeButton: View {
+    @Environment(\.calc84Theme) private var theme
+    @Environment(\.dynamicTypeSize) private var size
+    @Environment(\.verticalSizeClass) private var heightClass
+    let mode: Calc84Theme
     let selected: Bool
     let action: () -> Void
-    @Environment(\.dynamicTypeSize) private var size
-    private var ink: Color { Calc84Palette.color(.text, theme: theme) }
-    private var accent: Color { Calc84Palette.color(.accent, theme: theme) }
-    private var swatch: some View {
-        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-            .font(.body.weight(.medium)).foregroundStyle(accent)
-            .accessibilityHidden(true)
-    }
-    @ViewBuilder private var preview: some View {
-        #if targetEnvironment(simulator) && CALC84_REVIEW_B
-        let layout = size.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-            : AnyLayout(HStackLayout(spacing: 12))
-        layout {
-            HStack(spacing: 4) {
-                Circle().fill(accent).frame(width: 16, height: 16)
-                Circle().fill(Calc84Palette.color(.secondary, theme: theme)).frame(width: 16, height: 16)
-                Circle().fill(ink).frame(width: 16, height: 16)
-            }.accessibilityHidden(true)
-            Text(theme.title).font(.body.weight(.medium)).foregroundStyle(ink)
-                .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-            swatch
-        }
-        #else
-        HStack(spacing: 8) {
-            if !size.isAccessibilitySize {
-                HStack(spacing: -8) {
-                    let colors = [ink, Calc84Palette.color(.secondary, theme: theme), accent]
-                    ForEach(colors.indices, id: \.self) { index in
-                        Circle().fill(colors[index]).frame(width: 20, height: 20)
-                            .overlay(Circle().strokeBorder(Calc84Palette.color(.canvas, theme: theme), lineWidth: 2))
-                    }
-                }
-                .accessibilityHidden(true)
+
+    private var check: some View {
+        ZStack {
+            if selected {
+                Circle().fill(Calc84Palette.color(.accent, theme: theme))
+                Image(systemName: "checkmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Calc84Palette.color(.onAccent, theme: theme))
+            } else {
+                Circle().strokeBorder(Calc84Palette.color(.muted, theme: theme), lineWidth: 1)
             }
-            Text(theme.title).font(.subheadline.weight(.semibold)).foregroundStyle(ink)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            swatch
         }
-        #endif
+        .frame(width: 22, height: 22)
+        .accessibilityHidden(true)
     }
+
     var body: some View {
+        let stacked = size.isAccessibilitySize
+        let layout = stacked ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 8))
         Button(action: action) {
-            preview.padding(.horizontal, 12).padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-                .background(Calc84Palette.color(.canvas, theme: theme), in: RoundedRectangle(cornerRadius: 16))
-                .overlay(RoundedRectangle(cornerRadius: 16)
-                    .strokeBorder(accent.opacity(selected ? 1 : 0.25), lineWidth: selected ? 2 : 1))
-                .contentShape(RoundedRectangle(cornerRadius: 16))
-        }.buttonStyle(StudioTileStyle()).accessibilityLabel(Text(theme.title))
-            .accessibilityValue(Text(theme.detail)).accessibilityAddTraits(selected ? [.isSelected] : [])
+            layout {
+                DisplayModePreview(mode: mode)
+                    .aspectRatio(4.0 / 7.0, contentMode: .fit)
+                    .frame(width: stacked || heightClass == .compact ? 40 : 64)
+                    .accessibilityHidden(true)
+                Text(mode.title).font(.subheadline.weight(.medium))
+                    .foregroundStyle(Calc84Palette.color(.text, theme: theme))
+                    .multilineTextAlignment(stacked ? .leading : .center)
+                    .fixedSize(horizontal: false, vertical: true)
+                if stacked { Spacer(minLength: 0) }
+                check
+            }
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(StudioTileStyle())
+        .accessibilityLabel(Text(mode.title))
+        .accessibilityHint(Text(mode.detail))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// A schematic screen, independent of the selected mode and of any library contents.
+private struct DisplayModePreview: View {
+    @Environment(\.calc84Theme) private var theme
+    let mode: Calc84Theme
+
+    var body: some View {
+        let outline = Calc84Palette.color(.muted, theme: theme)
+        let split = mode == .system
+        let darkOnly = mode == .dark
+        return Canvas { context, size in
+            let unit = size.width / 64
+            context.scaleBy(x: unit, y: unit)
+            let outer = Path(roundedRect: CGRect(x: 0.5, y: 0.5, width: 63, height: 111), cornerRadius: 13)
+            context.stroke(outer, with: .color(outline), lineWidth: 1)
+            let screen = Path(roundedRect: CGRect(x: 4, y: 4, width: 56, height: 104), cornerRadius: 10)
+            for dark in [false, true] where split || darkOnly == dark {
+                var layer = context
+                if split && dark {
+                    layer.clip(to: Path { path in
+                        path.move(to: CGPoint(x: 60, y: 4))
+                        path.addLine(to: CGPoint(x: 60, y: 108))
+                        path.addLine(to: CGPoint(x: 4, y: 108))
+                        path.closeSubpath()
+                    })
+                }
+                layer.fill(screen, with: .color(dark ? .black : .white))
+                for y: CGFloat in [26, 53, 70, 87] {
+                    let rect = CGRect(x: 10, y: y, width: 44, height: y == 26 ? 22 : 12)
+                    layer.fill(Path(roundedRect: rect, cornerRadius: 4), with: .color(Color(white: dark ? 0.18 : 0.84)))
+                }
+            }
+            let island = Path(roundedRect: CGRect(x: 21, y: 7, width: 22, height: 6), cornerRadius: 3)
+            context.fill(island, with: .color(.black))
+        }
     }
 }
 #endif

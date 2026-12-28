@@ -73,9 +73,13 @@ struct CaptureMetadataEditor: View {
                 if hasDate {
                     DatePicker("Date taken", selection: dateSelection, displayedComponents: [.date, .hourAndMinute])
                 }
+                LabeledContent("Imported") {
+                    Text(item.added, format: .dateTime)
+                }
+                .accessibilityIdentifier("metadata.imported")
             } header: { Text("Date and time") } footer: {
                 if hasDate {
-                    Text("Times are in \(TimeZone.current.identifier). The import date stays the same.")
+                    Text("Times are in \(TimeZone.current.identifier). The import date can’t be changed.")
                 } else {
                     Text("The original has no date. Choose when it was taken.")
                 }

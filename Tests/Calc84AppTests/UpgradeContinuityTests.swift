@@ -216,8 +216,9 @@ final class UpgradeContinuityTests: XCTestCase {
         try check(try await vault.engine.identifier() == prior.library)
         guard let photo = prior.items.first(where: { $0.name == "sample.png" }) else { throw VaultError.invalidBackup }
         try await checkLocked(vault.engine, item: photo.id)
-        try check(Calc84Palette.theme == .blueprint)
-        try check(Calc84Theme(storedValue: "titanium") == .bloom)
+        try check(Calc84Palette.theme == .dark)
+        try check(UserDefaults.standard.string(forKey: Calc84Palette.themeKey) == "blueprint")
+        try check(Calc84Theme(storedValue: "titanium") == .dark)
         try check(!AppPreferences.cellular() && !AppPreferences.reminders())
 
         var request = record(prior.library)

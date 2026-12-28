@@ -64,24 +64,34 @@ extension Calc84UITests {
         XCTAssertTrue(bar.waitForExistence(timeout: 15))
         XCTAssertEqual(app.tabBars.count, 1)
         let library = bar.buttons["Library"]
-        let albums = bar.buttons["Albums"]
-        let search = bar.buttons["Search"]
-        XCTAssertTrue(library.isSelected)
-        XCTAssertFalse(albums.isSelected)
-        XCTAssertFalse(search.isSelected)
+        let collections = bar.buttons["Collections"]
+        let search = librarySearchTab
+        assertLibraryTabSelected("Library")
+        XCTAssertFalse(collections.frame.intersects(search.frame))
 
-        albums.tap()
-        XCTAssertTrue(albums.isSelected)
-        XCTAssertFalse(library.isSelected)
-        XCTAssertFalse(search.isSelected)
+        collections.tap()
+        assertLibraryTabSelected("Collections")
         let recentlyDeleted = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Recently Deleted")).firstMatch
         XCTAssertTrue(recentlyDeleted.waitForExistence(timeout: 5))
 
-        try captureCalculator("albums")
+        try captureCalculator("collections")
+        for label in ["Favorites", "Duplicates", "Hidden"] {
+            let shortcut = app.buttons[label].firstMatch
+            XCTAssertTrue(shortcut.isHittable, label)
+            XCTAssertGreaterThanOrEqual(shortcut.frame.height, 43.9, label)
+        }
+        app.buttons["Favorites"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["No Favs Yet"].waitForExistence(timeout: 8))
+        collections.tap()
+        XCTAssertTrue(recentlyDeleted.waitForExistence(timeout: 8))
+        app.buttons["Duplicates"].firstMatch.tap()
+        let duplicates = app.navigationBars["Exact Copies"]
+        XCTAssertTrue(duplicates.waitForExistence(timeout: 8))
+        duplicates.buttons["Done"].tap()
+        XCTAssertTrue(duplicates.waitForNonExistence(timeout: 8))
+
         search.tap()
-        XCTAssertTrue(search.isSelected)
-        XCTAssertFalse(library.isSelected)
-        XCTAssertFalse(albums.isSelected)
+        assertLibraryTabSelected("Search")
         let searchField = app.textFields.matching(NSPredicate(
             format: "label BEGINSWITH %@ OR placeholderValue BEGINSWITH %@", "Search names, albums", "Search names, albums"
         )).firstMatch
@@ -94,10 +104,13 @@ extension Calc84UITests {
             try captureCalculator("search")
         }
 
+        let done = app.buttons["Done"].firstMatch
+        XCTAssertTrue(done.isHittable)
+        done.tap()
+        XCTAssertTrue(recentlyDeleted.waitForExistence(timeout: 8))
+        assertLibraryTabSelected("Collections")
         library.tap()
-        XCTAssertTrue(library.isSelected)
-        XCTAssertFalse(albums.isSelected)
-        XCTAssertFalse(search.isSelected)
+        assertLibraryTabSelected("Library")
         XCTAssertTrue(app.buttons["Add to Library"].isHittable)
     }
 }

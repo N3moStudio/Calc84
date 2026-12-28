@@ -74,6 +74,228 @@ final class LibraryToolsTests: XCTestCase {
         XCTAssertEqual(legacy.albumNames, ["Summer"])
         XCTAssertTrue(LibraryOrganization.matches(legacy, query: "summer img"))
     }
+    func testLegacyAlbumCoverAndMembershipsKeepTheirOrder() throws {
+        let repo = try library()
+        let items = try (0..<5).map { index -> VaultItem in
+            var photo = try item(repo, data: "legacy \(index)")
+            photo.album = "A"
+            photo.albums = ["A", "B"]
+            let encoded = try JSONEncoder().encode(photo)
+            XCTAssertFalse(String(decoding: encoded, as: UTF8.self).contains("albumOrder"))
+            return try JSONDecoder().decode(VaultItem.self, from: encoded)
+        }
+        let legacy = try JSONSerialization.data(withJSONObject: ["pinned": true, "coverID": items[2].id.uuidString])
+        let preference = try JSONDecoder().decode(AlbumPreference.self, from: legacy)
+        XCTAssertEqual(preference, .init(pinned: true, coverID: items[2].id))
+        XCTAssertEqual(preference.coverItems(in: items, album: "A"), [items[2]])
+        XCTAssertEqual(AlbumPreference().coverItems(in: items, album: "B"), Array(items.prefix(4)))
+    }
+
+    func testAutomaticAlbumCoversRespectBatchOrderAcrossRemovalAndRestore() throws {
+        let repo = try library()
+        let ids = try (0..<6).map { try item(repo, data: "image \($0)").id }
+        func cover(_ album: String, in source: VaultRepository) -> [UUID] {
+            let members = source.items.filter { $0.albumNames.contains(album) && $0.deletedAt == nil }
+            return AlbumPreference().coverItems(in: members, album: album).map(\.id)
+        }
+        try repo.organize(ids: [ids[5]], albums: ["A"], tags: [], mode: .add)
+        try repo.organize(ids: [ids[3], ids[2]], albums: ["A", "B"], tags: [], mode: .add)
+        try repo.organize(ids: Set(ids), albums: ["B", "A"], tags: ["trip"], mode: .add)
+        XCTAssertEqual(cover("A", in: repo), [ids[5], ids[2], ids[3], ids[0]])
+        XCTAssertEqual(cover("B", in: repo), [ids[2], ids[3], ids[0], ids[1]])
+        try repo.organize(ids: [ids[2]], albums: ["A"], tags: [], mode: .remove)
+        try repo.organize(ids: [ids[2]], albums: ["A"], tags: [], mode: .add)
+        let copy = try restored(repo)
+        XCTAssertEqual(cover("A", in: copy), [ids[5], ids[3], ids[0], ids[1]])
+        XCTAssertEqual(cover("B", in: copy), [ids[2], ids[3], ids[0], ids[1]])
+    }
+
+    func testFourPhotoCoverRemapsProtectedCopiesAndRetainsLocalOrderOnMerge() throws {
+        let source = try library(), destination = try library()
+        let ids = try (0..<4).map { try item(source, data: "photo \($0)").id }
+        let local = try item(destination, data: "already in album")
+        let duplicate = try item(destination, data: "photo 3")
+        try destination.organize(ids: [local.id], albums: ["A"], tags: [], mode: .add)
+        try destination.organize(ids: [duplicate.id], albums: ["Local"], tags: [], mode: .add)
+        try source.organize(ids: [ids[3]], albums: ["A"], tags: [], mode: .add)
+        try source.organize(ids: Set(ids), albums: ["A"], tags: [], mode: .add)
+        try source.setPreviewHidden(ids: [ids[3]], enabled: true)
+        try source.setDeletionProtection(ids: [ids[3]], enabled: true)
+        let custom = AlbumPreference(pinned: true, collageIDs: [ids[2], ids[3], ids[1], ids[0]])
+        try source.setAlbumPreference(custom, name: "A")
+        let copy = try restored(source)
+        XCTAssertEqual(try copy.albumPreferences()["A"], custom)
+        let result = try destination.importBackup(copy, selected: Set(ids))
+        XCTAssertEqual(result.skipped, 1)
+        let members = result.items.filter { $0.albumNames.contains("A") }
+        let automatic = AlbumPreference().coverItems(in: members, album: "A")
+        XCTAssertEqual(automatic.prefix(2).map(\.id), [local.id, duplicate.id])
+        let remapped = try XCTUnwrap(destination.albumPreferences()["A"])
+        let ordered = remapped.coverItems(in: members, album: "A")
+        XCTAssertEqual(try ordered.map { try destination.contents(of: $0.id) },
+                       [2, 3, 1, 0].map { Data("photo \($0)".utf8) })
+        XCTAssertEqual(ordered[1].id, duplicate.id)
+        XCTAssertTrue(ordered[1].isPreviewHidden && ordered[1].isDeletionProtected)
+        XCTAssertEqual(ordered[1].albumNames, ["Local", "A"])
+        try destination.organize(ids: [duplicate.id], albums: ["A"], tags: [], mode: .remove)
+        XCTAssertEqual(try destination.albumPreferences()["A"], .init(pinned: true))
+        XCTAssertTrue(try destination.contents(of: duplicate.id) == Data("photo 3".utf8))
+    }
+
+    func testPartialBackupsDropUnavailableCollagesWithoutLeakingCoverIDs() throws {
+        let repo = try library()
+        let ids = try (0..<4).map { try item(repo, data: "tile \($0)").id }
+        try repo.organize(ids: Set(ids), albums: ["A"], tags: [], mode: .add)
+        for invalid in [Array(ids.prefix(3)), [ids[0], ids[0], ids[1], ids[2]], Array(ids.prefix(3)) + [UUID()]] {
+            XCTAssertThrowsError(try repo.setAlbumPreference(.init(collageIDs: invalid), name: "A"))
+        }
+        XCTAssertThrowsError(try repo.setAlbumPreference(.init(coverID: ids[0], collageIDs: ids), name: "A"))
+        try repo.setAlbumPreference(.init(pinned: true, collageIDs: ids), name: "A")
+        let allowed = Set(ids.prefix(3))
+        let partial = try library()
+        _ = try partial.importBackup(repo, selected: allowed)
+        XCTAssertEqual(try partial.albumPreferences()["A"], .init(pinned: true))
+        try repo.setCloudPolicy(.init(selected: allowed, blocked: [ids[3]]), provider: .mega)
+        let plan = try repo.cloudPlan(provider: .mega)
+        let file = directory.appendingPathComponent("collage.c84backup")
+        try CloudBackup.assemble(plan.snapshot, objects: plan.sources, to: file)
+        let copy = VaultRepository(root: directory.appendingPathComponent("collage"))
+        try copy.restore(from: file, password: secret)
+        XCTAssertEqual(Set(copy.items.map(\.id)), allowed)
+        XCTAssertEqual(try copy.albumPreferences()["A"], .init(pinned: true))
+    }
+
+    func testCustomAlbumOrderPreservesPinsCoversAndEmptyAlbumsThroughRestore() throws {
+        let repo = try library(), photo = try item(repo)
+        try repo.organize(ids: [photo.id], albums: ["Zoo", "Alpine", "Garden"], tags: [], mode: .add)
+        try repo.setAlbumPreference(.init(pinned: true, coverID: photo.id), name: "Garden")
+        try repo.setAlbumPreference(.init(), name: "Empty", createOnly: true)
+        let order = ["Garden", "Zoo", "Empty", "Alpine"]
+        try repo.setAlbumOrder(order)
+        let copy = try restored(repo)
+        let saved = try copy.albumPreferences()
+        XCTAssertEqual(LibraryOrganization.orderedAlbums([], preferences: saved), order)
+        XCTAssertEqual(LibraryOrganization.orderedAlbums([], preferences: saved, sort: .name),
+                       ["Garden", "Alpine", "Empty", "Zoo"])
+        XCTAssertEqual(saved["Garden"]?.coverID, photo.id)
+        XCTAssertEqual(saved["Garden"]?.pinned, true)
+        XCTAssertEqual(saved["Empty"]?.rank, 2)
+        try copy.setAlbumPreference(.init(pinned: true), name: "Alpine")
+        let edited = try copy.albumPreferences()
+        XCTAssertEqual(edited["Alpine"]?.rank, 3)
+        XCTAssertEqual(LibraryOrganization.orderedAlbums(["New"], preferences: edited),
+                       ["Garden", "Alpine", "Zoo", "Empty", "New"])
+        let destination = try library()
+        _ = try destination.importBackup(copy, selected: [photo.id])
+        let imported = try destination.albumPreferences()
+        XCTAssertEqual(imported["Garden"]?.coverID, destination.items.first?.id)
+        XCTAssertEqual(imported["Zoo"]?.rank, 1)
+        XCTAssertNil(imported["Empty"])
+    }
+
+    func testAlbumOrderRejectsStaleOrDuplicateNamesWithoutPartialWrites() throws {
+        let repo = try library(), photo = try item(repo)
+        try repo.organize(ids: [photo.id], albums: ["Travel", "Garden"], tags: [], mode: .add)
+        try repo.setAlbumOrder(["Travel", "Garden"])
+        let saved = try repo.albumPreferences()
+        let file = repo.root.appendingPathComponent("index.enc")
+        let index = try Data(contentsOf: file)
+        for invalid in [["Garden"], ["Garden", "Garden"], ["Garden", "Other"]] {
+            XCTAssertThrowsError(try repo.setAlbumOrder(invalid))
+        }
+        XCTAssertEqual(try repo.albumPreferences(), saved)
+        XCTAssertEqual(try Data(contentsOf: file), index)
+        repo.lock()
+        XCTAssertThrowsError(try repo.setAlbumOrder(["Garden", "Travel"]))
+    }
+
+    func testEncryptedFoldersRenameMoveOutDeleteAndRestoreWithoutChangingContents() throws {
+        let repo = try library(), photo = try item(repo)
+        try repo.organize(ids: [photo.id], albums: ["Garden", "Coast"], tags: [], mode: .add)
+        try repo.setAlbumPreference(.init(pinned: true, coverID: photo.id), name: "Garden")
+        try repo.setPreviewHidden(ids: [photo.id], enabled: true)
+        let original = repo.items
+        try repo.changeFolder(.create("Trips"))
+        let id = try XCTUnwrap(repo.albumDirectory().folders.first?.id)
+        try repo.changeFolder(.move(["Garden", "Coast"], to: id))
+        try repo.changeFolder(.rename(id, "Private Summer Trips"))
+        try repo.changeFolder(.move(["Coast"], to: nil))
+        let copy = try restored(repo)
+        let directory = try copy.albumDirectory()
+        XCTAssertEqual(directory.folders.first?.name, "Private Summer Trips")
+        XCTAssertEqual(directory.folderID(for: "Garden"), id)
+        XCTAssertNil(directory.folderID(for: "Coast"))
+        let encrypted = try Data(contentsOf: copy.root.appendingPathComponent("index.enc"))
+        XCTAssertNil(encrypted.range(of: Data("Private Summer Trips".utf8)))
+        XCTAssertThrowsError(try copy.changeFolder(.create("  private summer trips  ")))
+        XCTAssertThrowsError(try copy.changeFolder(.move(["Coast", "Gone"], to: id)))
+        XCTAssertThrowsError(try copy.changeFolder(.move(["Coast"], to: UUID())))
+        XCTAssertEqual(try copy.albumDirectory(), directory)
+        try copy.changeFolder(.delete(id))
+        XCTAssertTrue(try copy.albumDirectory().folders.isEmpty)
+        XCTAssertNil(try copy.albumDirectory().folderID(for: "Garden"))
+        XCTAssertEqual(copy.items, original)
+        XCTAssertEqual(try copy.albumPreferences()["Garden"], .init(pinned: true, coverID: photo.id))
+    }
+
+    func testFreshSetupKeepsEmptyFoldersAndRemapsNestedAlbumCovers() throws {
+        let source = try library(), photo = try item(source)
+        try source.organize(ids: [photo.id], albums: ["Garden"], tags: [], mode: .add)
+        try source.setAlbumPreference(.init(coverID: photo.id), name: "Garden")
+        try source.setAlbumPreference(.init(), name: "Future", createOnly: true)
+        try source.changeFolder(.create("Family"))
+        try source.changeFolder(.create("Empty"))
+        let id = try XCTUnwrap(source.albumDirectory().folders.first?.id)
+        try source.changeFolder(.move(["Garden", "Future"], to: id))
+        let file = directory.appendingPathComponent("folders.c84backup")
+        try source.exportBackup(to: file)
+        let destination = VaultRepository(root: directory.appendingPathComponent("fresh"))
+        try destination.initializeFromBackups([.init(url: file, recovery: secret)], recovery: VaultCode.generateRecovery())
+        let restored = try destination.albumDirectory()
+        XCTAssertEqual(restored, try source.albumDirectory())
+        XCTAssertEqual(restored.folderID(for: "Future"), id)
+        XCTAssertNotEqual(destination.items.first?.id, photo.id)
+        XCTAssertEqual(try destination.albumPreferences()["Garden"]?.coverID, destination.items.first?.id)
+    }
+
+    func testFolderProjectionOmitsUnselectedAndEmptyFoldersAndMergesMatchingNames() throws {
+        let source = try library(), allowed = try item(source, data: "shown"), denied = try item(source, data: "denied")
+        try source.organize(ids: [allowed.id], albums: ["Travel"], tags: [], mode: .add)
+        try source.organize(ids: [denied.id], albums: ["Private"], tags: [], mode: .add)
+        for name in ["Family", "Private Folder", "Empty Folder"] { try source.changeFolder(.create(name)) }
+        let folders = try source.albumDirectory().folders
+        try source.changeFolder(.move(["Travel"], to: folders[0].id))
+        try source.changeFolder(.move(["Private"], to: folders[1].id))
+        let destination = try library()
+        try destination.changeFolder(.create("Family"))
+        let local = try XCTUnwrap(destination.albumDirectory().folders.first)
+        _ = try destination.importBackup(source, selected: [allowed.id])
+        XCTAssertEqual(try destination.albumDirectory().folders, [local])
+        XCTAssertEqual(try destination.albumDirectory().folderID(for: "Travel"), local.id)
+        try source.setCloudPolicy(.init(selected: [allowed.id], blocked: [denied.id]), provider: .mega)
+        let plan = try source.cloudPlan(provider: .mega)
+        let file = directory.appendingPathComponent("folder-subset.c84backup")
+        try CloudBackup.assemble(plan.snapshot, objects: plan.sources, to: file)
+        let copy = VaultRepository(root: directory.appendingPathComponent("subset-folder"))
+        try copy.restore(from: file, password: secret)
+        let projected = try copy.albumDirectory()
+        XCTAssertEqual(projected.folders.map(\.name), ["Family"])
+        XCTAssertEqual(Set(projected.entries.keys), ["Travel"])
+        XCTAssertEqual(projected.folderID(for: "Travel"), folders[0].id)
+    }
+
+    func testDateSortingSeparatesCreationAndModificationAndPinsStayFirst() throws {
+        var directory = AlbumDirectory()
+        directory.touch(["Z"], now: Date(timeIntervalSinceReferenceDate: 1))
+        directory.touch(["A"], now: Date(timeIntervalSinceReferenceDate: 2))
+        directory.touch(["Z"], now: Date(timeIntervalSinceReferenceDate: 3))
+        let preferences = ["Pinned": AlbumPreference(pinned: true)]
+        XCTAssertEqual(LibraryOrganization.orderedAlbums(["A", "Z"], preferences: preferences, sort: .created,
+                                                         directory: directory), ["Pinned", "A", "Z"])
+        XCTAssertEqual(LibraryOrganization.orderedAlbums(["A", "Z"], preferences: preferences, sort: .modified,
+                                                         directory: directory), ["Pinned", "Z", "A"])
+    }
+
     func testMembershipChangesNeverDuplicateOrRewriteMedia() throws {
         let repo = try library(), photo = try item(repo)
         let original = try Data(contentsOf: repo.root.appendingPathComponent(photo.id.uuidString + ".enc"))

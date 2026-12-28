@@ -2,7 +2,16 @@
 import SwiftUI
 import CalcCore
 
-private struct ThemeKey: EnvironmentKey { static let defaultValue = Calc84Theme.bloom }
+private struct ThemeKey: EnvironmentKey { static let defaultValue = Calc84Theme.defaultStyle }
+extension Calc84Theme {
+    var preferredScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+}
 extension EnvironmentValues {
     var calc84Theme: Calc84Theme { get { self[ThemeKey.self] } set { self[ThemeKey.self] = newValue } }
 }
@@ -52,12 +61,13 @@ enum Calc84Palette {
         }
     }
     static func color(_ ink: Calc84Theme.Ink, theme: Calc84Theme = theme) -> Color { Color(uiColor: ui(ink, theme: theme)) }
-    static func warning(theme: Calc84Theme) -> Color {
-        Color(uiColor: UIColor { traits in
-            theme.isDark(systemDark: traits.userInterfaceStyle == .dark)
-                ? UIColor(red: 1, green: 0.624, blue: 0.584, alpha: 1)
-                : UIColor(red: 0.639, green: 0.216, blue: 0.243, alpha: 1)
-        })
+    static func warning(theme: Calc84Theme) -> Color { color(.text, theme: theme) }
+}
+
+private struct MonochromeSwitchStyle: ToggleStyle {
+    let theme: Calc84Theme
+    func makeBody(configuration: Configuration) -> some View {
+        Toggle(configuration).tint(Calc84Palette.color(.controlTrack, theme: theme))
     }
 }
 /// No theme-dependent identity: calculations, navigation, imports and zoom survive.
@@ -68,12 +78,14 @@ struct AppearanceRoot: ViewModifier {
     func body(content: Content) -> some View {
         content.modifier(StudioPresentation())
             .environment(\.calc84Theme, theme)
+            .toggleStyle(MonochromeSwitchStyle(theme: theme))
             .tint(Calc84Palette.color(.accent, theme: theme))
             .foregroundStyle(Calc84Palette.color(.text, theme: theme))
-            .preferredColorScheme(theme.colorMode == "system" ? nil : theme.colorMode == "dark" ? .dark : .light)
+            .preferredColorScheme(theme.preferredScheme)
     }
 }
 struct SettingsScreen: ViewModifier {
+    var directory = false
     @Environment(\.studioSize) private var scale
     @Environment(\.calc84Theme) private var theme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -81,14 +93,14 @@ struct SettingsScreen: ViewModifier {
     func body(content: Content) -> some View {
         let list = content.scrollContentBackground(.hidden).background(Calc84Palette.color(.canvas, theme: theme))
             .listStyle(.insetGrouped).listRowSpacing(0)
-            .listSectionSpacing((theme == .porcelain ? 28 : Calc84Layout.sectionGap) + scale.extraTextSpacing)
+            .listSectionSpacing((directory ? Calc84Layout.sectionGap / 2 : Calc84Layout.sectionGap) + scale.extraTextSpacing)
             .environment(\.defaultMinListRowHeight, 56)
             // A sheet can supply its own system Dynamic Type category. Apply
             // the stored scale inside it, always relative to the original size.
             .modifier(StudioPresentation())
             // Sheets intercept this preference; keep native chrome in sync with
             // the themed surface without replacing navigation or its active work.
-            .preferredColorScheme(theme.colorMode == "system" ? nil : theme.colorMode == "dark" ? .dark : .light)
+            .preferredColorScheme(theme.preferredScheme)
         if #available(iOS 26.0, *) {
             list
         } else {
@@ -104,8 +116,16 @@ extension View {
 /// Only app-owned lists/forms are themed; system pickers and share sheets stay native.
 struct ThemedList<Content: View>: View {
     @Environment(\.calc84Theme) private var theme
+    var directory = false
     @ViewBuilder var content: () -> Content
-    var body: some View { List { content().listRowBackground(Calc84Palette.color(.surface, theme: theme)).listRowSeparatorTint(Calc84Palette.color(.text, theme: theme).opacity(0.10)) }.settingsScreen() }
+    var body: some View {
+        List {
+            content()
+                .listRowInsets(directory ? EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16) : nil)
+                .listRowBackground(Calc84Palette.color(.surface, theme: theme))
+                .listRowSeparatorTint(Calc84Palette.color(.text, theme: theme).opacity(directory ? 0.14 : 0.10))
+        }.modifier(SettingsScreen(directory: directory))
+    }
 }
 struct ThemedForm<Content: View>: View {
     @Environment(\.calc84Theme) private var theme
@@ -120,43 +140,42 @@ struct AppearanceSettingsView: View {
     @AppStorage(Calc84Palette.themeKey) private var theme = Calc84Theme.defaultStyle.rawValue
     @Environment(\.dynamicTypeSize) private var size
     private var selectedTheme: Calc84Theme { Calc84Theme(storedValue: theme) }
-    private var columns: [GridItem] {
-        #if targetEnvironment(simulator) && CALC84_REVIEW_B
-        return [GridItem(.flexible())]
-        #else
-        return size >= .xxLarge ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 168), spacing: 8)]
-        #endif
-    }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 HomeIconLink()
-                    .padding(.horizontal, 16).padding(.top, 16)
-                StudioSizeSection(surface: Calc84Palette.color(.surface, theme: selectedTheme),
-                                  symbolColor: Calc84Palette.color(.secondary, theme: selectedTheme),
-                                  valueColor: Calc84Palette.color(.muted, theme: selectedTheme))
-                    .padding(.horizontal, 16)
-                VStack(alignment: .leading, spacing: 8) {
-                    StudioHeading("Theme").accessibilityAddTraits(.isHeader)
-                    LazyVGrid(columns: columns, spacing: 8) {
-                        ForEach(Calc84Theme.allCases) { choice in
-                            SettingsThemeTile(theme: choice, selected: selectedTheme == choice) {
-                                theme = choice.rawValue
-                            }
-                        }
-                    }
-                    Button("Reset Appearance") { theme = Calc84Theme.defaultStyle.rawValue }
-                        .buttonStyle(StudioAction(kind: .secondary, radius: 16, compact: true))
-                }
-                .padding(.horizontal, 16)
+                // Keep the size controls close at hand when the previews need three rows.
+                if size.isAccessibilitySize { StudioSizeSection() }
+                displayModes
+                if !size.isAccessibilitySize { StudioSizeSection() }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding([.horizontal, .top], 16)
             .padding(.bottom, 24)
         }
         .background(Calc84Palette.color(.canvas, theme: selectedTheme))
         .modifier(StudioPresentation())
-        .preferredColorScheme(selectedTheme.colorMode == "system" ? nil : selectedTheme.colorMode == "dark" ? .dark : .light)
-        .navigationTitle("Appearance").navigationBarTitleDisplayMode(.inline)
+        .preferredColorScheme(selectedTheme.preferredScheme)
+        .studioPageTitle("Appearance")
+    }
+
+    private var displayModes: some View {
+        let layout = size.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return VStack(alignment: .leading, spacing: 8) {
+            StudioHeading("Display mode").padding(.horizontal, 16).accessibilityAddTraits(.isHeader)
+            layout {
+                ForEach(Calc84Theme.allCases) { choice in
+                    DisplayModeButton(mode: choice, selected: selectedTheme == choice) {
+                        theme = choice.rawValue
+                    }
+                }
+            }
+            .padding(16)
+            .background(Calc84Palette.color(.surface, theme: selectedTheme),
+                        in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        }
     }
 }
 #endif

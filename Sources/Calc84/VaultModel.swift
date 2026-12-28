@@ -23,6 +23,7 @@ final class VaultModel: ObservableObject {
     @Published var items: [VaultItem] = []
     @Published var cloudPreferences = CloudPreferences()
     @Published var albumPreferences: [String: AlbumPreference] = [:]
+    @Published var albumDirectory = AlbumDirectory()
     @Published var unlocked = false
     @Published var exists = false
     @Published private(set) var busy = false
@@ -340,7 +341,7 @@ final class VaultModel: ObservableObject {
         folderBackupWork?.cancel(); folderBackupWork = nil; fileDeletionTask?.cancel()
         fileImportReview = nil; failedFileAccess = nil
         failedPhotos = []; failedFiles = []; failedImportCount = 0
-        cloud.lock(); cloud.setLibrary(nil); textSearch.lock(); cloudPreferences = .init(); albumPreferences = [:]
+        cloud.lock(); cloud.setLibrary(nil); textSearch.lock(); cloudPreferences = .init(); albumPreferences = [:]; albumDirectory = .init()
         generation = UUID(); unlocked = false; items = []; status = ""; message = nil; photoImportReview = nil
         if let pendingBackup { finishBackupExport(pendingBackup, destination: nil) }
         lockTask = Task { await engine.lock(); exists = await engine.exists() }
@@ -391,8 +392,9 @@ final class VaultModel: ObservableObject {
         let ticket = generation
         do {
             let preferences = try await engine.albumPreferences()
+            let directory = try await engine.albumDirectory()
             guard unlocked, ticket == generation else { return }
-            albumPreferences = preferences
+            albumPreferences = preferences; albumDirectory = directory
             await textSearch.load(vault: self)
         } catch { if unlocked, ticket == generation { message = error.localizedDescription } }
     }
@@ -403,17 +405,29 @@ final class VaultModel: ObservableObject {
             let result = try await engine.organize(ids: ids, albums: albums, tags: tags, mode: mode)
             guard recordCommittedChange(in: ticket) else { return false }
             let preferences = try await engine.albumPreferences()
+            let directory = try await engine.albumDirectory()
             guard unlocked, ticket == generation else { return false }
-            items = result; albumPreferences = preferences; scheduleAutomaticBackup(); return true
+            items = result; albumPreferences = preferences; albumDirectory = directory; scheduleAutomaticBackup(); return true
         } catch { if ticket == generation { message = error.localizedDescription }; return false }
     }
     func setAlbumPreference(_ value: AlbumPreference, name: String, createOnly: Bool = false) async -> Bool {
+        await changeAlbumPreferences { try await $0.setAlbumPreference(value, name: name, createOnly: createOnly) }
+    }
+    func changeFolder(_ change: AlbumFolderChange) async -> Bool {
+        await changeAlbumPreferences { try await $0.changeFolder(change) }
+    }
+    func setAlbumOrder(_ names: [String]) async -> Bool {
+        await changeAlbumPreferences { try await $0.setAlbumOrder(names) }
+    }
+    private func changeAlbumPreferences(_ change: (VaultEngine) async throws -> [String: AlbumPreference]) async -> Bool {
         guard unlocked, !busy else { return false }
         let operationToken = beginOperation(); defer { endOperation(operationToken) }; let ticket = generation
         do {
-            let result = try await engine.setAlbumPreference(value, name: name, createOnly: createOnly)
+            let result = try await change(engine)
             guard recordCommittedChange(in: ticket) else { return false }
-            albumPreferences = result; scheduleAutomaticBackup(); return true
+            let directory = try await engine.albumDirectory()
+            guard unlocked, ticket == generation else { return false }
+            albumPreferences = result; albumDirectory = directory; scheduleAutomaticBackup(); return true
         } catch { if ticket == generation { message = error.localizedDescription }; return false }
     }
     func cancelImport() { importTask?.cancel(); status = "Cancelling import…" }
@@ -429,10 +443,11 @@ final class VaultModel: ObservableObject {
                 guard recordCommittedChange(in: ticket) else { return }
                 let policies = try await engine.cloudPreferences()
                 let preferences = try await engine.albumPreferences()
+                let directory = try await engine.albumDirectory()
                 guard unlocked, ticket == generation else { return }
                 items = result.items
                 cloudPreferences = policies
-                albumPreferences = preferences
+                albumPreferences = preferences; albumDirectory = directory
                 status = "Added \(result.added) items. Left out \(result.skipped)."
                 completion(.success(result)); scheduleAutomaticBackup()
             } catch {

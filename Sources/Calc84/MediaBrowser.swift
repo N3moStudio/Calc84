@@ -459,7 +459,6 @@ private struct MediaBackupStatusRow: View {
     let item: VaultItem
     @ObservedObject var cloud: CloudBackupModel
     @EnvironmentObject private var vault: VaultModel
-    @Environment(\.calc84Theme) private var theme
 
     var body: some View {
         let report = cloud.backupHealth(for: vault, items: [item])
@@ -468,12 +467,7 @@ private struct MediaBackupStatusRow: View {
         NavigationLink {
             CloudItemStatusView(item: item).environmentObject(cloud)
         } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Backup Status")
-                Text(summary).font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Calc84Palette.color(.text, theme: theme))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            SettingsRow(summary, symbol: "externaldrive", detail: "Manage MEGA and Koofr")
         }
         .accessibilityIdentifier("media.backupStatus")
         .accessibilityLabel("Backup Status")
@@ -485,7 +479,6 @@ private struct MediaBackupStatusRow: View {
 private struct CloudLockToggle: View {
     let item: VaultItem
     @EnvironmentObject private var vault: VaultModel
-    @Environment(\.calc84Theme) private var theme
     @State private var confirming = false
     @State private var failed = false
 
@@ -494,15 +487,11 @@ private struct CloudLockToggle: View {
         let locked = blocked.count == CloudProvider.backupProviders.count
         let help = blocked.count == 1
             ? "\(blocked[0].title) is blocked. Turn on to block both services."
-            : "Stops new MEGA and Koofr uploads. Files backups and existing copies stay intact."
+            : "Stop new uploads to MEGA and Koofr"
         Toggle(isOn: Binding(get: { locked }, set: { enabled in
             if enabled { save(true) } else { confirming = true }
         })) {
-            VStack(alignment: .leading, spacing: 4) {
-                Label("Cloud Lock", systemImage: "icloud.slash")
-                Text(help).font(.footnote).foregroundStyle(Calc84Palette.color(.muted, theme: theme))
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            SettingsRow("Cloud Lock", symbol: "icloud.slash", detail: help)
         }
         .disabled(vault.busy || item.deletedAt != nil)
         .accessibilityIdentifier("media.cloudLock")
@@ -511,7 +500,7 @@ private struct CloudLockToggle: View {
         .photoSafetyAlert("Turn Off Cloud Lock?", isPresented: $confirming, presenting: item.id,
                           action: { _ in "Turn Off" }, message: { _ in
             let effect = item.isDeletionProtected ? "Photo Lock will still block uploads." : "Automatic uploads may resume."
-            return "This clears Never Upload for both MEGA and Koofr, including choices made separately. \(effect) To keep one blocked, use Backup Status."
+            return "This clears Never Upload for both MEGA and Koofr, including choices made separately. \(effect) To keep one blocked, tap the backup summary in Details."
         }) { _ in save(false) }
         if failed {
             Text("Couldn’t change Cloud Lock. Try again.").font(.footnote)
@@ -543,10 +532,9 @@ private struct MediaDetailsView: View {
         let symbol = type?.conforms(to: .movie) == true ? "film" : type?.conforms(to: .image) == true ? "photo" : "doc"
         let layout = size.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(spacing: 12))
+            : AnyLayout(HStackLayout(spacing: 14))
         return layout {
-            Image(systemName: symbol).font(.title2)
-                .foregroundStyle(Calc84Palette.color(.accent, theme: theme)).accessibilityHidden(true)
+            StudioIcon(symbol: symbol, color: Calc84Palette.color(.secondary, theme: theme))
             VStack(alignment: .leading, spacing: 4) {
                 Text(value.name).font(.headline).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 Text("\(typeText) · \(sizeText)").font(.subheadline)
@@ -555,6 +543,27 @@ private struct MediaDetailsView: View {
             }
         }.padding(.vertical, 4)
     }
+
+    @ViewBuilder private func dates(for item: VaultItem) -> some View {
+        let captured = item.captured?.formatted(date: .abbreviated, time: .shortened) ?? "Unknown"
+        let imported = item.added.formatted(date: .abbreviated, time: .shortened)
+        if item.deletedAt == nil, let type = UTType(item.contentType),
+           type.conforms(to: .image) || type.conforms(to: .movie) {
+            NavigationLink {
+                CaptureMetadataEditor(item: item)
+            } label: {
+                SettingsRow("Date & Location", symbol: "calendar", value: captured, detail: "Imported " + imported)
+            }
+            .disabled(vault.busy)
+            .accessibilityIdentifier("media.editMetadata")
+            .accessibilityLabel("Date & Location")
+            .accessibilityValue("Date taken \(captured). Imported \(imported)")
+        } else {
+            LabeledContent("Date taken", value: captured)
+            LabeledContent("Imported", value: imported)
+        }
+    }
+
     var body: some View {
         if vault.unlocked, let live = vault.items.first(where: { $0.id == item.id && $0.visible }),
            live.isPreviewHidden == item.isPreviewHidden {
@@ -565,33 +574,34 @@ private struct MediaDetailsView: View {
     private func details(for item: VaultItem) -> some View {
         NavigationStack {
             ThemedForm {
-                Section("File") {
+                Section {
                     fileDetails(item)
                     MediaBackupStatusRow(item: item, cloud: vault.cloud)
-                    if !item.albumNames.isEmpty { LabeledContent("Albums", value: item.albumNames.joined(separator: ", ")) }
-                    if let tags = item.tags, !tags.isEmpty { LabeledContent("Tags", value: tags.joined(separator: ", ")) }
-                }
-                Section("Dates") {
-                    if let date = item.captured { LabeledContent("Date taken") { Text(date, format: .dateTime) } }
-                    else { LabeledContent("Date taken", value: "Unknown") }
-                    LabeledContent("Imported") { Text(item.added, format: .dateTime) }
-                    if item.deletedAt == nil,
-                       let type = UTType(item.contentType), type.conforms(to: .image) || type.conforms(to: .movie) {
-                        NavigationLink("Edit Date & Location") { CaptureMetadataEditor(item: item) }
-                            .disabled(vault.busy)
-                            .accessibilityIdentifier("media.editMetadata")
-                    }
-                }
-                if let duration = item.duration { Section { LabeledContent("Duration", value: Duration.seconds(duration).formatted(.time(pattern: .hourMinuteSecond))) } }
-                if item.companionID != nil { Section { Text("Live Photo · hold the image to play. Both original resources are retained for export.") } }
-                if let latitude = item.latitude, let longitude = item.longitude {
-                    Section("Location") { Text("\(latitude), \(longitude)").textSelection(.enabled) }
                 }
                 if item.deletedAt == nil || item.isDeletionProtected {
                     Section {
-                        if item.deletedAt == nil { CloudLockToggle(item: item) }
+                        if item.supportsConcealment { HidePreviewToggle(item: item) }
                         PhotoLockToggle(item: item)
+                        if item.deletedAt == nil { CloudLockToggle(item: item) }
+                    } header: {
+                        StudioHeading("Protect")
+                    } footer: {
+                        Text("Full backups in Files include locked items. Existing cloud copies stay where they are.")
                     }
+                }
+                Section {
+                    dates(for: item)
+                    if let latitude = item.latitude, let longitude = item.longitude {
+                        LabeledContent("Location") { Text("\(latitude), \(longitude)").textSelection(.enabled) }
+                    }
+                    if !item.albumNames.isEmpty { LabeledContent("Albums", value: item.albumNames.joined(separator: ", ")) }
+                    if let tags = item.tags, !tags.isEmpty { LabeledContent("Tags", value: tags.joined(separator: ", ")) }
+                    if let duration = item.duration {
+                        LabeledContent("Duration", value: Duration.seconds(duration).formatted(.time(pattern: .hourMinuteSecond)))
+                    }
+                    if item.companionID != nil { Text("Live Photo · hold the image to play. Both original resources are retained for export.") }
+                } footer: {
+                    Text("Calc84 shares originals without encryption. They may include location data.")
                 }
             }
             .navigationTitle("Details").navigationBarTitleDisplayMode(.inline)

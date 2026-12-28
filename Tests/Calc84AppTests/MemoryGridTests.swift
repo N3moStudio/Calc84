@@ -113,6 +113,99 @@ final class MemoryGridTests: XCTestCase {
         XCTAssertEqual(groups.flatMap(\.items), ordered)
     }
 
+    func testPhotoLibraryUsesRequestedSquareColumnsAndFullWidthRows() throws {
+        let records = try (0..<12).map { try item(added: 86_400 + Double($0)) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        for columns in [5, 3, 2] {
+            let model = MemoryGrid(sections: sections(records), engine: VaultEngine(root: root), columns: columns,
+                                   style: .photoLibrary, grouping: "Snaps", selection: [], selecting: false, busy: false,
+                                   setSelection: { _ in }, identity: "library", open: { _ in }, action: { _, _ in })
+            let controller = MemoryGridController(model, typeSize: columns == 2 ? .accessibility3 : .large)
+            window.rootViewController = controller
+            window.isHidden = false
+            defer { controller.tearDown(); window.isHidden = true; window.rootViewController = nil }
+            window.layoutIfNeeded()
+            controller.view.setNeedsLayout()
+            controller.view.layoutIfNeeded()
+            let grid = try XCTUnwrap(controller.view.subviews.compactMap { $0 as? UICollectionView }.first)
+            let top = try XCTUnwrap(grid.visibleCells.map { $0.frame.minY }.min())
+            let row = grid.visibleCells.filter { abs($0.frame.minY - top) < 1 }.sorted { $0.frame.minX < $1.frame.minX }
+            XCTAssertEqual(row.count, columns)
+            XCTAssertEqual(try XCTUnwrap(row.first).frame.minX, 0, accuracy: 1)
+            XCTAssertEqual(try XCTUnwrap(row.last).frame.maxX, grid.bounds.width, accuracy: 1)
+            for (index, cell) in row.enumerated() {
+                XCTAssertEqual(cell.frame.height, cell.frame.width, accuracy: 1)
+                XCTAssertEqual(cell.contentView.layer.cornerRadius, 3)
+                if index > 0 { XCTAssertEqual(cell.frame.minX - row[index - 1].frame.maxX, 2, accuracy: 1) }
+            }
+            let month = try XCTUnwrap(grid.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader,
+                                                            at: IndexPath(item: 0, section: 0)))
+            let label = try XCTUnwrap(month.subviews.compactMap { $0 as? UILabel }.first { $0.text != nil })
+            XCTAssertEqual(label.frame.minX, 16, accuracy: 1)
+            XCTAssertEqual(label.frame.maxX, grid.bounds.width - 16, accuracy: 1)
+        }
+    }
+
+    func testAlbumCoverScrollsUpdatesAndRetiresOnPrivacyChanges() throws {
+        let records = try (0..<36).map { try item(added: 86_400 + Double($0)) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let vault = VaultModel(engine: VaultEngine(root: root))
+        vault.items = records; vault.unlocked = true
+        let groups = sections(records)
+        var model = MemoryGrid(sections: groups, engine: vault.engine, columns: 3, style: .photoLibrary,
+                               grouping: "Snaps", selection: [], selecting: false, busy: false, setSelection: { _ in },
+                               identity: "album", open: { _ in }, action: { _, _ in }, viewerVault: vault,
+                               albumCover: .init(name: "Coast", count: records.count, tiles: [records[0]]))
+        let controller = MemoryGridController(model, typeSize: .large)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = controller
+        window.isHidden = false
+        defer { controller.tearDown(); window.isHidden = true; window.rootViewController = nil }
+        window.layoutIfNeeded()
+        controller.view.setNeedsLayout()
+        controller.view.layoutIfNeeded()
+        let grid = try XCTUnwrap(controller.view.subviews.compactMap { $0 as? UICollectionView }.first)
+        let start = IndexPath(item: 0, section: 0)
+        let header = try XCTUnwrap(grid.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader, at: start))
+        func cover() -> UIView? { header.subviews.first { $0.accessibilityIdentifier == "library.albumCover" } }
+        let banner = try XCTUnwrap(cover())
+        let month = try XCTUnwrap(header.subviews.compactMap { $0 as? UILabel }.first { $0.text != nil })
+        XCTAssertTrue(header.accessibilityLabel?.contains("Coast, 36 Snaps") == true)
+        XCTAssertEqual(banner.frame.width, grid.bounds.width, accuracy: 1)
+        XCTAssertGreaterThan(banner.frame.height, 160)
+        XCTAssertEqual(banner.frame.maxY, month.frame.minY, accuracy: 1)
+        grid.setContentOffset(CGPoint(x: 0, y: 60), animated: false)
+        grid.layoutIfNeeded()
+        XCTAssertLessThan(header.convert(header.bounds, to: controller.view).minY, -50)
+        grid.setContentOffset(.zero, animated: false)
+        grid.layoutIfNeeded()
+
+        // Cover updates do not need a change in the underlying grid revision.
+        model.albumCover = .init(name: "Garden", count: records.count, tiles: Array(records.prefix(4)))
+        controller.update(model, typeSize: .large)
+        XCTAssertTrue(header.accessibilityLabel?.contains("Garden") == true)
+        XCTAssertNil(banner.superview)
+        XCTAssertNotNil(cover())
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(records[0])) as? [String: Any])
+        fields["previewHidden"] = true
+        let hidden = try JSONDecoder().decode(VaultItem.self, from: JSONSerialization.data(withJSONObject: fields))
+        vault.items = [hidden] + records.dropFirst()
+        XCTAssertNil(cover())
+        XCTAssertNil(header.accessibilityLabel)
+        model.albumCover = .init(name: "Garden", count: records.count, tiles: [hidden])
+        controller.update(model, typeSize: .large)
+        XCTAssertNotNil(cover())
+        XCTAssertFalse(header.accessibilityLabel?.contains(hidden.name) == true)
+        vault.lock()
+        XCTAssertNil(cover())
+        XCTAssertNil(header.accessibilityLabel)
+    }
+
     func testMonthScrubberTracksDatesAndClearsForPrivacy() throws {
         var dates = (0..<8).map { Double($0) * 40 * 86_400 }
         dates.append(contentsOf: (1...30).map { Double($0) })
@@ -255,6 +348,31 @@ final class MemoryGridTests: XCTestCase {
         XCTAssertNil(placeholder.image)
     }
 
+    func testCompactIndicatorsAndDurationStayInsideSquareWhenSelecting() throws {
+        let engine = VaultEngine(root: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        var video = try item(added: 0)
+        video.favorite = true
+        video.duration = 850
+        let cache = NSCache<NSUUID, UIImage>()
+        cache.setObject(try XCTUnwrap(UIImage(systemName: "film")), forKey: video.id as NSUUID)
+        for side in [CGFloat(62), 74, 86, 130] {
+            let cell = MemoryCell(frame: CGRect(x: 0, y: 0, width: side, height: side))
+            cell.configure(video, engine: engine, cache: cache)
+            cell.configureTypography(.large)
+            cell.setSelection(true, selecting: true, theme: .defaultStyle)
+            for state in [BackupIndicators.State.waiting, .transferring] {
+                cell.showBackup(state, excluded: [.mega])
+                cell.layoutIfNeeded()
+                let marks = cell.contentView.subviews.filter { !$0.isHidden && $0 !== cell.transitionView }
+                XCTAssertGreaterThanOrEqual(marks.count, 5)
+                for (index, mark) in marks.enumerated() {
+                    XCTAssertTrue(cell.bounds.contains(mark.frame))
+                    XCTAssertFalse(marks.prefix(index).contains { $0.frame.intersects(mark.frame) })
+                }
+            }
+        }
+    }
+
     func testDocumentCaptionBelongsOnlyToTheCurrentVisibleLibraryCell() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let engine = VaultEngine(root: root)
@@ -267,7 +385,7 @@ final class MemoryGridTests: XCTestCase {
         func show(_ record: VaultItem, session: UUID?) {
             cell.configure(record, engine: engine, cache: cache, vault: vault, documentSession: session)
             cell.configureTypography(.large)
-            cell.setSelection(true, selecting: true, theme: .bloom)
+            cell.setSelection(true, selecting: true, theme: .defaultStyle)
             cell.setNeedsLayout()
             cell.layoutIfNeeded()
         }
@@ -294,6 +412,14 @@ final class MemoryGridTests: XCTestCase {
         cell.frame.size = CGSize(width: 68, height: 68)
         cell.setNeedsLayout(); cell.layoutIfNeeded()
         XCTAssertTrue(caption.isHidden)
+        for side in [CGFloat(74), 86] {
+            cell.frame.size = CGSize(width: side, height: side)
+            cell.setNeedsLayout(); cell.layoutIfNeeded()
+            XCTAssertFalse(caption.isHidden)
+            XCTAssertGreaterThan(caption.frame.minY, icon.frame.maxY)
+            XCTAssertLessThanOrEqual(caption.frame.maxY, side - 24)
+            XCTAssertTrue(cell.bounds.contains(caption.frame))
+        }
         cell.frame.size = CGSize(width: 110, height: 176)
         cell.prepareForReuse()
         XCTAssertNil(caption.text)

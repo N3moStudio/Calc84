@@ -84,7 +84,12 @@ struct CalculatorView: View {
     @State private var copyMessage = ""
     @State private var historyHeight: PresentationDetent = .medium
     @State private var showingSettings = false
-    @State private var settingsHeight: PresentationDetent = .medium
+    // Navigation bar, Appearance card and version. iOS adds the bottom safe area.
+    private static let compactSettings = PresentationDetent.height(288)
+    @State private var settingsHeight = CalculatorView.compactSettings
+    private var initialSettingsHeight: PresentationDetent {
+        textSize >= .xxLarge ? .large : Self.compactSettings
+    }
     @State private var showingMode = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var history: [CalculationRecord] = []
@@ -149,18 +154,17 @@ struct CalculatorView: View {
                 NavigationStack {
                     ThemedForm {
                         Section { AppearanceSettingsCard(onOpen: { settingsHeight = .large }) }
-                        Section("Calculator") {
-                            Toggle("Scientific buttons", isOn: $scientific)
-                            Toggle("Use degrees", isOn: $degrees)
-                        }
                         Section { LabeledContent(AppBrand.name, value: AppBrand.version) }
                     }.contentMargins(.top, 16, for: .scrollContent)
-                        .onAppear { settingsHeight = textSize.isAccessibilitySize ? .large : .medium }
+                        .onAppear { settingsHeight = initialSettingsHeight }
                         .navigationTitle("Calculator Settings").navigationBarTitleDisplayMode(.inline)
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingSettings = false } } }
                 }.tint(Calc84Palette.color(.accent, theme: theme))
-                    .presentationDetents([.medium, .large], selection: $settingsHeight)
+                    .presentationDetents([Self.compactSettings, .large], selection: $settingsHeight)
                     .presentationDragIndicator(.visible)
+                    .onChange(of: textSize) { _, size in
+                        if size >= .xxLarge { settingsHeight = .large }
+                    }
             }
             .sheet(isPresented: $showingHistory) {
                 historySheet
@@ -221,7 +225,7 @@ struct CalculatorView: View {
                 Spacer(minLength: 2)
                 toolbarButton("Settings", symbol: "gearshape") {
                     finishPair()
-                    settingsHeight = textSize.isAccessibilitySize ? .large : .medium
+                    settingsHeight = initialSettingsHeight
                     showingSettings = true
                 }
                 Button {
@@ -261,7 +265,7 @@ struct CalculatorView: View {
         }
     }
 
-    private func modeRow(_ title: LocalizedStringKey, label: LocalizedStringKey,
+    private func modeRow(_ title: LocalizedStringKey, label: LocalizedStringKey? = nil,
                          selected: Bool, action: @escaping () -> Void) -> some View {
         Button {
             setModeMenu(false)
@@ -276,10 +280,10 @@ struct CalculatorView: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 14).padding(.vertical, 7)
-            .frame(minHeight: 48).contentShape(Rectangle())
+            .frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(CalcKeyStyle())
-        .accessibilityLabel(label)
+        .accessibilityLabel(label ?? title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -293,9 +297,9 @@ struct CalculatorView: View {
             modeRow("Basic", label: "Basic Calculator", selected: !scientific) { scientific = false }
             modeRow("Scientific", label: "Scientific Calculator", selected: scientific) { scientific = true }
             Divider().padding(.horizontal, 14)
-            modeRow(degrees ? "Use Radians" : "Use Degrees",
-                    label: degrees ? "Use Radians" : "Use Degrees", selected: false) { degrees.toggle() }
-        }.padding(.vertical, 6).foregroundStyle(ink).font(.body)
+            modeRow("Degrees", selected: degrees) { degrees = true }
+            modeRow("Radians", selected: !degrees) { degrees = false }
+        }.padding(.vertical, 4).foregroundStyle(ink).font(.body)
         return ZStack(alignment: .topLeading) {
             Button { setModeMenu(false) } label: {
                 Color.clear.contentShape(Rectangle())
@@ -682,7 +686,7 @@ struct CalculatorView: View {
     private func keyFill(_ value: String) -> Color {
         if ["÷", "×", "−", "+", "="].contains(value) { return operatorFill }
         let utility = ["⌫", "AC", "%"].contains(value)
-        return utility ? ink.opacity(contrast == .increased ? 0.24 : 0.16) : functionFill
+        return utility ? ink.opacity(contrast == .increased ? 0.36 : 0.28) : functionFill
     }
 
     private func keyLabel(_ value: String, side: CGFloat, height: CGFloat) -> some View {

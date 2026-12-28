@@ -5,6 +5,28 @@ import CalcCore
 @testable import Calc84
 
 final class StudioAppearanceTests: XCTestCase {
+    @MainActor
+    func testBlackDefaultAndManualDisplayOverrides() {
+        XCTAssertEqual(EnvironmentValues().calc84Theme, .dark)
+        XCTAssertEqual(Calc84Theme(storedValue: nil).preferredScheme, .dark)
+        XCTAssertEqual(Calc84Theme.light.preferredScheme, .light)
+        XCTAssertNil(Calc84Theme.system.preferredScheme)
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let traits = UITraitCollection(userInterfaceStyle: style)
+            func check(_ ink: Calc84Theme.Ink, _ theme: Calc84Theme, expected: CGFloat) {
+                let color = Calc84Palette.ui(ink, theme: theme).resolvedColor(with: traits)
+                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, alpha: CGFloat = 0
+                XCTAssertTrue(color.getRed(&r, green: &g, blue: &b, alpha: &alpha))
+                for channel in [r, g, b] { XCTAssertEqual(channel, expected, accuracy: 0.001) }
+                XCTAssertEqual(alpha, 1)
+            }
+            check(.canvas, .defaultStyle, expected: 0)
+            check(.text, .defaultStyle, expected: 1)
+            check(.canvas, .light, expected: 242 / 255)
+            check(.canvas, .system, expected: style == .dark ? 0 : 242 / 255)
+        }
+    }
+
     func testStudioTextSpacingAndAccessibilityMatrix() {
         let ordinary: [DynamicTypeSize] = [.xSmall, .small, .medium, .large, .xLarge, .xxLarge, .xxxLarge]
         let accessible: [DynamicTypeSize] = [.accessibility1, .accessibility2, .accessibility3,
@@ -156,7 +178,8 @@ final class StudioAppearanceTests: XCTestCase {
     }
 
     func testSettingsSearchFindsNestedDestinations() {
-        for text in ["Create Backup", "Import Backup", "Transfer to iPhone", "Space Details",
+        for text in ["Create Backup", "Import Backup", "Transfer to iPhone", "Send via AirDrop", "Space Details",
+                     "Backup Settings", "Status & help",
                      "Connected Folder", "Back Up to Connected Folder", "Automatic Daily Backup", "Backup Status",
                      "Backup Health", "Require Cloud Backup Before Deletion", "Backup Reminders", "Private Backup Reminders",
                      "reminder", "backup HELP", "AirDrop", "How to Import from Files", "Restore after reinstalling"] {
@@ -173,7 +196,7 @@ final class StudioAppearanceTests: XCTestCase {
             XCTAssertTrue(StudioQuery(text).matchesAbout, text)
         }
         XCTAssertFalse(StudioQuery("recovery guide").matchesBackups)
-        for text in ["Code & Recovery", "forgot code", "Forgot Your Calculator Code?", "replace key", "photo lock", "hide preview",
+        for text in ["Code & Recovery", "forgot code", "Forgot Your Calculator Code?", "replace key", "Recovery Help", "Emergency lock",
                      "Emergency access block", "Double Equals", "Show completed math publicly", "public math",
                      "Live Activity", "Lock Screen", "Dynamic Island", "Private storage"] {
             XCTAssertTrue(StudioQuery(text).matchesPrivacy, text)
@@ -186,6 +209,11 @@ final class StudioAppearanceTests: XCTestCase {
             XCTAssertTrue(StudioQuery(text).matchesCloudCopies, text)
         }
         XCTAssertTrue(StudioQuery("Lock & Return to Calculator").matchesCalculatorLock)
+        for direct in ["Hide Preview", "Photo Lock", "Cloud Lock", "Photo Indexing"] {
+            XCTAssertFalse(StudioQuery(direct).matchesPrivacy, direct)
+        }
+        XCTAssertFalse(StudioQuery("Send via AirDrop").matchesCloudCopies)
+        XCTAssertFalse(StudioQuery("Send via AirDrop").matchesPrivacy)
         XCTAssertTrue(StudioQuery("File Password").matchesBackups)
         XCTAssertTrue(StudioQuery("Cloud Lock").matchesCloudLock)
         XCTAssertTrue(StudioQuery("Never Upload").matchesCloudLock)

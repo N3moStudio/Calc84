@@ -29,8 +29,8 @@ extension Calc84UITests {
         }
     }
 
-    // Limit scroll distance so that a two-column row never passes the viewport in one step.
-    func scrollToTheme(_ name: String) -> XCUIElement {
+    // Limit scroll distance so that the control stays in view with accessibility text.
+    func scrollToDisplayMode(_ name: String) -> XCUIElement {
         let tile = app.buttons[name].firstMatch
         for _ in 0..<12 {
             if tile.exists && tile.isHittable { return tile }
@@ -55,6 +55,10 @@ extension Calc84UITests {
         let minus = app.buttons["appearance.decrease"].firstMatch
         let slider = app.sliders["appearance.interfaceScale"].firstMatch
         let reset = app.buttons["appearance.resetScale"].firstMatch
+        let modes = ["System", "Light", "Dark"]
+        let resetMode = app.buttons.matching(NSPredicate(
+            format: "label CONTAINS[c] 'reset' AND (label CONTAINS[c] 'theme' OR label CONTAINS[c] 'appearance' OR label CONTAINS[c] 'mode')"
+        )).firstMatch
         XCTAssertTrue(slider.waitForExistence(timeout: 8))
         checkSize("Ultra compact")
         let sample = app.descendants(matching: .any).matching(identifier: "appearance.sample").firstMatch
@@ -75,17 +79,45 @@ extension Calc84UITests {
         }
         XCTAssertLessThanOrEqual(minus.frame.maxX, slider.frame.minX)
         XCTAssertLessThanOrEqual(slider.frame.maxX, plus.frame.minX)
+        XCTAssertFalse(resetMode.exists)
+        XCTAssertTrue(reset.isHittable)
+        XCTAssertEqual(reset.label, "Reset to Standard")
+        XCTAssertGreaterThanOrEqual(reset.frame.height, 43.9)
         // A sheet can update the slider and its name but lose the inherited
         // Dynamic Type override. Compare the single-line value at both ends.
         let sizeValue = app.staticTexts["appearance.scaleTitle"].firstMatch
+        XCTAssertEqual(sizeValue.frame.midY, reset.frame.midY, accuracy: 2)
+        XCTAssertLessThanOrEqual(reset.frame.maxY, slider.frame.minY + 0.5)
         let compactHeight = sizeValue.frame.height
         XCTAssertGreaterThan(compactHeight, 0)
+        XCTAssertTrue(scrollToDisplayMode("Dark").isSelected, "New installs start in Dark")
+        // The three display modes fit on a single row at compact size.
+        if app.frame.height >= 900 && app.frame.width >= 400 && app.frame.width <= 480 {
+            XCTAssertTrue(app.staticTexts["Display mode"].firstMatch.exists)
+            var previous: CGRect?
+            for name in modes {
+                let tile = app.buttons[name].firstMatch
+                XCTAssertTrue(tile.isHittable, name)
+                XCTAssertEqual(tile.isSelected, name == "Dark", name)
+                let frame = tile.frame
+                XCTAssertGreaterThanOrEqual(frame.minY, icon.frame.maxY, name)
+                XCTAssertLessThanOrEqual(frame.maxY, sizeValue.frame.minY, name)
+                XCTAssertGreaterThanOrEqual(frame.height, 144, "Show a preview, name and selection mark for " + name)
+                XCTAssertGreaterThanOrEqual(frame.width, 43.9, name)
+                if let left = previous {
+                    XCTAssertEqual(frame.minY, left.minY, accuracy: 1, name)
+                    XCTAssertEqual(frame.width, left.width, accuracy: 1, name)
+                    XCTAssertEqual(frame.minX - left.maxX, 8, accuracy: 1, name)
+                }
+                previous = frame
+            }
+        }
         capture("review-size-ultra")
         for size in ["Extra compact", "Compact", "Small", "Standard", "Large", "Largest"] {
             XCTAssertTrue(plus.isHittable && plus.isEnabled)
             plus.tap()
             checkSize(size)
-            if size == "Standard" { XCTAssertFalse(reset.exists) }
+            XCTAssertEqual(reset.exists, size != "Standard", size)
             capture("review-size-" + size.lowercased().replacingOccurrences(of: " ", with: "-"))
         }
         XCTAssertFalse(plus.isEnabled)
@@ -95,7 +127,7 @@ extension Calc84UITests {
         XCTAssertGreaterThan(largestHeight, compactHeight + 1)
         minus.tap()
         checkSize("Large")
-        // Changing the app size reflows the section, including the Reset row.
+        // Changing the app size reflows the section, including the reset button.
         // Wait for the two endpoint buttons and a stable slider frame before
         // starting a new gesture. A label alone can arrive during the redraw.
         func dragSize(from fraction: CGFloat, to endpoint: CGFloat) {
@@ -133,35 +165,34 @@ extension Calc84UITests {
         XCTAssertFalse(plus.isEnabled)
         reset.tap()
         checkSize("Standard")
-        for name in ["Glacier", "Afterhours", "Porcelain", "Ion", "Ember",
-                     "Bloom", "Blueprint", "Sand", "Alpine", "Petal"] {
-            let tile = scrollToTheme(name)
+        XCTAssertFalse(reset.exists)
+        for name in modes {
+            let tile = scrollToDisplayMode(name)
             XCTAssertGreaterThanOrEqual(tile.frame.height, 44)
             tile.tap()
             let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"),
                                                       object: tile)
             XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 6), .completed, name)
-            if ["Sand", "Alpine", "Petal"].contains(name) {
-                capture("review-" + name.lowercased())
+            for other in modes where other != name {
+                XCTAssertFalse(app.buttons[other].firstMatch.isSelected, other)
             }
+            capture("review-mode-" + name.lowercased())
         }
         app.terminate()
         app.launch()
         openCalculatorAppearance()
         checkSize("Standard")
-        XCTAssertTrue(scrollToTheme("Petal").isSelected)
-        // This is a separate lazy section below the last theme. Scroll it into
-        // the accessibility tree before querying or tapping its button.
-        let resetTheme = app.buttons.matching(NSPredicate(
-            format: "label CONTAINS[c] 'reset' AND label CONTAINS[c] 'appearance'")).firstMatch
-        reveal(resetTheme)
-        resetTheme.tap()
-        XCTAssertTrue(scrollToTheme("Bloom").isSelected)
+        XCTAssertTrue(scrollToDisplayMode("Dark").isSelected)
+        XCTAssertFalse(resetMode.exists, "Only the interface size has a reset button")
+        let system = scrollToDisplayMode("System")
+        system.tap()
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: system)
+        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 6), .completed)
         app.terminate()
         app.launch()
         openCalculatorAppearance()
         checkSize("Standard")
-        XCTAssertTrue(scrollToTheme("Bloom").isSelected)
+        XCTAssertTrue(scrollToDisplayMode("System").isSelected)
     }
 
     func testStudioIconSelectionAndRelaunch() {
@@ -307,11 +338,17 @@ extension Calc84UITests {
         XCTAssertTrue(minus.isEnabled)
         minus.tap()
         XCTAssertFalse(minus.isEnabled)
+        checkSize("Ultra compact")
+        for mode in ["System", "Light", "Dark"] {
+            let row = scrollToDisplayMode(mode)
+            XCTAssertGreaterThan(row.frame.width, app.navigationBars["Appearance"].firstMatch.frame.width * 0.75,
+                                 "Accessibility text needs a full-width display mode row")
+        }
     }
 
     func testStudioDirectoryFiltersAndLocks() {
         openDisposableLibrary()
-        tap("Settings")
+        openLibrarySettings()
         let field = app.searchFields.firstMatch
         let card = app.buttons["settings.appearance"].firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 10))
