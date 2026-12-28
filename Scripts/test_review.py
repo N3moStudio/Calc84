@@ -272,7 +272,7 @@ class ReviewTests(unittest.TestCase):
         import copy
         import re
         from review_native import WALKS, WALK_METHODS, WALK_SCREENS, validate_candidate_phase
-        self.assertEqual((len(WALK_METHODS), len(WALK_SCREENS)), (5, 37))
+        self.assertEqual((len(WALK_METHODS), len(WALK_SCREENS)), (5, 40))
         self.assertTrue({'walk-collections', 'walk-album-list', 'walk-add-albums', 'walk-folder',
                          'walk-album-cover', 'walk-add-snaps'} <= set(WALKS['testMediaWalkthrough'][1]))
         report = dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-2', defaultDevice='iPhone 17 Pro Max',
@@ -373,6 +373,23 @@ class ReviewTests(unittest.TestCase):
                         with self.assertRaisesRegex(SystemExit, 'build failed'):
                             session.run()
                     self.assertFalse(marker.exists())
+
+    def test_gallery_and_sort_checks_keep_the_original_photo_access_failure(self):
+        from unittest.mock import Mock, patch
+        from review_native import Review, PHOTO, GALLERY_SCREENS
+        for outcome in ('result', ValueError('Independent failure')):
+            stub = Mock()
+            stub.xcode.side_effect = [ValueError('Photos failed'), outcome, 'screens']
+            with patch('review_native.simctl'), patch.dict('os.environ', CALC84_SINGLE_RUNTIME='1'):
+                with self.assertRaisesRegex(ValueError, 'Photos failed'):
+                    Review.media(stub)
+            first, second, third = stub.xcode.call_args_list
+            self.assertEqual(first.args, ('photo-access', {PHOTO}))
+            self.assertTrue(any('/UtilityOrderEditorTests/' in m for m in second.args[1]))
+            self.assertTrue(any('/MemoryGridTests/' in m for m in second.args[1]))
+            self.assertFalse(any('/PhotosRestoreTests/' in m for m in second.args[1]))
+            self.assertEqual(third.args[0], 'gallery')
+            stub.record_extra.assert_called_with('gallery', 'screens', GALLERY_SCREENS)
 
     def test_backup_captures_retain_only_approved_window_geometry(self):
         from review_native import BACKUP_ROUTE_SCREENS, capture_geometry, check_capture

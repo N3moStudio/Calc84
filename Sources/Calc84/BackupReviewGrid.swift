@@ -265,7 +265,7 @@ struct BackupReviewGrid: View {
                             .font(.footnote).foregroundStyle(ink)
                     }
                 }.fixedSize(horizontal: false, vertical: true)
-            }.tint(accent).frame(minHeight: 44).padding(.horizontal, 8)
+            }.monochromeSwitch().frame(minHeight: 44).padding(.horizontal, 8)
                 .accessibilityIdentifier("backup.skip")
             Button(batch.selected.count == 1 ? "Import 1 item" : "Import \(batch.selected.count) items", action: apply)
                 .buttonStyle(ImportButtonStyle()).accessibilityIdentifier("backup.apply")

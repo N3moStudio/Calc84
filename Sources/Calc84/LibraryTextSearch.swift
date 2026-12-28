@@ -204,6 +204,7 @@ struct PrivateSearchSettings: View {
         ThemedForm {
             Section {
                 Toggle("Photo Indexing", isOn: Binding(get: { search.index.enabled }, set: { search.setEnabled($0, vault: vault) }))
+                    .monochromeSwitch()
                     .disabled(vault.busy)
                 Text("Find words in photos and screenshots from Search. Text stays encrypted on this phone.")
                     .font(.footnote).foregroundStyle(Calc84Palette.color(.muted))

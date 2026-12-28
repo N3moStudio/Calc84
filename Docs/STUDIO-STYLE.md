@@ -108,3 +108,9 @@ Use the gear in Collections for Settings. The calculator gear only opens public 
 Keep filter and sort in one glass menu with a spoken label and show the active filter alongside the Snaps count. Preserve tab history and the query when widening a search. During selection leave the original Share, Add to Album and Delete controls in place. A long press on a custom album and its gear open the same settings. Read the four cover tiles left to right, then top to bottom. Never show a hidden preview as a cover.
 
 Place all three protections before dates in Details and preserve the read-only import time. Lead Backups with Create Backup, followed by import, verification and encrypted AirDrop transfer. Keep the reminder switch with the backup folder. Keep the emergency switch beside access and recovery, with private help on the same page.
+
+Use a full-width primary button for Create Backup and inset the status text clear of the grouped row’s corners. Apply `monochromeSwitch()` directly to native switches so list and form styles keep the white thumb distinct from the track. Check both positions visually in Dark and Light alongside the accessibility value.
+
+In a full Library grid, show the month beside the count when space permits. Follow the leading visible month, give an active filter priority and keep hidden-only dates private. Keep the count accessible independently.
+
+Reserve the previous calculation’s height when the mode panel covers the expression. Keep the answer visible beside the panel if it fits, then restore the original readout on dismissal. Preserve editing and the positions of the gear and keys.

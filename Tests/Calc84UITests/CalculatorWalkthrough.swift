@@ -142,6 +142,10 @@ extension Calc84UITests {
         XCTAssertTrue(appearance.exists && light.isSelected && light.isHittable)
         let slider = app.sliders["appearance.interfaceScale"].firstMatch
         XCTAssertTrue(slider.isHittable)
+        // At minimum the entire track is unfilled. Sample its center, away
+        // from the thumb, on the white Light-mode card.
+        let track = try calculatorPixels(at: CGPoint(x: slider.frame.midX, y: slider.frame.midY))
+        XCTAssertGreaterThan(track.filter { $0 < 180 }.count, 20, "Light slider track blends into the card")
         try captureCalculator("walk-calculator-theme")
         let increase = app.buttons["appearance.increase"].firstMatch
         let decrease = app.buttons["appearance.decrease"].firstMatch
@@ -178,9 +182,17 @@ extension Calc84UITests {
         let eight = app.buttons["8"].firstMatch
         XCTAssertTrue(eight.isHittable)
         let keyCenter = eight.frame
+        let basicAnswer = display.frame
         try openCalculatorDropdown(scientific: false, degrees: true)
         let basic = app.buttons["Basic Calculator"].firstMatch
         XCTAssertFalse(app.alerts.firstMatch.exists, "The mode menu must not present an alert")
+        // The lower right corner used to leave just the last digit of the
+        // previous expression visible. The complete answer stays below it.
+        let lastRow = app.buttons["Radians"].firstMatch.frame
+        let corner = try calculatorPixels(at: CGPoint(x: lastRow.maxX + 4, y: lastRow.maxY - 6))
+        XCTAssertFalse(corner.contains { $0 < 150 }, "Partial expression beside the mode menu")
+        let resultInk = try calculatorPixels(at: CGPoint(x: basicAnswer.maxX - 20, y: basicAnswer.midY))
+        XCTAssertTrue(resultInk.contains { $0 < 100 }, "Basic answer disappeared under the mode menu")
         try captureCalculator("walk-calculator-menu")
         XCTAssertTrue(app.buttons["Close calculator menu"].exists)
         XCTAssertTrue(app.buttons["Equals"].waitForNonExistence(timeout: 5), "Focus must stay inside the menu")
@@ -201,10 +213,16 @@ extension Calc84UITests {
         let radiansKey = app.buttons["RAD"].firstMatch
         let degreesKey = app.buttons["DEG"].firstMatch
         XCTAssertTrue(radiansKey.waitForExistence(timeout: 5))
-        tap("Calculator mode")
+        XCTAssertEqual(display.value as? String, "164")
+        let scientificAnswer = display.frame
+        try openCalculatorDropdown(scientific: true, degrees: false)
         let radians = app.buttons["Radians"].firstMatch
         XCTAssertTrue(radians.waitForExistence(timeout: 5))
         XCTAssertTrue(radians.isSelected)
+        // The same result sits higher in Scientific, beside the panel.
+        let beside = CGPoint(x: radians.frame.minX - 26, y: scientificAnswer.midY)
+        let scientificInk = try calculatorPixels(at: beside)
+        XCTAssertTrue(scientificInk.contains { $0 < 100 }, "Scientific answer obscured by the mode menu")
         tap("Degrees")
         XCTAssertTrue(degreesKey.waitForExistence(timeout: 5))
         XCTAssertEqual(display.value as? String, "164")

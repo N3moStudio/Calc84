@@ -112,6 +112,9 @@ extension Calc84UITests {
             _ = control(kind, true)
         }
         try captureCalculator("walk-protected")
+        for kind in ["preview", "photo", "cloud"] {
+            try checkSwitchThumb(app.switches["selection.protect." + kind].firstMatch)
+        }
         finish()
         XCTAssertTrue(protected.element(boundBy: 1).waitForExistence(timeout: 6))
         XCTAssertFalse(entries.firstMatch.exists)
@@ -136,5 +139,61 @@ extension Calc84UITests {
         XCTAssertFalse(protected.firstMatch.exists)
         XCTAssertTrue(app.buttons["library.selection.delete"].isEnabled)
         XCTAssertTrue(app.buttons["library.selection.album"].isHittable)
+
+        // Reuse these two synthetic originals to exercise the enabled Custom
+        // Order control. The separate consent journey covers the one-item grid.
+        edit()
+        control("preview", false).tap()
+        _ = control("preview", true)
+        finish()
+        XCTAssertTrue(protected.element(boundBy: 1).waitForExistence(timeout: 6))
+        tap("Cancel")
+        try checkHiddenCustomOrder()
+    }
+
+    private func checkHiddenCustomOrder() throws {
+        let menu = app.buttons["hidden.sortMenu"].firstMatch
+        let library = app.buttons["library.filterMenu"].firstMatch
+        func ready(_ button: XCUIElement, value: String? = nil, line: UInt = #line) {
+            let available = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                button.exists && button.isHittable && button.isEnabled &&
+                (value == nil || button.value as? String == value)
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [available], timeout: 10), .completed, line: line)
+        }
+        func openHidden(order: String) {
+            ready(library, value: "All, Date Captured, newest first")
+            app.tabBars.firstMatch.buttons["Collections"].tap()
+            let shortcut = app.buttons["Hidden"].firstMatch
+            ready(shortcut)
+            shortcut.tap()
+            ready(menu, value: order)
+        }
+        openHidden(order: "Date Captured, newest first")
+        menu.tap()
+        let custom = app.buttons["Custom Order"].firstMatch
+        ready(custom)
+        try captureCalculator("walk-hidden-menu")
+        custom.tap()
+        let editor = app.navigationBars["Custom Order"]
+        let save = editor.buttons["Save"]
+        ready(save)
+        for title in ["Hidden photo 1", "Hidden photo 2"] {
+            let row = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", title)).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+        }
+        XCTAssertFalse(app.staticTexts["Classic.png"].exists)
+        try captureCalculator("walk-hidden-order")
+        save.tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 8))
+        ready(menu, value: "Custom Order")
+        app.terminate()
+        app.launch()
+        ready(app.buttons["Equals"])
+        enter("963852"); holdEquals()
+        openHidden(order: "Custom Order")
+        menu.tap()
+        ready(app.buttons["Reorder Snaps"].firstMatch)
+        try captureCalculator("walk-hidden-restored")
     }
 }

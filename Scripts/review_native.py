@@ -156,7 +156,8 @@ WALKS = {
         'walk-new-album', 'walk-utilities', 'walk-collapsed', 'walk-album-choices', 'walk-collections',
         'walk-album-list', 'walk-add-albums', 'walk-folder', 'walk-album-cover', 'walk-add-snaps']),
     'testCloudLockSettings': ('cloud-lock', ['cloud-settings', 'cloud-manager', 'cloud-locked']),
-    'testBulkProtectionWalkthrough': ('walk-protection', ['walk-protect', 'walk-protected']),
+    'testBulkProtectionWalkthrough': ('walk-protection', [
+        'walk-protect', 'walk-protected', 'walk-hidden-menu', 'walk-hidden-order', 'walk-hidden-restored']),
     'testSettingsSearchAndReturnWalkthrough': ('walk-settings', [
         'walkthrough-settings', 'walkthrough-privacy', 'walkthrough-backups', 'walkthrough-about']),
 }
@@ -338,7 +339,9 @@ class Review:
                                   r'QA_FILTER selected=(?:true|false) all=(?:true|false) photos=(?:true|false) reset=(?:true|false)', log):
             print(measure, flush=True)
         for marker in ('QA_EXPORT_NO_CALLBACK', 'QA_RETURN_LOCKED', 'QA_RETURN_REVIEW', 'QA_PICKER_LOCKED',
-                       'QA_PICKER_NO_TILE', 'QA_PICKER_NOT_PRESENTED', 'QA_PICKER_REAUTH'):
+                       'QA_PICKER_NO_TILE', 'QA_PICKER_NOT_PRESENTED', 'QA_PICKER_REAUTH',
+                       'QA_PICKER_GRID_GONE', 'QA_PICKER_CONFIRMATION_GONE', 'QA_PICKER_CONFIRMATION_DISABLED',
+                       'QA_PICKER_TILE_CHANGED', 'QA_PICKER_NO_SELECTION'):
             if marker in log:
                 print(marker, flush=True)
         if process.returncode:
@@ -687,9 +690,21 @@ class Review:
             # paths even if Photos did not authorize this disposable simulator.
             independent = {m for m in expected(APP) if any(suite in m for suite in (
                 '/MemoryGridTests/', '/ActivityPrivacyTests/', '/BackupUpdateGuidanceTests/',
-                '/BackupReviewLayoutTests/', '/CalculatorCopyTests/'))}
-            result = self.xcode('independent', independent)
-            self.record_extra('backup-layout', result, BACKUP_SCREENS)
+                '/BackupReviewLayoutTests/', '/CalculatorCopyTests/', '/UtilityOrderEditorTests/',
+                '/LibraryContentStoreTests/'))}
+            try:
+                result = self.xcode('independent', independent)
+                self.record_extra('backup-layout', result, BACKUP_SCREENS)
+            except GROUP_ERRORS:
+                print('Independent tests failed after Photos access failure.', flush=True)
+            # This gallery builds its own vault from bundled synthetic photos.
+            if os.getenv('CALC84_SINGLE_RUNTIME') == '1':
+                gallery = {m for m in media_cases() if '/LibraryGalleryTests/' in m}
+                try:
+                    result = self.xcode('gallery', gallery)
+                    self.record_extra('gallery', result, GALLERY_SCREENS)
+                except GROUP_ERRORS:
+                    print('Gallery failed after Photos access failure.', flush=True)
             raise
         methods = media_cases()
         require(HEAVY in methods, 'Missing high-bitrate fixture test')

@@ -149,6 +149,7 @@ private struct LargestItemRow: View {
                     }
                 }
             }
+            .monochromeSwitch()
             .disabled(item.isDeletionProtected)
             .accessibilityIdentifier("largest.select.\(item.id.uuidString)")
         }

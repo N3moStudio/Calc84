@@ -422,10 +422,11 @@ struct StudioSizeSection: View {
                     StudioSizeSlider(size: scale, preview: { dragSize = $0 }, commit: { raw = $0.rawValue })
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .background {
-                            // Raise contrast under the translucent dark track.
+                            // Give the translucent unfilled track contrast in both modes.
                             // Keep the native thumb, stops, and interaction.
-                            if #available(iOS 26.0, *), scheme == .dark {
-                                Capsule().fill(Calc84Palette.color(.muted, theme: theme).opacity(0.5))
+                            if #available(iOS 26.0, *) {
+                                Capsule().fill(Calc84Palette.color(.muted, theme: theme)
+                                    .opacity(scheme == .dark ? 0.5 : 0.7))
                                     .frame(height: 5).padding(.horizontal, 1)
                                     .allowsHitTesting(false).accessibilityHidden(true)
                             }

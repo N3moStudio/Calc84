@@ -12,6 +12,7 @@ struct NewRecoveryKeySection: View {
             Text("Use this new key for every backup you make from this library. A source backup’s old key only opens the old backup. Save this separately; it cannot be shown again after setup.")
                 .font(.footnote).foregroundStyle(Calc84Palette.color(.muted))
             Toggle("I Saved My New Key Somewhere Safe", isOn: $setup.saved)
+                .monochromeSwitch()
                 .accessibilityIdentifier("setup.savedRecoveryKey")
             TextField("Confirm the last 8 characters", text: $setup.confirmation)
                 .focused(focus, equals: .recoveryConfirmation)

@@ -17,6 +17,7 @@ struct PhotoLockToggle: View {
         })) {
             SettingsRow("Photo Lock", symbol: "lock.fill", detail: "Prevent deletion and new cloud uploads")
         }
+        .monochromeSwitch()
         .disabled(vault.busy)
         .accessibilityIdentifier("media.protect")
         .accessibilityLabel("Photo Lock")
@@ -42,6 +43,7 @@ struct HidePreviewToggle: View {
         })) {
             SettingsRow("Hide Preview", symbol: "eye.slash", detail: "Cover thumbnails and ask before viewing")
         }
+        .monochromeSwitch()
         .disabled(vault.busy)
         .accessibilityIdentifier("media.hidePreview")
         .accessibilityLabel("Hide Preview")

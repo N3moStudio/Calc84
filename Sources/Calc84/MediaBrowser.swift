@@ -493,6 +493,7 @@ private struct CloudLockToggle: View {
         })) {
             SettingsRow("Cloud Lock", symbol: "icloud.slash", detail: help)
         }
+        .monochromeSwitch()
         .disabled(vault.busy || item.deletedAt != nil)
         .accessibilityIdentifier("media.cloudLock")
         .accessibilityLabel("Cloud Lock")

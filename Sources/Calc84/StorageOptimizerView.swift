@@ -179,7 +179,7 @@ struct ExactCopiesView: View {
                             if copy.isDeletionProtected { Label("Protected", systemImage: "lock.fill").font(.caption) }
                             else if keeper { Text("Keep one copy").font(.caption.bold()) }
                         }
-                    }.disabled(keeper || copy.isDeletionProtected || vault.busy)
+                    }.monochromeSwitch().disabled(keeper || copy.isDeletionProtected || vault.busy)
                     .accessibilityHint("Select this copy to move it to Recently Deleted.")
                 }
             }

@@ -91,6 +91,7 @@ struct CalculatorView: View {
         textSize >= .xxLarge ? .large : Self.compactSettings
     }
     @State private var showingMode = false
+    @State private var modeFrame = CGRect.null
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var history: [CalculationRecord] = []
     @AppStorage(EmergencyAccess.enabledKey) private var doubleEquals = false
@@ -313,6 +314,7 @@ struct CalculatorView: View {
                 ScrollView { rows }.scrollBounceBehavior(.basedOnSize)
             }
             .frame(width: width)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { modeFrame = $0 }
             .modifier(CalculatorToolbarSurface(shape: RoundedRectangle(cornerRadius: 24),
                                                ink: ink, fill: functionFill, interactive: false))
             .frame(maxHeight: max(44, available.height - y - 8), alignment: .top)
@@ -565,6 +567,8 @@ struct CalculatorView: View {
         let readout = landscape ? (compact ? CGFloat(34) : 48) : textSize.isAccessibilitySize ? scaledDisplaySize : typeSize
         let small = landscape ? CGFloat(27) : min(readout, max(34, scaledDisplaySize * 34 / 52))
         let subSize: CGFloat = landscape ? 16 : scientific ? (compact ? 18 : 22) : max(21, basicSize * 0.39)
+        let menu = showingMode ? modeFrame : CGRect.null
+        let rtl = layoutDirection == .rightToLeft
         return VStack(alignment: .trailing, spacing: landscape || compact ? 2 : 5) {
             if !previous.isEmpty && !(landscape && compact) {
                 ScrollView(.horizontal) {
@@ -572,9 +576,21 @@ struct CalculatorView: View {
                         .foregroundStyle(contrast == .increased ? ink : Calc84Palette.color(.muted, theme: theme))
                         .frame(minWidth: width, alignment: .trailing)
                 }.defaultScrollAnchor(.trailing).fixedSize(horizontal: false, vertical: true)
+                    // Reserve the line so neither the answer nor the keys jump.
+                    .opacity(showingMode ? 0 : 1)
                     .accessibilityHidden(concealReadout || showingMode)
             }
             primaryDisplay(width: width, displaySize: readout, smallSize: small)
+                // The Scientific readout sits higher than Basic. Move an
+                // overlapping answer beside the panel only if it fits in full.
+                // Keep the editor, its selection and its layout intact.
+                .visualEffect { effect, proxy in
+                    let line = proxy.frame(in: .global)
+                    let overlaps = menu.intersects(line)
+                    let shift = overlaps ? (rtl ? menu.maxX + 12 - line.minX : menu.minX - 12 - line.maxX) : 0
+                    let fits = !overlaps || line.width + abs(shift) <= width
+                    return effect.offset(x: fits ? shift : 0).opacity(fits ? 1 : 0)
+                }
         }.frame(width: width, alignment: .trailing)
     }
 

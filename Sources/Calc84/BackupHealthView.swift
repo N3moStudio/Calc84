@@ -82,6 +82,7 @@ struct BackupHealthSection: View {
         }
         Section {
             Toggle("Require Cloud Backup Before Deletion", isOn: $requireBackup)
+                .monochromeSwitch()
                 .disabled(vault.busy).accessibilityIdentifier("backup.requireBeforeDeletion")
         } header: {
             Text("After importing from Photos")

@@ -1,6 +1,34 @@
 import XCTest
+import UIKit
 
 extension Calc84UITests {
+    // A white thumb on a white track can pass the accessibility value checks.
+    // Inspect a narrow strip of the synthetic screen, covering both the native
+    // switch and a possible trailing inset when XCTest reports the whole row.
+    func checkSwitchThumb(_ row: XCUIElement, file: StaticString = #filePath, line: UInt = #line) throws {
+        let child = row.switches.firstMatch
+        let frame = (child.exists ? child : row).frame
+        let bounds = app.frame
+        let image = try XCTUnwrap(app.screenshot().image.cgImage)
+        let scale = CGFloat(image.width) / bounds.width
+        let sample = CGRect(x: frame.maxX - bounds.minX - 84, y: frame.midY - bounds.minY - 2,
+                            width: 84, height: 4)
+        let area = sample.applying(.init(scaleX: scale, y: scale)).integral
+        let strip = try XCTUnwrap(image.cropping(to: area))
+        var pixels = [UInt8](repeating: 0, count: 84)
+        try pixels.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 84, height: 1,
+                bitsPerComponent: 8, bytesPerRow: 84, space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            context.draw(strip, in: CGRect(x: 0, y: 0, width: 84, height: 1))
+        }
+        // iOS 26 renders a ~37 pt thumb in a ~63 pt track. The medium
+        // presentation scales both slightly. A solid white track is a failure.
+        let span = pixels.split(whereSeparator: { $0 < 230 }).map(\.count).max() ?? 0
+        XCTAssertTrue((18...44).contains(span), "Expected a distinct switch thumb, saw \(span) pt",
+                      file: file, line: line)
+    }
+
     func testSettingsSearchAndReturnWalkthrough() throws {
         openDisposableLibrary()
         let empty = app.staticTexts["Your memories go here"].firstMatch
@@ -67,6 +95,20 @@ extension Calc84UITests {
         }
         Thread.sleep(forTimeInterval: 0.25)
         try captureCalculator("walkthrough-backups")
+        let create = row("Create Backup")
+        let frame = create.frame
+        XCTAssertGreaterThanOrEqual(frame.height, 48)
+        XCTAssertGreaterThan(frame.width, app.frame.width * 0.6)
+        let fill = try calculatorPixels(at: CGPoint(x: frame.minX + 36, y: frame.midY))
+        let background = try calculatorPixels(at: CGPoint(x: app.frame.minX + 10, y: frame.midY))
+        let contrast = abs(fill.map(Int.init).reduce(0, +) - background.map(Int.init).reduce(0, +))
+        XCTAssertGreaterThan(contrast, fill.count * 120, "Create Backup must stand out from the canvas")
+        let reminders = app.switches["backup.reminders"].firstMatch
+        reveal(reminders)
+        try checkSwitchThumb(reminders)
+        visit("Create Backup")
+        XCTAssertTrue(app.buttons["backup.saveToFiles"].waitForExistence(timeout: 8))
+        returnTo("Backups")
         returnTo("Settings")
         for (identifier, emptyState) in [("settings.hidePreview", "No Visible Items"),
                                          ("settings.photoLock", "No Unlocked Items"),

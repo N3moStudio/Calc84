@@ -157,6 +157,23 @@ private struct LibraryPane: View {
     private var showingAlbums: Bool { pageTab == .albums }
     private var visible: [VaultItem] { content.displayedFilter == filter ? content.visible : [] }
     private var sections: [LibrarySection] { content.displayedFilter == filter ? content.sections : [] }
+    @State private var leadingSection: (revision: UUID, index: Int)?
+    private var denseLibrary: Bool { pageTab == .library && visible.count >= 5 && !textSize.isAccessibilitySize }
+    private var observeLeadingSection: ((Int) -> Void)? {
+        guard denseLibrary else { return nil }
+        return { [revision = content.revision] index in
+            leadingSection = (revision, index)
+        }
+    }
+    private var leadingMonth: LibrarySection? {
+        guard denseLibrary, scenePhase == .active, vault.unlocked, vault.generation == session else { return nil }
+        let index = leadingSection.flatMap { $0.revision == content.revision ? $0.index : nil } ?? 0
+        return sections.indices.contains(index) ? sections[index] : nil
+    }
+    private var headerMonth: Date? {
+        guard filter == "All", let group = leadingMonth else { return nil }
+        return LibraryOverviewMonth.headerDate(group) { vault.permitsOverview($0, generation: session) }
+    }
     private var deletedGrid: Bool { showingAlbums && filter == "Recently Deleted" }
     private var gridOrder: String { deletedGrid ? deletedOrder.identity : dateSource + "|" + String(newestFirst) }
     private var query: LibraryQuery {
@@ -401,7 +418,7 @@ private struct LibraryPane: View {
                     viewerVault: vault, documentSession: pageTab == .library ? session : nil,
                     contentRevision: content.revision, beginSelection: { item in selection = [item.id]; selecting = true }, theme: theme,
                     indicators: cloud.indicators(for: vault.cloudPreferences),
-                    albumCover: albumDetail ? albumCover : nil)
+                    albumCover: albumDetail ? albumCover : nil, leadingSectionChanged: observeLeadingSection)
                     .opacity(visible.isEmpty ? 0 : 1)
                     .overlay {
                         // Keep the presentation owner alive if unfavoriting the
@@ -598,7 +615,9 @@ private struct LibraryPane: View {
         .background {
             if pageTab == .library && !opaque && contrast != .increased && scenePhase == .active,
                !visible.isEmpty && vault.unlocked && vault.generation == session {
-                LibraryGlassBackdrop(items: Array(visible.prefix(5)), engine: vault.engine, theme: theme)
+                let row = (leadingMonth?.items ?? visible).prefix(5)
+                LibraryGlassBackdrop(items: Array(row), engine: vault.engine, theme: theme,
+                                     dense: denseLibrary && row.count == 5)
                     .ignoresSafeArea(edges: .top)
             }
         }
@@ -776,16 +795,23 @@ private struct LibraryPane: View {
     @ViewBuilder private var snapCount: some View {
         let count = "\(visible.count.formatted()) \(visible.count == 1 ? "Snap" : "Snaps")"
         let label = Text(count).font(.subheadline.weight(.semibold)).monospacedDigit()
+        let month = headerMonth
         if showingAlbums {
             label.frame(minHeight: 44)
         } else {
             Button(action: resetFilter) {
-                HStack(spacing: 4) {
-                    if !searching && filter != "All" {
-                        Text(filterTitle).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        Text("·")
+                ViewThatFits(in: .horizontal) {
+                    if let month {
+                        Text("\(month.formatted(.dateTime.month(.abbreviated).year())) · \(count)")
+                            .font(.footnote.weight(.semibold)).monospacedDigit().fixedSize()
                     }
-                    label
+                    HStack(spacing: 4) {
+                        if !searching && filter != "All" {
+                            Text(filterTitle).font(.subheadline.weight(.semibold)).lineLimit(1)
+                            Text("·")
+                        }
+                        label
+                    }
                 }
                 .lineLimit(1).minimumScaleFactor(0.82)
                 .frame(minWidth: 44, minHeight: 28, alignment: .leading)
@@ -793,7 +819,7 @@ private struct LibraryPane: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(count)
-            .accessibilityValue(filter == "All" ? "" : filterTitle)
+            .accessibilityValue(month?.formatted(.dateTime.month(.wide).year()) ?? (filter == "All" ? "" : filterTitle))
             .accessibilityHint(filter == "All" ? "Hold for filters and sort order." : "Shows all snaps.")
             .contextMenu { standardSort.options }
         }
@@ -921,6 +947,7 @@ private struct LibraryGlassBackdrop: View {
     let items: [VaultItem]
     let engine: VaultEngine
     let theme: Calc84Theme
+    let dense: Bool
 
     var body: some View {
         let base = Calc84Palette.color(.canvas, theme: theme)
@@ -930,10 +957,21 @@ private struct LibraryGlassBackdrop: View {
                 else { LibraryThumbnail(item: item, engine: engine) }
             }
         }
-        .blur(radius: 20, opaque: false)
+        .blur(radius: dense ? 2 : 20, opaque: false)
         .background(base)
-        .overlay(LinearGradient(colors: [base.opacity(0.6), base.opacity(0.48), base],
-                                startPoint: .top, endPoint: .bottom))
+        .overlay {
+            if dense {
+                LinearGradient(stops: [
+                    .init(color: base.opacity(0.64), location: 0),
+                    .init(color: base.opacity(0.56), location: 0.5),
+                    .init(color: base.opacity(0.60), location: 0.9),
+                    .init(color: base, location: 1)
+                ], startPoint: .top, endPoint: .bottom)
+            } else {
+                LinearGradient(colors: [base.opacity(0.6), base.opacity(0.48), base],
+                               startPoint: .top, endPoint: .bottom)
+            }
+        }
         .clipped().accessibilityHidden(true).allowsHitTesting(false)
     }
 }

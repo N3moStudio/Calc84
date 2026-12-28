@@ -20,12 +20,14 @@ struct EmergencyAccessSection: View {
             Toggle(isOn: $enabled) {
                 SettingsRow("Double Equals", symbol: "equal")
             }
+            .monochromeSwitch()
             .accessibilityIdentifier("privacy.doubleEquals")
             .onChange(of: enabled) { _, value in
                 if !value { share = false; CalculatorActivity.shared.clear() }
             }
             if enabled {
                 Toggle("Show completed math publicly", isOn: $share)
+                    .monochromeSwitch()
                     .accessibilityIdentifier("privacy.publicMath")
                     .onChange(of: share) { _, value in
                         if !value { CalculatorActivity.shared.clear() }

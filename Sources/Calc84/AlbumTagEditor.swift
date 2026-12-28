@@ -346,6 +346,7 @@ struct AlbumCustomizationView: View {
                         .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 }
                 Toggle(isOn: $pinned) { Label("Pin Album", systemImage: "pin") }
+                    .monochromeSwitch()
                     .accessibilityLabel("Pin Album")
                     .padding(.horizontal, 16).padding(.vertical, 12)
                     .background(surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))

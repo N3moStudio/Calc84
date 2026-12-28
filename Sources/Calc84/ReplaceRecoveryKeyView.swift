@@ -49,6 +49,7 @@ struct ReplaceRecoveryKeyView: View {
                         Text(recovery).font(.body.monospaced()).fixedSize(horizontal: false, vertical: true)
                             .privacySensitive()
                         Toggle("I saved this key somewhere safe", isOn: $saved)
+                            .monochromeSwitch()
                         SecureField("Last 8 characters of the new key", text: $suffix)
                             .textInputAutocapitalization(.characters).autocorrectionDisabled()
                         if !confirmed && !suffix.isEmpty {

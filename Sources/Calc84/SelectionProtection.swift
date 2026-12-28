@@ -117,6 +117,7 @@ struct SelectionProtectionSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }.padding(.vertical, 8)
         }
+        .monochromeSwitch()
         .accessibilityIdentifier("selection.protect." + option.rawValue)
     }
 

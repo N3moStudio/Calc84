@@ -55,6 +55,14 @@ struct LibraryOverviewMonth: Identifiable {
         if section.items[item].isPreviewHidden { return "Hidden" }
         return section.date.formatted(.dateTime.month(.wide).year())
     }
+
+    // The title can outlive a grid update. Check one uncovered item against
+    // the current session before sharing its month with the header.
+    static func headerDate(_ section: LibrarySection, permits: (UUID) -> Bool) -> Date? {
+        guard !section.isCustomOrder, let item = section.items.first(where: { !$0.isPreviewHidden }),
+              permits(item.id) else { return nil }
+        return section.date
+    }
 }
 
 struct GridAlbumCover: Equatable {
@@ -85,6 +93,7 @@ struct MemoryGrid: UIViewControllerRepresentable {
     var theme: Calc84Theme = .defaultStyle
     var indicators = BackupIndicators()
     var albumCover: GridAlbumCover? = nil
+    var leadingSectionChanged: ((Int) -> Void)? = nil
     func makeUIViewController(context: Context) -> MemoryGridController { MemoryGridController(self, typeSize: context.environment.dynamicTypeSize) }
     func updateUIViewController(_ controller: MemoryGridController, context: Context) { controller.update(self, typeSize: context.environment.dynamicTypeSize) }
     static func dismantleUIViewController(_ controller: MemoryGridController, coordinator: ()) { controller.tearDown() }
@@ -103,6 +112,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     private var hideMonth: DispatchWorkItem?
     private var lastWidth: CGFloat = 0
     private var currentSection = 0
+    private var leadingSection: Int?
     private var measuredMonth: Date?
     private var measuredMonthFont: UIFont?
     private var measuredMonthSize = CGSize.zero
@@ -221,6 +231,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
             model.grouping != next.grouping || coverLayoutChanged
         let vaultChanged = model.viewerVault !== next.viewerVault
         let reset = model.identity != next.identity || model.documentSession != next.documentSession || vaultChanged
+        if newContent || reset || next.leadingSectionChanged == nil { leadingSection = nil }
         // An insertion ahead of the first section also moves its cover to the new month.
         let movesCover = next.albumCover != nil && model.sections.first?.id != next.sections.first?.id
         let insertions = newContent && !newLayout && !reset && !movesCover
@@ -359,6 +370,9 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         return cell
     }
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt path: IndexPath) {
+        // A tap only activates the tile. The model owns selection by UUID,
+        // so UIKit must not keep the last tapped index selected after Cancel.
+        collectionView.deselectItem(at: path, animated: false)
         if let item = item(at: path) { open(item) }
     }
     private func makeSection(_ index: Int, environment: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection {
@@ -450,6 +464,17 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         scrubber.accessibilityValue = nil
         scrubber.isHidden = true
     }
+    private func reportLeadingSection(_ index: Int) {
+        guard model.leadingSectionChanged != nil, leadingSection != index else { return }
+        leadingSection = index
+        // A layout pass can run inside updateUIViewController. Deliver only
+        // the latest section after layout, never a stale date or thumbnail.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.restoredVisibility, self.leadingSection == index,
+                  self.model.viewerVault?.unlocked != false else { return }
+            self.model.leadingSectionChanged?(index)
+        }
+    }
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         if !scrubber.isDragging { updateDate(show: false) }
     }
@@ -460,6 +485,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     }
     private func updateDate(show: Bool) {
         guard isViewLoaded, restoredVisibility else { return }
+        if grid.contentSize.height <= grid.bounds.height { reportLeadingSection(0) }
         guard !model.selecting, !model.sections.isEmpty, model.viewerVault?.unlocked != false,
               grid.contentSize.height > grid.bounds.height, grid.bounds.width > 60, grid.bounds.height >= 64 else {
             clearDate()
@@ -472,9 +498,17 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         // Follow the row under the handle, so the last month is reachable
         // even when several short sections fit together in one viewport.
         let y = grid.contentOffset.y + scrubber.thumbCenter
-        let visiblePath = layout.layoutAttributesForElements(in: grid.bounds)?.lazy
-            .filter { $0.representedElementCategory == .cell && $0.frame.maxY > y }
-            .map(\.indexPath).min()
+        let cells = (layout.layoutAttributesForElements(in: grid.bounds) ?? []).lazy
+            .filter { $0.representedElementCategory == .cell }
+        // The title follows the top row. The scrubber follows the handle,
+        // which can be several months farther down the same screen.
+        if model.leadingSectionChanged != nil {
+            let bounds = grid.bounds
+            if let top = cells.filter({ $0.frame.intersects(bounds) }).map({ $0.indexPath.section }).min() {
+                reportLeadingSection(top)
+            }
+        }
+        let visiblePath = cells.filter { $0.frame.maxY > y }.map(\.indexPath).min()
         // In landscape the cover can fill the viewport above the first row.
         let first = IndexPath(item: 0, section: 0)
         let path = visiblePath ?? (model.albumCover != nil &&

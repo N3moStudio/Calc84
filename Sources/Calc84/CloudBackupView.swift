@@ -77,6 +77,7 @@ struct CloudBackupView: View {
                 }
                 Section("When to back up") {
                     Toggle("Allow cellular data", isOn: $cellular)
+                        .monochromeSwitch()
                         .onChange(of: cellular) { _, _ in cloud.connectionChanged() }
                 }.disabled(vault.busy)
                 Section {
@@ -366,7 +367,7 @@ struct CloudItemStatusView: View {
                             if value { policy.blocked.insert(item.id); policy.selected.remove(item.id) }
                             else { policy.blocked.remove(item.id) }
                             Task { _ = await vault.saveCloudPolicy(policy, provider: provider) }
-                        })).disabled(vault.busy || item.deletedAt != nil)
+                        })).monochromeSwitch().disabled(vault.busy || item.deletedAt != nil)
                         .accessibilityIdentifier("backup.never." + provider.rawValue)
                     if vault.cloudPreferences[provider].mode == .manual {
                         Toggle("Include in manual backup", isOn: Binding(
@@ -376,7 +377,8 @@ struct CloudItemStatusView: View {
                                 var policy = vault.cloudPreferences[provider]
                                 if value { policy.selected.insert(item.id) } else { policy.selected.remove(item.id) }
                                 Task { _ = await vault.saveCloudPolicy(policy, provider: provider) }
-                            })).disabled(vault.busy || item.isDeletionProtected || item.deletedAt != nil || vault.cloudPreferences[provider].blocked.contains(item.id))
+                            })).monochromeSwitch()
+                            .disabled(vault.busy || item.isDeletionProtected || item.deletedAt != nil || vault.cloudPreferences[provider].blocked.contains(item.id))
                             .accessibilityIdentifier("backup.manual." + provider.rawValue)
                     }
                     if let date = cloud.verifiedCopyDate(item, provider: provider) {

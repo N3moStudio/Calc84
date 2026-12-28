@@ -283,20 +283,26 @@ struct BackupSettingsView: View {
     // This screen owns exports; the visible Connected Folder page owns its folder picker.
     @State private var activeExport: BackupSaveSession?
     @State private var sheet: BackupSaveSession?
+    @State private var creatingBackup = false
     @State private var visible = false
     var body: some View {
         ThemedList(directory: true) {
             Section {
                 VStack(alignment: .leading, spacing: 12) {
-                    BackupUpdateGuidance()
-                    NavigationLink {
-                        CreateFileBackupView()
+                    BackupUpdateGuidance().padding(.horizontal, 16)
+                    // A NavigationLink in a grouped list draws a disclosure row
+                    // instead of the primary action. Push on the existing stack.
+                    Button {
+                        creatingBackup = true
                     } label: {
                         Label("Create Backup", systemImage: "square.and.arrow.down")
+                            .labelStyle(.titleAndIcon)
+                            .font(.body.weight(.semibold))
+                            .frame(minHeight: 52)
                     }
                     .buttonStyle(StudioAction(accent: Calc84Palette.color(.accent, theme: theme),
-                                              ink: Calc84Palette.color(.onAccent, theme: theme), radius: 24))
-                    .disabled(vault.busy)
+                                              ink: Calc84Palette.color(.onAccent, theme: theme), radius: 26))
+                    .disabled(vault.busy || !vault.unlocked)
                     .accessibilityLabel("Create Backup")
                     .accessibilityHint("Save to Files with your recovery key or a file password.")
                 }
@@ -326,6 +332,7 @@ struct BackupSettingsView: View {
                 Toggle(isOn: $reminders) {
                     SettingsRow("Backup Reminders", symbol: "bell", detail: "Only inside your unlocked library")
                 }
+                .monochromeSwitch()
                 .accessibilityIdentifier("backup.reminders")
             } header: { StudioHeading("Backup Settings") }
             Section {
@@ -342,6 +349,7 @@ struct BackupSettingsView: View {
             }
         }
         .studioPageTitle("Backups")
+        .navigationDestination(isPresented: $creatingBackup) { CreateFileBackupView() }
         .contentMargins(.top, 16, for: .scrollContent)
         .onAppear { visible = true }
         .onDisappear { visible = false }

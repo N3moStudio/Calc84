@@ -79,6 +79,7 @@ private struct AccessView: View {
             if !vault.exists {
                 Section {
                     Toggle("Start from Existing Backups", isOn: $restoring)
+                        .monochromeSwitch()
                         .disabled(vault.busy || backupInput.working || backupInput.isChoosing)
                     NavigationLink {
                         CloudBackupView(restoring: true, setup: $setup)

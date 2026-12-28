@@ -131,7 +131,7 @@ final class Calc84UITests: XCTestCase {
             XCTFail("The system picker did not present its seeded grid")
             return
         }
-        XCTAssertTrue(add.waitForExistence(timeout: 10), picker.debugDescription)
+        XCTAssertTrue(add.waitForExistence(timeout: 10), "Missing Photos confirmation")
         XCTAssertFalse(add.isEnabled, "Picker must begin with zero selected items")
         let iconURL = try XCTUnwrap(Bundle(for: Calc84UITests.self).url(forResource: "AppIcon", withExtension: "png"))
         let iconImage = try XCTUnwrap(UIImage(contentsOfFile: iconURL.path)?.cgImage)
@@ -141,40 +141,58 @@ final class Calc84UITests: XCTestCase {
             let image = try XCTUnwrap(app.screenshot().image.cgImage)
             return try XCTUnwrap(PickerScreenshot(image))
         }
+        // The picker is a remote view. Its grid may settle before the host
+        // window or the confirmation button finishes its presentation.
+        // Match pixels and the whole coordinate transform across three samples.
         var before = try screenshot()
-        // During the Photos presentation animation the thumbnail can match
-        // while still moving. Require stable pixels and grid bounds before
-        // the single selection tap. Never tap a selected tile a second time.
+        func bounds() -> [CGRect] { [app.frame, window.frame, photo.frame, add.frame] }
         var previous = before.thumbnail(matching: icon)
-        var previousFrame = photo.frame
-        var stableTile: CGRect?
-        let loadDeadline = Date().addingTimeInterval(6)
+        var frames = bounds()
+        var settled = 0
+        let loadDeadline = ProcessInfo.processInfo.systemUptime + 6
         repeat {
             Thread.sleep(forTimeInterval: 0.2)
             before = try screenshot()
             let current = before.thumbnail(matching: icon)
-            let frame = photo.frame
-            if let current, current == previous, frame == previousFrame, !frame.isEmpty {
-                stableTile = current
-                break
+            let next = bounds()
+            if current != nil, current == previous, next == frames, next.allSatisfy({ !$0.isEmpty }) {
+                settled += 1
+            } else {
+                settled = 0
             }
             previous = current
-            previousFrame = frame
-        } while Date() < loadDeadline
-        let tile = try XCTUnwrap(stableTile, "Seeded AppIcon thumbnail did not settle in the visible picker")
+            frames = next
+        } while settled < 2 && ProcessInfo.processInfo.systemUptime < loadDeadline
+        let tile = try XCTUnwrap(previous, "Missing seeded thumbnail")
+        XCTAssertEqual(settled, 2, "Photos presentation is still moving")
         XCTAssertFalse(add.isEnabled)
-        let appFrame = app.frame, windowFrame = window.frame
+        let appFrame = frames[0], windowFrame = frames[1], photoFrame = frames[2]
         func tapImagePoint(_ point: CGPoint) {
             let x = appFrame.minX + point.x * appFrame.width / CGFloat(before.width)
             let y = appFrame.minY + point.y * appFrame.height / CGFloat(before.height)
-            window.coordinate(withNormalizedOffset: .zero)
-                .withOffset(CGVector(dx: x - windowFrame.minX, dy: y - windowFrame.minY)).tap()
+            let coordinate = window.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: x - windowFrame.minX, dy: y - windowFrame.minY))
+            let actual = coordinate.screenPoint
+            guard abs(actual.x - x) < 2, abs(actual.y - y) < 2 else {
+                return XCTFail("Photos coordinate changed during presentation")
+            }
+            coordinate.tap()
         }
-        let photoFrame = photo.frame
         tapImagePoint(CGPoint(x: tile.midX, y: tile.midY))
-        // A single tap from an empty picker must enable Add; never toggle the tile again.
-        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: add)
-        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 10), .completed, picker.debugDescription)
+        // The system can replace its confirmation element after selection.
+        // Resolve it afresh, without sending a second tap that would deselect.
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            add.exists && add.isEnabled
+        }, object: nil)
+        guard XCTWaiter.wait(for: [enabled], timeout: 10) == .completed else {
+            if app.buttons["Equals"].firstMatch.isHittable { print("QA_PICKER_LOCKED") }
+            else if !photo.exists { print("QA_PICKER_GRID_GONE") }
+            else if !add.exists { print("QA_PICKER_CONFIRMATION_GONE") }
+            else if photo.isSelected { print("QA_PICKER_CONFIRMATION_DISABLED") }
+            else if try screenshot().thumbnail(matching: icon) != tile { print("QA_PICKER_TILE_CHANGED") }
+            else { print("QA_PICKER_NO_SELECTION") }
+            return XCTFail("One tap on the seeded photo must enable Add")
+        }
         let button = add.frame
         let scale = tile.width / photoFrame.width
         XCTAssertTrue(scale.isFinite && scale > 0)

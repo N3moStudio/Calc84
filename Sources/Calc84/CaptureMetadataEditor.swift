@@ -69,7 +69,9 @@ struct CaptureMetadataEditor: View {
     var body: some View {
         ThemedForm {
             Section {
-                if item.captured == nil { Toggle("Add date and time", isOn: $hasDate) }
+                if item.captured == nil {
+                    Toggle("Add date and time", isOn: $hasDate).monochromeSwitch()
+                }
                 if hasDate {
                     DatePicker("Date taken", selection: dateSelection, displayedComponents: [.date, .hourAndMinute])
                 }

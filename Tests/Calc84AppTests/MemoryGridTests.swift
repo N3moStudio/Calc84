@@ -46,6 +46,63 @@ final class MemoryGridTests: XCTestCase {
         }
     }
 
+    func testCancelSelectionClearsTappedCellAndPreservesModelDrivenSelection() throws {
+        let groups = sections(try [item(added: 2), item(added: 1)])
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let engine = VaultEngine(root: root)
+        var taps: [UUID] = []
+        func model(_ selection: Set<UUID>, selecting: Bool) -> MemoryGrid {
+            MemoryGrid(sections: groups, engine: engine, columns: 5, style: .photoLibrary, grouping: "Snaps",
+                       selection: selection, selecting: selecting, busy: false, setSelection: { _ in },
+                       identity: "library", open: { taps.append($0.id) }, action: { _, _ in })
+        }
+        let controller = MemoryGridController(model([], selecting: true), typeSize: .large)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = controller
+        window.isHidden = false
+        defer { controller.tearDown(); window.isHidden = true; window.rootViewController = nil }
+        window.layoutIfNeeded()
+        controller.view.setNeedsLayout()
+        controller.view.layoutIfNeeded()
+        let grid = try XCTUnwrap(controller.view.subviews.compactMap { $0 as? UICollectionView }.first)
+        let first = IndexPath(item: 0, section: 0)
+        let second = IndexPath(item: 1, section: 0)
+        let cell = try XCTUnwrap(grid.cellForItem(at: first))
+        let other = try XCTUnwrap(grid.cellForItem(at: second))
+        let ids = groups[0].items.map(\.id)
+        func tap(_ path: IndexPath) {
+            // Programmatic selection sets UIKit's state without calling the delegate.
+            grid.selectItem(at: path, animated: false, scrollPosition: [])
+            XCTAssertTrue(grid.indexPathsForSelectedItems?.contains(path) == true)
+            controller.collectionView(grid, didSelectItemAt: path)
+        }
+        tap(first)
+        controller.update(model([ids[0]], selecting: true), typeSize: .large)
+        XCTAssertTrue(cell.accessibilityTraits.contains(.selected))
+        controller.update(model([], selecting: false), typeSize: .large)
+        XCTAssertTrue((grid.indexPathsForSelectedItems ?? []).isEmpty)
+        XCTAssertFalse(cell.isSelected)
+        XCTAssertFalse(cell.accessibilityTraits.contains(.selected))
+        XCTAssertEqual(cell.accessibilityHint, "Double-tap to open.")
+
+        // A long press selects the first tile through the model. Tapping the
+        // second must preserve both marks until selection is cancelled.
+        controller.update(model([ids[0]], selecting: true), typeSize: .large)
+        tap(second)
+        controller.update(model(Set(ids), selecting: true), typeSize: .large)
+        XCTAssertTrue(cell.accessibilityTraits.contains(.selected))
+        XCTAssertTrue(other.accessibilityTraits.contains(.selected))
+        controller.update(model([], selecting: false), typeSize: .large)
+        XCTAssertFalse(cell.accessibilityTraits.contains(.selected))
+        XCTAssertFalse(other.accessibilityTraits.contains(.selected))
+        tap(first)
+        XCTAssertEqual(taps, [ids[0], ids[1], ids[0]])
+        XCTAssertFalse(cell.isSelected)
+        XCTAssertFalse(cell.accessibilityTraits.contains(.selected))
+    }
+
     func testLibrarySearchPromptContrast() throws {
         let scope = "Search names, albums, tags or text"
         for theme in Calc84Theme.allCases {
@@ -110,6 +167,9 @@ final class MemoryGridTests: XCTestCase {
         XCTAssertEqual(LibraryOverviewMonth.scrubberLabel(mixed, item: 1), expected)
         XCTAssertEqual(LibraryOverviewMonth.scrubberLabel(mixed, item: 0), "Hidden")
         XCTAssertNil(LibraryOverviewMonth.scrubberLabel(mixed, item: 2))
+        XCTAssertNil(LibraryOverviewMonth.headerDate(groups[0]) { _ in true })
+        XCTAssertEqual(LibraryOverviewMonth.headerDate(mixed) { $0 == visible.id }, mixed.date)
+        XCTAssertNil(LibraryOverviewMonth.headerDate(mixed) { _ in false })
         XCTAssertEqual(groups.flatMap(\.items), ordered)
     }
 
@@ -206,15 +266,17 @@ final class MemoryGridTests: XCTestCase {
         XCTAssertNil(header.accessibilityLabel)
     }
 
-    func testMonthScrubberTracksDatesAndClearsForPrivacy() throws {
+    func testMonthScrubberTracksDatesAndClearsForPrivacy() async throws {
         var dates = (0..<8).map { Double($0) * 40 * 86_400 }
         dates.append(contentsOf: (1...30).map { Double($0) })
         let groups = sections(try dates.map { try item(added: $0) })
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
+        var leading: [Int] = []
         let model = MemoryGrid(sections: groups, engine: VaultEngine(root: root), columns: 3, style: .clearGlass,
                                grouping: "Snaps", selection: [], selecting: false, busy: false,
-                               setSelection: { _ in }, identity: "months", open: { _ in }, action: { _, _ in })
+                               setSelection: { _ in }, identity: "months", open: { _ in }, action: { _, _ in },
+                               leadingSectionChanged: { leading.append($0) })
         let controller = MemoryGridController(model, typeSize: .large)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -237,6 +299,10 @@ final class MemoryGridTests: XCTestCase {
         XCTAssertEqual(badge.alpha, 0)
         for (fraction, index) in [(0.0, 0), (1.0, groups.count - 1)] {
             rail.changed?(fraction)
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+            XCTAssertEqual(leading.last, grid.indexPathsForVisibleItems.map(\.section).min())
             XCTAssertEqual(badge.text, groups[index].date.formatted(.dateTime.month(.wide).year()))
             XCTAssertEqual(rail.accessibilityValue, badge.text)
             XCTAssertEqual(badge.alpha, 1)

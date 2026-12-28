@@ -64,11 +64,17 @@ enum Calc84Palette {
     static func warning(theme: Calc84Theme) -> Color { color(.text, theme: theme) }
 }
 
-private struct MonochromeSwitchStyle: ToggleStyle {
-    let theme: Calc84Theme
-    func makeBody(configuration: Configuration) -> some View {
-        Toggle(configuration).tint(Calc84Palette.color(.controlTrack, theme: theme))
+// Lists and forms can replace an inherited ToggleStyle. Tint the native switch
+// itself so its white thumb stays distinct from the active track in Dark mode.
+private struct MonochromeSwitch: ViewModifier {
+    @Environment(\.calc84Theme) private var theme
+
+    func body(content: Content) -> some View {
+        content.toggleStyle(.switch).tint(Calc84Palette.color(.controlTrack, theme: theme))
     }
+}
+extension Toggle {
+    func monochromeSwitch() -> some View { modifier(MonochromeSwitch()) }
 }
 /// No theme-dependent identity: calculations, navigation, imports and zoom survive.
 /// Presented roots inherit the marker, so compact sizing is applied exactly once.
@@ -78,7 +84,6 @@ struct AppearanceRoot: ViewModifier {
     func body(content: Content) -> some View {
         content.modifier(StudioPresentation())
             .environment(\.calc84Theme, theme)
-            .toggleStyle(MonochromeSwitchStyle(theme: theme))
             .tint(Calc84Palette.color(.accent, theme: theme))
             .foregroundStyle(Calc84Palette.color(.text, theme: theme))
             .preferredColorScheme(theme.preferredScheme)

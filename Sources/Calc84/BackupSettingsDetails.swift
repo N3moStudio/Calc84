@@ -135,7 +135,8 @@ struct ConnectedBackupFolderSettings: View {
                                                   ink: Calc84Palette.color(.onAccent, theme: theme),
                                                   radius: CGFloat(theme.cornerRadius)))
                         .disabled(vault.busy)
-                    Toggle("Automatic Daily Backup", isOn: $automatic).disabled(vault.busy)
+                    Toggle("Automatic Daily Backup", isOn: $automatic)
+                        .monochromeSwitch().disabled(vault.busy)
                         .onChange(of: automatic) { _, _ in vault.scheduleAutomaticBackup() }
                 } footer: {
                     VStack(alignment: .leading, spacing: 8) {
