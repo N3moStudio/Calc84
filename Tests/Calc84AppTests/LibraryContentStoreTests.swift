@@ -51,6 +51,7 @@ final class LibraryContentStoreTests: XCTestCase {
         let library = [photo, visible, movie, hidden]
         let summary = try XCTUnwrap(Summary(ids: [photo.id, visible.id], items: library))
         XCTAssertEqual(summary.tags, ["day", "flower"])
+        XCTAssertEqual(summary.tagCounts, ["day": 2, "flower": 1])
         XCTAssertEqual(summary.memberships, ["Garden": 2, "Sky": 1])
         XCTAssertNil(Summary(ids: [movie.id], items: library))
         XCTAssertNil(Summary(ids: [movie.id, hidden.id], items: library))

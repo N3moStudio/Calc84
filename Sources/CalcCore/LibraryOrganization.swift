@@ -77,6 +77,27 @@ extension VaultManifest {
 public enum OrganizationMode: String, CaseIterable, Sendable { case add, remove }
 
 public enum LibraryOrganization {
+    private static func namePrecedes(_ lhs: String, _ rhs: String) -> Bool {
+        let comparison = lhs.localizedStandardCompare(rhs)
+        return comparison == .orderedSame ? lhs < rhs : comparison == .orderedAscending
+    }
+
+    /// Count each original once. Concealed items must not reveal tags or influence their order.
+    public static func reusableTags(in items: [VaultItem]) -> [String] {
+        var counts: [String: Int] = [:]
+        var seen = Set<UUID>()
+        for item in items where item.visible && item.deletedAt == nil && !item.isPreviewHidden {
+            guard let tags = item.tags, !tags.isEmpty, seen.insert(item.id).inserted else { continue }
+            for tag in Set(tags) where !tag.isEmpty {
+                counts[tag, default: 0] += 1
+            }
+        }
+        return counts.sorted { lhs, rhs in
+            if lhs.value != rhs.value { return lhs.value > rhs.value }
+            return namePrecedes(lhs.key, rhs.key)
+        }.map { $0.key }
+    }
+
     public static func orderedAlbums(_ names: Set<String>, preferences: [String: AlbumPreference],
                                      sort: AlbumSortOrder = .custom, directory: AlbumDirectory = .init()) -> [String] {
         names.union(preferences.keys).sorted { lhs, rhs in
@@ -89,8 +110,7 @@ public enum LibraryOrganization {
                 let right = directory.entries[rhs]?[keyPath: key] ?? .distantPast
                 if left != right { return left > right }
             }
-            let comparison = lhs.localizedStandardCompare(rhs)
-            return comparison == .orderedSame ? lhs < rhs : comparison == .orderedAscending
+            return namePrecedes(lhs, rhs)
         }
     }
 

@@ -1,0 +1,146 @@
+import XCTest
+
+extension Calc84UITests {
+    /// Use only the two disposable imports. Removing a shared tag must keep
+    /// the other tag and the album membership on both originals.
+    func testReusableTagsWalkthrough() throws {
+        try selectTwoSeededPhotos()
+        let photos = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Photo, '"))
+        let albumAction = app.buttons["library.selection.album"].firstMatch
+        let editor = app.navigationBars["Albums & Tags"]
+        let tags = app.buttons["album.tags"].firstMatch
+        let field = app.textFields["album.tags.field"].firstMatch
+        let coastal = app.buttons.matching(NSPredicate(format: "label == %@", "coastal")).firstMatch
+        let winter = app.buttons.matching(NSPredicate(format: "label == %@", "winter")).firstMatch
+
+        func ready(_ control: XCUIElement, line: UInt = #line) {
+            let available = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                control.exists && control.isEnabled && control.isHittable
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [available], timeout: 8), .completed, line: line)
+        }
+        func enterText(_ text: String, in control: XCUIElement) {
+            ready(control)
+            control.tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+            control.typeText(text + "\n")
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+            XCTAssertTrue((control.value as? String) == text)
+        }
+        func expandTags() {
+            ready(tags)
+            XCTAssertFalse(field.exists)
+            tags.tap()
+            ready(field)
+        }
+        func reopenForBoth(expectAlbum: Bool = true) throws {
+            XCTAssertTrue(editor.waitForNonExistence(timeout: 10))
+            ready(app.buttons["library.select"].firstMatch)
+            let first = photos.element(boundBy: 0)
+            let second = photos.element(boundBy: 1)
+            ready(first)
+            ready(second)
+            XCTAssertEqual(photos.count, 2)
+            first.press(forDuration: 0.85)
+            XCTAssertTrue(app.staticTexts["1 Snap Selected"].waitForExistence(timeout: 6))
+            second.tap()
+            XCTAssertTrue(app.staticTexts["2 Snaps Selected"].waitForExistence(timeout: 6))
+            ready(albumAction)
+            if !expectAlbum { try captureCalculator("walk-tag-selection") }
+            albumAction.tap()
+            XCTAssertTrue(editor.waitForExistence(timeout: 6))
+            if !expectAlbum { return }
+            // Check membership before expanding the disclosure pushes the album down.
+            let album = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Garden")).firstMatch
+            XCTAssertTrue(album.waitForExistence(timeout: 6))
+            let count = "2 of 2 already here"
+            XCTAssertTrue(album.label.contains(count) || (album.value as? String)?.contains(count) == true)
+            XCTAssertFalse(album.isSelected)
+            expandTags()
+            ready(winter)
+            XCTAssertTrue((winter.value as? String) == "2 of 2 tagged")
+        }
+
+        // Give one photo two labels, then apply those existing labels and
+        // an album to both originals without retyping either tag.
+        photos.element(boundBy: 1).tap()
+        XCTAssertTrue(app.staticTexts["1 Snap Selected"].waitForExistence(timeout: 6))
+        ready(albumAction)
+        XCTAssertTrue(albumAction.label == "Add to Album")
+        albumAction.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 6))
+        expandTags()
+        enterText("coastal, winter", in: field)
+        ready(editor.buttons["Add"])
+        editor.buttons["Add"].tap()
+
+        // The other photo has no tags of its own. These suggestions must
+        // come from the visible library, even when nothing is shared yet.
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 10))
+        ready(app.buttons["library.select"].firstMatch)
+        let other = photos.element(boundBy: 1)
+        ready(other)
+        other.press(forDuration: 0.85)
+        XCTAssertTrue(app.staticTexts["1 Snap Selected"].waitForExistence(timeout: 6))
+        ready(albumAction)
+        albumAction.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 6))
+        expandTags()
+        for tag in [coastal, winter] {
+            ready(tag)
+            XCTAssertFalse(tag.isSelected)
+            XCTAssertFalse((tag.value as? String)?.contains("tagged") == true)
+        }
+        try captureCalculator("walk-tag-suggestions")
+        editor.buttons["Cancel"].tap()
+
+        try reopenForBoth(expectAlbum: false)
+        enterText("Garden", in: app.textFields["album.name"].firstMatch)
+        expandTags()
+        ready(coastal)
+        ready(winter)
+        for tag in [coastal, winter] {
+            XCTAssertEqual(tag.value as? String, "1 of 2 tagged")
+            tag.tap()
+            XCTAssertTrue(tag.isSelected)
+        }
+        let modes = app.segmentedControls.firstMatch
+        let remove = modes.buttons["Remove"]
+        ready(remove)
+        remove.tap()
+        XCTAssertTrue(editor.buttons["Remove"].waitForExistence(timeout: 5))
+        XCTAssertFalse(editor.buttons["Remove"].isEnabled)
+        XCTAssertFalse(coastal.isSelected || winter.isSelected)
+        modes.buttons["Add"].tap()
+        ready(coastal)
+        XCTAssertTrue(coastal.isSelected && winter.isSelected)
+        XCTAssertEqual(app.textFields["album.name"].firstMatch.value as? String, "Garden")
+        try captureCalculator("walk-tag-bulk")
+        ready(editor.buttons["Add"])
+        editor.buttons["Add"].tap()
+
+        try reopenForBoth()
+        ready(coastal)
+        XCTAssertTrue((coastal.value as? String) == "2 of 2 tagged")
+        try captureCalculator("walk-tag-options")
+        ready(remove)
+        remove.tap()
+        XCTAssertTrue(remove.isSelected)
+        let confirm = editor.buttons["Remove"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        XCTAssertFalse(confirm.isEnabled)
+        ready(coastal)
+        coastal.tap()
+        ready(confirm)
+        XCTAssertTrue(coastal.isSelected)
+        XCTAssertFalse(winter.isSelected)
+        try captureCalculator("walk-tag-remove")
+        confirm.tap()
+
+        try reopenForBoth()
+        XCTAssertFalse(coastal.exists)
+        editor.buttons["Cancel"].tap()
+        XCTAssertTrue(editor.waitForNonExistence(timeout: 6))
+        ready(app.buttons["library.select"].firstMatch)
+    }
+}

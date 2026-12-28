@@ -930,6 +930,7 @@ private struct LibraryPane: View {
                     selectionActionLabel("Add to Album", symbol: "rectangle.stack.badge.plus")
                 }
                 .accessibilityLabel("Add to Album")
+                .accessibilityHint("Add or remove albums and tags for the selected snaps.")
                 .accessibilityIdentifier("library.selection.album")
             }
             Button(role: .destructive) {

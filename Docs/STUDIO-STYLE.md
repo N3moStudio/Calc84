@@ -45,7 +45,7 @@ Keep primary button text opaque when an action is unavailable. Dim the fill so t
 
 Use the Library three-line glass sort menu in Hidden and Recently Deleted. Keep their date and direction choices separate. The default is capture month, newest first. Custom Order spans months in one undated grid, with new snaps after the arranged ones. Show drag handles, Cancel and Save. Keep covered previews opaque and use numbered placeholders for rearranging them. Returning to a date order retains the last custom arrangement on this device.
 
-Keep New Album visible in Collections and support New Folder alongside it. Make Utilities collapsible and leave Recently Deleted accessible on its own. Keep existing albums and new names easy to find in Add to Album. Put tags in an optional disclosure and keep the names of drafts, selected items and tags out of preferences.
+Keep New Album visible in Collections and support New Folder alongside it. Make Utilities collapsible and leave Recently Deleted accessible on its own. Keep existing albums and new names easy to find in Add to Album. Put tags in an optional disclosure. Put tags already on the selection first, then frequently used tags from visible originals. Offer search and Show More beyond five choices. Show how many selected snaps already have each tag only if all previews are visible. Keep drafts, item names and tags out of preferences.
 
 On a photo or movie, keep the 44 pt Close, Lock and Snap Options symbols and the Details gesture hint readable over black letterboxing and bright frames. Pair the active theme’s text with its own surface just inside the native glass edge. Use a solid fill for Reduce Transparency or increased contrast. Check a fixed light theme and both adaptive appearances with actual media.
 

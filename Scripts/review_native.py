@@ -155,6 +155,8 @@ WALKS = {
         'walk-search-empty', 'walk-search-results', 'walk-viewer',
         'walk-new-album', 'walk-utilities', 'walk-collapsed', 'walk-album-choices', 'walk-collections',
         'walk-album-list', 'walk-add-albums', 'walk-folder', 'walk-album-cover', 'walk-add-snaps']),
+    'testReusableTagsWalkthrough': ('walk-tags', [
+        'walk-tag-suggestions', 'walk-tag-selection', 'walk-tag-bulk', 'walk-tag-options', 'walk-tag-remove']),
     'testCloudLockSettings': ('cloud-lock', ['cloud-settings', 'cloud-manager', 'cloud-locked']),
     'testBulkProtectionWalkthrough': ('walk-protection', ['walk-protect', 'walk-protected']),
     'testHiddenOrderWalkthrough': ('walk-hidden', [
@@ -617,7 +619,7 @@ class Review:
                 short = method.rsplit('/', 1)[1]
                 if short not in WALKS or short in (
                     'testMediaWalkthrough', 'testBulkProtectionWalkthrough', 'testCloudLockSettings',
-                    'testHiddenOrderWalkthrough', 'testDeletedOrderWalkthrough'
+                    'testHiddenOrderWalkthrough', 'testDeletedOrderWalkthrough', 'testReusableTagsWalkthrough'
                 ):
                     simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
                 if short == BACKUP_ROUTE:
@@ -901,6 +903,10 @@ class Review:
         failed.extend(self.independent_ui(ui))
         require(not failed and set(self.report['passed']) == app | ui, 'Photo and album checks failed ' + ', '.join(failed))
         verify_screens(OUT / 'screens', self.report)
+
+    def tags(self):
+        self.check_essentials(('LibraryContentStoreTests',),
+                              ('testReusableTagsWalkthrough', 'testMediaWalkthrough'))
 
     def albums(self):
         # Exercise the three menus on the same revision. Each test also uses
@@ -1282,7 +1288,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'details', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'orders', 'organize', 'coverage', 'filepass', 'essentials', 'albums', 'locksettings', 'cloudmanager', 'sizeinput', 'filecheck', 'lockalbums', 'imports'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'details', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'orders', 'organize', 'coverage', 'filepass', 'essentials', 'tags', 'albums', 'locksettings', 'cloudmanager', 'sizeinput', 'filecheck', 'lockalbums', 'imports'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()

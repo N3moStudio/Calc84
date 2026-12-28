@@ -8,12 +8,19 @@ struct AlbumTagEditor: View {
     let ids: Set<UUID>
     let close: () -> Void
     @State private var mode = OrganizationMode.add
-    @State private var chosen = Set<String>()
-    @State private var newAlbum = ""
+    private struct Draft {
+        var chosen = Set<String>()
+        var newAlbum = ""
+        var tags = ""
+        var pickedTags = Set<String>()
+    }
+    @State private var draft = Draft()
+    @State private var otherDraft = Draft()
     @FocusState private var editingName: Bool
     @FocusState private var editingTags: Bool
-    @State private var tags = ""
     @State private var showingTags = false
+    @State private var savedTags: [String] = []
+    @State private var tagRevision = UUID()
     @AppStorage("library.albumSort") private var sort: AlbumSortOrder = .custom
     private var names: [String] {
         LibraryOrganization.orderedAlbums(Set(vault.items.filter(\.visible).flatMap(\.albumNames)),
@@ -22,24 +29,43 @@ struct AlbumTagEditor: View {
     /// A covered selection can still be organized. Its tags and memberships
     /// must stay out of both the visible summary and the accessibility tree.
     struct SelectionSummary {
-        let tags: [String]
+        let tagCounts: [String: Int]
+        var tags: [String] { tagCounts.keys.sorted() }
         let memberships: [String: Int]
 
         init?(ids: Set<UUID>, items: [VaultItem]) {
             let selected = items.filter { ids.contains($0.id) }
             guard !ids.isEmpty, selected.count == ids.count,
                   selected.allSatisfy({ $0.visible && $0.deletedAt == nil && !$0.isPreviewHidden }) else { return nil }
-            tags = Set(selected.flatMap { $0.tags ?? [] }).sorted()
+            tagCounts = selected.reduce(into: [:]) { counts, item in
+                for tag in Set(item.tags ?? []) { counts[tag, default: 0] += 1 }
+            }
             memberships = selected.reduce(into: [:]) { counts, item in
                 for name in Set(item.albumNames) { counts[name, default: 0] += 1 }
             }
         }
     }
 
-    private var albumsToApply: [String] { LibraryOrganization.names(chosen.sorted() + [newAlbum]) }
-    private var tagsToApply: [String] { LibraryOrganization.names(tags.components(separatedBy: ","), limit: 64) }
+    // Keep unfinished edits when switching modes. Never treat a pending
+    // addition as permission to remove that tag or album.
+    private var modeSelection: Binding<OrganizationMode> {
+        Binding(get: { mode }, set: { next in
+            guard mode != next else { return }
+            editingName = false
+            editingTags = false
+            let previous = draft
+            draft = otherDraft
+            otherDraft = previous
+            mode = next
+        })
+    }
+
+    private var albumsToApply: [String] { LibraryOrganization.names(draft.chosen.sorted() + [draft.newAlbum]) }
+    private var typedTags: [String] { LibraryOrganization.names(draft.tags.components(separatedBy: ","), limit: 64) }
+    // An existing tag may itself contain a comma. Never split a tapped name.
+    private var tagsToApply: [String] { LibraryOrganization.names(typedTags + draft.pickedTags.sorted(), limit: 64) }
     private var muted: Color { Calc84Palette.color(.muted, theme: theme) }
-    private var nameTooLong: Bool { newAlbum.trimmingCharacters(in: .whitespacesAndNewlines).count > 100 }
+    private var nameTooLong: Bool { draft.newAlbum.trimmingCharacters(in: .whitespacesAndNewlines).count > 100 }
 
     var body: some View {
         let summary = SelectionSummary(ids: ids, items: vault.items)
@@ -47,7 +73,7 @@ struct AlbumTagEditor: View {
         let namePrompt = mode == .add ? "New album name" : "Album name"
         ThemedForm {
             Section {
-                Picker("Action", selection: $mode) {
+                Picker("Action", selection: modeSelection) {
                     Text("Add").tag(OrganizationMode.add)
                     Text("Remove").tag(OrganizationMode.remove)
                 }.pickerStyle(.segmented)
@@ -56,7 +82,7 @@ struct AlbumTagEditor: View {
                                   : "\(ids.count) selected. Removing from albums keeps the originals in Library.")
             }
             Section {
-                TextField(namePrompt, text: $newAlbum, prompt: Text(namePrompt).foregroundColor(muted))
+                TextField(namePrompt, text: $draft.newAlbum, prompt: Text(namePrompt).foregroundColor(muted))
                     .accessibilityLabel(namePrompt)
                     .accessibilityIdentifier("album.name")
                     .autocorrectionDisabled()
@@ -67,7 +93,11 @@ struct AlbumTagEditor: View {
             } header: {
                 Text(mode == .add ? "New Album" : "Remove by Name")
             }
-            Section { tagOptions(summary) }
+            Section { tagOptions }
+            if showingTags {
+                ReusableTagChoices(mode: mode, count: ids.count, summary: summary, names: savedTags,
+                                   selected: Set(tagsToApply), toggle: toggleTag)
+            }
             if !albums.isEmpty {
                 Section {
                     ForEach(albums, id: \.self) { name in
@@ -92,18 +122,33 @@ struct AlbumTagEditor: View {
                                (albumsToApply.isEmpty && tagsToApply.isEmpty))
                 }
             }
+            .onChange(of: vault.items) { _, _ in
+                // Do not retain an inferred tag after its source becomes private.
+                draft.pickedTags.removeAll()
+                otherDraft.pickedTags.removeAll()
+                savedTags.removeAll()
+                tagRevision = UUID()
+            }
+            .task(id: showingTags ? tagRevision : nil) {
+                guard showingTags, vault.unlocked else { savedTags = []; return }
+                let session = vault.generation, snapshot = vault.items
+                let worker = Task.detached(priority: .userInitiated) { LibraryOrganization.reusableTags(in: snapshot) }
+                let result = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+                guard !Task.isCancelled, vault.unlocked, session == vault.generation, snapshot == vault.items else { return }
+                savedTags = result
+            }
             .alert("Couldn’t Organize", isPresented: Binding(get: { vault.message != nil }, set: { if !$0 { vault.message = nil } })) {
                 Button("Close", role: .cancel) { vault.message = nil }
             } message: { Text(vault.message ?? "") }
     }
 
     private func albumChoice(_ name: String, summary: SelectionSummary?) -> some View {
-        let selected = chosen.contains(name)
+        let selected = draft.chosen.contains(name)
         let count = summary?.memberships[name] ?? 0
         return Button {
             editingName = false
             editingTags = false
-            if !chosen.insert(name).inserted { chosen.remove(name) }
+            if !draft.chosen.insert(name).inserted { draft.chosen.remove(name) }
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
@@ -119,19 +164,26 @@ struct AlbumTagEditor: View {
             }.frame(minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: name))
+        .accessibilityValue(count > 0 ? "\(count) of \(ids.count) already here" : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    @ViewBuilder private func tagOptions(_ summary: SelectionSummary?) -> some View {
+    @ViewBuilder private var tagOptions: some View {
         Button {
             editingName = false
             editingTags = false
             showingTags.toggle()
         } label: {
             HStack {
-                Label("Tags (optional)", systemImage: "tag")
+                Label("Tags", systemImage: "tag")
                 Spacer()
-                if !tagsToApply.isEmpty { Text(tagsToApply.count.formatted()).foregroundStyle(muted) }
+                if !tagsToApply.isEmpty {
+                    Text(tagsToApply.count.formatted()).foregroundStyle(muted)
+                } else if !showingTags {
+                    Text(mode == .add ? "Choose or create" : "Choose tags")
+                        .font(.subheadline).foregroundStyle(muted)
+                }
                 Image(systemName: showingTags ? "chevron.up" : "chevron.down")
                     .font(.caption.weight(.semibold)).foregroundStyle(muted).accessibilityHidden(true)
             }.frame(minHeight: 44).contentShape(Rectangle())
@@ -141,18 +193,105 @@ struct AlbumTagEditor: View {
         .accessibilityValue(showingTags ? "Expanded" : "Collapsed")
         if showingTags {
             VStack(alignment: .leading, spacing: 6) {
-                TextField("Tags", text: $tags, prompt: Text("travel, receipts").foregroundColor(muted))
+                TextField("Tags", text: $draft.tags, prompt: Text("travel, receipts").foregroundColor(muted))
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .accessibilityIdentifier("album.tags.field")
                     .focused($editingTags).submitLabel(.done).onSubmit { editingTags = false }
                     .frame(minHeight: 44)
-                if let summary, !summary.tags.isEmpty {
-                    Text("Current tags · " + summary.tags.joined(separator: ", ")).font(.footnote).foregroundStyle(muted)
-                }
-                Text("Tags apply to the selected snaps. Separate tags with commas and find them in Search. Each snap can have 24 albums and 32 tags.")
-                    .font(.footnote).foregroundStyle(muted)
+                Text("Separate tags with commas and find them in Search.").font(.footnote).foregroundStyle(muted)
             }
         }
+    }
+
+    private func toggleTag(_ name: String) {
+        editingTags = false
+        editingName = false
+        if typedTags.contains(name) {
+            draft.tags = typedTags.filter { $0 != name }.joined(separator: ", ")
+            draft.pickedTags.remove(name)
+        } else if !draft.pickedTags.insert(name).inserted {
+            draft.pickedTags.remove(name)
+        }
+    }
+}
+
+/// Suggestions belong only to the open editor. Never build a separate tag
+/// history that would outlive the last uncovered photo using a label.
+private struct ReusableTagChoices: View {
+    @EnvironmentObject private var vault: VaultModel
+    @Environment(\.calc84Theme) private var theme
+    let mode: OrganizationMode
+    let count: Int
+    let summary: AlbumTagEditor.SelectionSummary?
+    let names: [String]
+    let selected: Set<String>
+    let toggle: (String) -> Void
+    @State private var search = ""
+    @State private var limit = 5
+    @FocusState private var finding: Bool
+
+    private var available: [String] {
+        // In Remove, only suggest tags that would change this selection.
+        // For a covered or mixed selection never infer its existing tags.
+        guard let summary else { return names }
+        if mode == .remove { return summary.tags }
+        if summary.tagCounts.isEmpty { return names }
+        return summary.tags + names.filter { summary.tagCounts[$0] == nil }
+    }
+
+    var body: some View {
+        let options = available
+        let matches = search.isEmpty || options.count <= 5 ? options : options.filter { $0.localizedStandardContains(search) }
+        Section {
+            if !options.isEmpty && vault.unlocked {
+                if options.count > 5 {
+                    TextField("Find a tag", text: $search)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .focused($finding).submitLabel(.done).onSubmit { finding = false }
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("album.tags.search")
+                }
+                ForEach(matches.prefix(limit), id: \.self) { name in
+                    choice(name)
+                }
+                if matches.isEmpty {
+                    Text("No matching tags").foregroundStyle(.secondary)
+                } else if matches.count > limit {
+                    Button("Show More Tags") { limit += 20 }.frame(minHeight: 44)
+                }
+            }
+        } header: {
+            if !options.isEmpty && vault.unlocked {
+                Text(mode == .remove && summary != nil ? "Tags on Selection" : "Saved Tags")
+            }
+        }
+        .onChange(of: search) { _, _ in limit = 5 }
+        .onChange(of: mode) { _, _ in search = ""; limit = 5 }
+        .onChange(of: names) { _, _ in search = ""; limit = 5 }
+    }
+
+    private func choice(_ name: String) -> some View {
+        let picked = selected.contains(name)
+        let members = summary?.tagCounts[name] ?? 0
+        let status = members > 0 ? "\(members) of \(count) tagged" : ""
+        let muted = Calc84Palette.color(.muted, theme: theme)
+        return Button {
+            finding = false
+            toggle(name)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: picked ? "checkmark.circle.fill" : "circle")
+                    .font(.title3).foregroundStyle(picked ? Calc84Palette.color(.accent, theme: theme) : muted)
+                Text(verbatim: name).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                if !status.isEmpty { Text(status).font(.caption).foregroundStyle(muted) }
+            }
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: name))
+        .accessibilityValue(Text(status))
+        .accessibilityAddTraits(picked ? .isSelected : [])
     }
 }
 
