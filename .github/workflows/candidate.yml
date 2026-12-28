@@ -59,7 +59,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Prioritize the grid, search results, covers and both utility menus.
+          # Check the typed grid snapshot with its filter and scroll regressions.
           - {phase: media, second: walkthrough, host: macos-15}
           - {phase: setup, second: '', host: macos-15}
           - {phase: designs, second: '', host: macos-26}
