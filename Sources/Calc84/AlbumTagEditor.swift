@@ -70,6 +70,8 @@ struct AlbumTagEditor: View {
     var body: some View {
         let summary = SelectionSummary(ids: ids, items: vault.items)
         let albums = names
+        let canApply = vault.unlocked && !vault.busy && !ids.isEmpty && !nameTooLong &&
+            (!albumsToApply.isEmpty || !tagsToApply.isEmpty)
         let namePrompt = mode == .add ? "New album name" : "Album name"
         ThemedForm {
             Section {
@@ -111,15 +113,18 @@ struct AlbumTagEditor: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: close) }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(mode == .add ? "Add" : "Remove") {
+                    Button {
                         let session = vault.generation
                         let albums = albumsToApply, labels = tagsToApply, action = mode
                         Task {
                             guard vault.unlocked, vault.generation == session else { return }
                             if await vault.organize(ids: ids, albums: albums, tags: labels, mode: action) { close() }
                         }
-                    }.disabled(!vault.unlocked || vault.busy || ids.isEmpty || nameTooLong ||
-                               (albumsToApply.isEmpty && tagsToApply.isEmpty))
+                    } label: {
+                        Text(mode == .add ? "Add" : "Remove")
+                            .opacity(canApply ? 1 : 0.6)
+                    }
+                    .disabled(!canApply)
                 }
             }
             .onChange(of: vault.items) { _, _ in
@@ -411,11 +416,11 @@ struct AlbumCustomizationView: View {
             Color.clear.aspectRatio(1, contentMode: .fit)
                 .overlay { LibraryThumbnail(item: item, engine: vault.engine) }
                 .clipShape(shape)
+                .overlay {
+                    if index != nil { shape.strokeBorder(.white, lineWidth: 2) }
+                }
                 .overlay(alignment: .topTrailing) {
-                    if let index {
-                        shape.strokeBorder(.white, lineWidth: 2)
-                        CoverBadge(position: mode == .four ? index + 1 : nil)
-                    }
+                    if let index { CoverBadge(position: mode == .four ? index + 1 : nil) }
                 }
                 .contentShape(shape)
         }

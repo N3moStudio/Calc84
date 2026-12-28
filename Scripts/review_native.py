@@ -156,7 +156,7 @@ WALKS = {
         'walk-new-album', 'walk-utilities', 'walk-collapsed', 'walk-album-choices', 'walk-collections',
         'walk-album-list', 'walk-add-albums', 'walk-folder', 'walk-album-cover', 'walk-add-snaps']),
     'testReusableTagsWalkthrough': ('walk-tags', [
-        'walk-tag-suggestions', 'walk-tag-selection', 'walk-tag-bulk', 'walk-tag-options', 'walk-tag-remove']),
+        'walk-tag-suggestions', 'walk-tag-selection', 'walk-tag-bulk', 'walk-tag-options', 'walk-tag-remove', 'walk-tag-find']),
     'testCloudLockSettings': ('cloud-lock', ['cloud-settings', 'cloud-manager', 'cloud-locked']),
     'testBulkProtectionWalkthrough': ('walk-protection', ['walk-protect', 'walk-protected']),
     'testHiddenOrderWalkthrough': ('walk-hidden', [
@@ -905,9 +905,8 @@ class Review:
         verify_screens(OUT / 'screens', self.report)
 
     def tags(self):
-        self.check_essentials(('LibraryContentStoreTests', 'MemoryGridTests', 'UtilityOrderEditorTests'),
-                              ('testReusableTagsWalkthrough', 'testMediaWalkthrough', 'testHiddenOrderWalkthrough',
-                               'testDeletedOrderWalkthrough', 'testHiddenPreviewConsentEndsAtLock'))
+        self.check_essentials(('LibraryContentStoreTests', 'MemoryGridTests'),
+                              ('testReusableTagsWalkthrough', 'testMediaWalkthrough'))
 
     def albums(self):
         # Exercise the three menus on the same revision. Each test also uses

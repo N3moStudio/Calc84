@@ -472,9 +472,12 @@ private struct LibraryPane: View {
             }
             if searchFilter != "All" || !search.isEmpty {
                 HStack {
-                    Text(filter == "All" ? "Snaps" : filterTitle).font(.headline)
-                    Spacer()
+                    if filter != "All" {
+                        Text(filterTitle).font(.headline)
+                        Spacer()
+                    }
                     snapCount
+                    if filter == "All" { Spacer() }
                 }
             }
             if textSize.isAccessibilitySize {
@@ -627,10 +630,12 @@ private struct LibraryPane: View {
             .modifier(Calc84Glass(tint: glassTint, shape: Circle()))
         if selecting {
             protectSelection
+                .modifier(Calc84Glass(tint: glassTint, shape: Capsule()))
             Button { selection = []; selecting = false } label: {
-                Text("Cancel").font(.body.weight(.semibold))
+                Text("Cancel").font(.body.weight(.semibold)).padding(.horizontal, 8)
                     .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
+            .modifier(Calc84Glass(tint: glassTint, shape: Capsule()))
         } else {
             headerActions
         }
@@ -648,7 +653,7 @@ private struct LibraryPane: View {
                 protection = ProtectionRequest(ids: selection, session: session)
             } label: {
                 ViewThatFits(in: .horizontal) {
-                    Text("Protect").font(.body.weight(.semibold)).fixedSize()
+                    Text("Protect").font(.body.weight(.semibold)).fixedSize().padding(.horizontal, 8)
                     Image(systemName: "shield")
                 }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }

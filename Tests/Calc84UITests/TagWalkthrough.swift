@@ -91,6 +91,7 @@ extension Calc84UITests {
             XCTAssertFalse(tag.isSelected)
             XCTAssertFalse((tag.value as? String)?.contains("tagged") == true)
         }
+        XCTAssertFalse(editor.buttons["Add"].isEnabled)
         try captureCalculator("walk-tag-suggestions")
         editor.buttons["Cancel"].tap()
 
@@ -122,6 +123,7 @@ extension Calc84UITests {
         try reopenForBoth()
         ready(coastal)
         XCTAssertTrue((coastal.value as? String) == "2 of 2 tagged")
+        XCTAssertFalse(editor.buttons["Add"].isEnabled)
         try captureCalculator("walk-tag-options")
         ready(remove)
         remove.tap()
@@ -139,6 +141,25 @@ extension Calc84UITests {
 
         try reopenForBoth()
         XCTAssertFalse(coastal.exists)
+
+        // A sixth label falls beyond the initial five shown. Find it by a
+        // partial search, check it, and cancel without modifying either photo.
+        enterText("work, yard, yellow, zebra, zone", in: field)
+        ready(editor.buttons["Add"])
+        editor.buttons["Add"].tap()
+        try reopenForBoth()
+        let search = app.textFields["album.tags.search"].firstMatch
+        let zone = app.buttons.matching(NSPredicate(format: "label == %@", "zone")).firstMatch
+        ready(search)
+        XCTAssertFalse(zone.exists)
+        enterText("zon", in: search)
+        ready(zone)
+        XCTAssertFalse(winter.exists)
+        XCTAssertEqual(zone.value as? String, "2 of 2 tagged")
+        zone.tap()
+        XCTAssertTrue(zone.isSelected)
+        ready(editor.buttons["Add"])
+        try captureCalculator("walk-tag-find")
         editor.buttons["Cancel"].tap()
         XCTAssertTrue(editor.waitForNonExistence(timeout: 6))
         ready(app.buttons["library.select"].firstMatch)
