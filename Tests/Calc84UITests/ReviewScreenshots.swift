@@ -36,48 +36,42 @@ extension Calc84UITests {
         app.launch()
         XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 15))
         startReviewLibrary()
-        var library: XCUIElement { app.tabBars.firstMatch.buttons["Library"] }
-        var filters: [XCUIElement] {
-            ["Photos", "Videos", "Favs"].map { title in
-                app.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
-            }
-        }
-        var all: XCUIElement { app.buttons.matching(NSPredicate(format: "label == %@", "All")).firstMatch }
-        var photos: XCUIElement { filters[0] }
-        var videos: XCUIElement { filters[1] }
+        let tabs = app.tabBars.firstMatch
+        let library = tabs.buttons["Library"]
+        let search = tabs.buttons["Search"]
+        let menu = app.buttons["library.filterMenu"].firstMatch
+        let filterNames = ["All", "Photos", "Videos", "Favs", "Not in an Album"]
         let noVideos = app.staticTexts["No Videos"]
         let entries = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Photo, '"))
         let photo = entries.firstMatch
 
-        let sort = app.buttons["Sort Snaps"].firstMatch
-        var originalFrames: [CGRect] = []
-        func selected(_ filter: XCUIElement? = nil, line: UInt = #line) {
-            // All is only an action when there is a filter to clear. With
-            // everything visible the three original chips are unselected.
-            let tab = library, controls = filters, reset = all
-            let expected = filter == nil ? 0 : 1
-            let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                guard tab.exists && tab.isSelected && tab.isHittable,
-                      controls.allSatisfy({ $0.exists && $0.isHittable }),
-                      controls.filter({ $0.isSelected }).count == expected else { return false }
-                guard let filter else { return !reset.exists }
-                return filter.isSelected && filter.isHittable && reset.exists && reset.isHittable
+        var menuFrame: CGRect?
+        func selected(_ filter: String = "All", by date: String = "Date Captured",
+                      newest: Bool = true, line: UInt = #line) {
+            let order = newest ? "newest first" : "oldest first"
+            let expected = "\(filter), \(date), \(order)"
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                library.exists && library.isSelected && library.isHittable &&
+                menu.exists && menu.isHittable && menu.value as? String == expected
             }, object: nil)
-            let result = XCTWaiter.wait(for: [settled], timeout: 10)
-            if result != .completed {
-                XCTAssertTrue(tab.exists && tab.isSelected && tab.isHittable, "Library did not settle")
-                XCTAssertTrue(controls.allSatisfy { $0.exists && $0.isHittable }, "Incomplete filter row")
-                XCTAssertEqual(controls.filter { $0.isSelected }.count, expected)
-                XCTAssertEqual(reset.exists, filter != nil)
-                if let filter { XCTAssertTrue(filter.isSelected && filter.isHittable && reset.isHittable) }
-            }
-            XCTAssertEqual(result, .completed, line: line)
-            let frames = (controls + [sort]).map(\.frame)
-            if originalFrames.isEmpty { originalFrames = frames }
-            for (before, after) in zip(originalFrames, frames) {
-                XCTAssertEqual(after.midX, before.midX, accuracy: 1, line: line)
-                XCTAssertEqual(after.midY, before.midY, accuracy: 1, line: line)
-            }
+            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed, expected, line: line)
+            XCTAssertEqual(menu.label, "Filter and Sort", line: line)
+            let frame = menu.frame
+            if let menuFrame {
+                XCTAssertEqual(frame.midX, menuFrame.midX, accuracy: 1, line: line)
+                XCTAssertEqual(frame.midY, menuFrame.midY, accuracy: 1, line: line)
+            } else { menuFrame = frame }
+        }
+        func option(_ title: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
+        }
+        func choose(_ title: String, line: UInt = #line) {
+            menu.tap()
+            let item = option(title)
+            XCTAssertTrue(item.waitForExistence(timeout: 5), title, line: line)
+            XCTAssertTrue(item.isHittable, title, line: line)
+            item.tap()
+            XCTAssertTrue(item.waitForNonExistence(timeout: 5), title, line: line)
         }
         func checkPhoto(line: UInt = #line) {
             XCTAssertTrue(app.buttons["1 Snap"].waitForExistence(timeout: 8), line: line)
@@ -93,15 +87,9 @@ extension Calc84UITests {
 
         XCTAssertTrue(app.staticTexts["Your memories go here"].waitForExistence(timeout: 8))
         selected()
-        for filter in filters {
-            XCTAssertTrue(filter.isHittable && filter.isEnabled)
-            XCTAssertGreaterThanOrEqual(min(filter.frame.width, filter.frame.height), 43.9)
-        }
-        // At this phone's default English size, 44 pt clipped both long
-        // labels at the edge of the selected capsule.
-        XCTAssertGreaterThanOrEqual(photos.frame.width, 56)
-        XCTAssertGreaterThanOrEqual(videos.frame.width, 56)
-        XCTAssertLessThanOrEqual(photos.frame.maxX, videos.frame.minX + 0.5)
+        XCTAssertTrue(app.buttons["0 Snaps"].exists)
+        XCTAssertGreaterThanOrEqual(min(menu.frame.width, menu.frame.height), 43.9)
+        for title in filterNames { XCTAssertFalse(option(title).exists, title) }
         XCTAssertEqual(entries.count, 0)
         let plus = app.buttons["Add to Library"].firstMatch
         XCTAssertTrue(plus.isHittable)
@@ -123,56 +111,104 @@ extension Calc84UITests {
         let originalLabel = photo.label
         try recordReview("review-library-added")
 
-        photos.tap()
-        selected(photos)
+        choose("Photos")
+        selected("Photos")
+        checkPhoto()
+        choose("Videos")
+        selected("Videos")
+        XCTAssertTrue(noVideos.waitForExistence(timeout: 6))
+        XCTAssertTrue(photo.waitForNonExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["0 Snaps"].exists)
+        XCTAssertTrue(app.buttons["Show All Snaps"].isHittable)
+        try recordReview("review-library-videos")
+
+        // Reselecting Library pops exactly one filter at a time.
+        library.tap()
+        selected("Photos")
         checkPhoto()
         library.tap()
         selected()
         checkPhoto()
-        videos.tap()
-        selected(videos)
-        XCTAssertTrue(noVideos.waitForExistence(timeout: 6))
+        choose("Photos")
+        selected("Photos")
+        choose("Favs")
+        selected("Favs")
+        XCTAssertTrue(app.staticTexts["No Favs Yet"].waitForExistence(timeout: 6))
         XCTAssertTrue(photo.waitForNonExistence(timeout: 6))
-        XCTAssertTrue(app.buttons["Show All Snaps"].isHittable)
-        try recordReview("review-library-videos")
-        // Exercise the filter itself, independently of the empty-state action.
-        all.tap()
+        choose("All")
         selected()
         checkPhoto()
-        // Reselecting Library must also repopulate an empty filtered grid.
-        videos.tap()
-        selected(videos)
-        XCTAssertTrue(noVideos.waitForExistence(timeout: 6))
+        choose("Not in an Album")
+        selected("Not in an Album")
+        checkPhoto()
         library.tap()
         selected()
         checkPhoto()
 
-        let favorites = filters[2]
-        favorites.tap()
-        selected(favorites)
-        XCTAssertTrue(app.staticTexts["No Favs Yet"].waitForExistence(timeout: 6))
-        favorites.tap()
-        selected()
+        // A real miss followed by a filename hit proves Search finished its
+        // debounced query. PhotoKit can rename the same seed on different OSes.
+        choose("Photos")
+        selected("Photos")
+        let name = try XCTUnwrap(originalLabel.components(separatedBy: ", ").dropFirst().first)
+        let token = try XCTUnwrap(name.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).first)
+        let query = token.prefix(8).lowercased()
+        let field = app.textFields.matching(NSPredicate(
+            format: "label BEGINSWITH 'Search names, albums' OR placeholderValue BEGINSWITH 'Search names, albums'"
+        )).firstMatch
+        search.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 6))
+        XCTAssertTrue(search.isSelected && field.isHittable)
+        field.tap()
+        field.typeText("no-such-snap\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["No Matches"].waitForExistence(timeout: 6))
+        XCTAssertTrue(photo.waitForNonExistence(timeout: 5))
+        let clear = option("Clear Search")
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        clear.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        field.typeText(query + "\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, query)
         checkPhoto()
-        XCTAssertEqual(sort.value as? String, "Date Captured, newest first")
-        sort.tap()
-        let captured = app.buttons["Date Captured"].firstMatch
-        let imported = app.buttons["Date Imported"].firstMatch
+        XCTAssertEqual(photo.label, originalLabel)
+        library.tap()
+        selected("Photos")
+        checkPhoto()
+        search.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 6))
+        XCTAssertTrue(search.isSelected)
+        XCTAssertEqual(field.value as? String, query)
+        checkPhoto()
+        XCTAssertEqual(photo.label, originalLabel)
+        library.tap()
+        selected("Photos")
+        library.tap()
+        selected()
+
+        menu.tap()
+        let imported = option("Date Imported")
         let newest = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Newest First'")).firstMatch
         XCTAssertTrue(imported.waitForExistence(timeout: 5))
         XCTAssertTrue(newest.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Jump to Month"].exists)
-        XCTAssertTrue(captured.isHittable && imported.isHittable && newest.isHittable)
+        for title in filterNames + ["Date Captured", "Date Imported"] {
+            XCTAssertTrue(option(title).isHittable, title)
+        }
+        XCTAssertTrue(newest.isHittable)
         try recordReview("review-library-sort")
-        // Close through the native picker, verify the new value, then restore it.
         imported.tap()
         XCTAssertTrue(imported.waitForNonExistence(timeout: 5))
-        XCTAssertEqual(sort.value as? String, "Date Imported, newest first")
-        sort.tap()
-        XCTAssertTrue(captured.waitForExistence(timeout: 5))
-        captured.tap()
-        XCTAssertTrue(captured.waitForNonExistence(timeout: 5))
-        XCTAssertEqual(sort.value as? String, "Date Captured, newest first")
+        selected(by: "Date Imported")
+        choose("Date Captured")
+        selected()
+        for newestFirst in [false, true] {
+            menu.tap()
+            XCTAssertTrue(newest.waitForExistence(timeout: 5))
+            newest.tap()
+            XCTAssertTrue(newest.waitForNonExistence(timeout: 5))
+            selected(newest: newestFirst)
+        }
         checkPhoto()
 
         photo.tap()

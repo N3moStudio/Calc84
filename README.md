@@ -17,6 +17,7 @@ Keep the same app identity and data container when updating. Do not uninstall Ca
 | Switch keypads | Tap the calculator icon beside the gear and choose **Basic** or **Scientific**. Calc84 starts in Scientific until you choose a mode, then remembers your choice. |
 | Correct a calculation | Select digits in the display and enter their replacement. Open History to reuse a result. |
 | Change the look | On the calculator, tap **Settings → Appearance**. Choose one of ten themes. Bloom is the default. |
+| Browse photos and videos | Open the three-line menu to filter or sort. Tap the active Library tab to step back one filter. Switching to Search or Albums and back keeps your place. Choose All to reset. |
 | Organize your library | Select items to add albums and tags. Open Albums → Utilities for automatic groups. Drag the handle on the right edge of the Library to browse by month and year. |
 | Manage hidden previews | Open **Settings → Hide Preview → Hidden** in the library. |
 | Correct a capture date | Open item details and choose **Edit Date & Location**. Save to Photos uses the saved date when available. The original file keeps its embedded tags. |

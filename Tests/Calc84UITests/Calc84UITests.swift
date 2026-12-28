@@ -925,28 +925,21 @@ final class Calc84UITests: XCTestCase {
         let showAll = app.buttons["Show All Snaps"].firstMatch
         XCTAssertTrue(initial.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Add Photos or Files"].isHittable)
-        // A prefix match may resolve another action. Find the active tab's
-        // exact button and verify the selected trait separately from the title.
-        let photosFilter = app.buttons.matching(NSPredicate(format: "label == 'Photos'")).firstMatch
-        XCTAssertTrue(photosFilter.waitForExistence(timeout: 5))
-        XCTAssertGreaterThanOrEqual(photosFilter.frame.height, 44)
-        XCTAssertGreaterThanOrEqual(photosFilter.frame.width, 44)
+        let menu = app.buttons["library.filterMenu"].firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(min(menu.frame.height, menu.frame.width), 43.9)
         func pressPhotos(select: Bool, record: Bool = false) throws {
-            XCTAssertTrue(photosFilter.isHittable && photosFilter.isEnabled)
-            XCTAssertNotEqual(photosFilter.isSelected, select)
-            photosFilter.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-            let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                photosFilter.exists && photosFilter.isSelected == select
-            }, object: nil)
-            let state = XCTWaiter.wait(for: [changed], timeout: 5)
-            print("QA_FILTER selected=\(photosFilter.isSelected) all=\(initial.exists) photos=\(filtered.exists) reset=\(showAll.exists)")
-            if record && app.buttons["Add to Library"].isHittable {
-                try captureCalculator("filter-photos")
-            }
-            XCTAssertEqual(state, .completed)
-            XCTAssertEqual(photosFilter.isSelected, select)
+            XCTAssertTrue(menu.isHittable && menu.isEnabled)
+            menu.tap()
+            let choice = app.buttons[select ? "Photos" : "All"].firstMatch
+            XCTAssertTrue(choice.waitForExistence(timeout: 5))
+            XCTAssertTrue(choice.isHittable)
+            choice.tap()
+            XCTAssertTrue(choice.waitForNonExistence(timeout: 5))
             XCTAssertTrue((select ? filtered : initial).waitForExistence(timeout: 5))
+            XCTAssertTrue((menu.value as? String)?.hasPrefix(select ? "Photos," : "All,") == true)
             XCTAssertEqual(showAll.exists, select)
+            if record { try captureCalculator("filter-photos") }
         }
         try captureCalculator("filter-all")
         try pressPhotos(select: true, record: true)
@@ -967,7 +960,7 @@ final class Calc84UITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(allSnaps.frame.height, 43.9)
         allSnaps.tap()
         XCTAssertTrue(app.buttons["Add Photos or Files"].waitForExistence(timeout: 5))
-        tap("Sort Snaps")
+        menu.tap()
         XCTAssertTrue(app.buttons["Date Imported"].waitForExistence(timeout: 5))
         app.buttons["Date Imported"].tap()
         capture("02-library")

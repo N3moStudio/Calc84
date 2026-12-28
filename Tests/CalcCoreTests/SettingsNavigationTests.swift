@@ -2,6 +2,50 @@ import XCTest
 @testable import CalcCore
 
 final class SettingsNavigationTests: XCTestCase {
+    func testLibraryReselectionStepsBackOneFilterAtATime() {
+        var navigation = LibraryTabNavigation()
+        navigation.libraryFilter = "Photos"
+        navigation.libraryFilter = "Videos"
+        navigation.libraryFilter = "Videos"
+        XCTAssertEqual(navigation.libraryFilter, "Videos")
+        navigation.select(.library)
+        XCTAssertEqual(navigation.libraryFilter, "Photos")
+        navigation.select(.library)
+        XCTAssertEqual(navigation.libraryFilter, "All")
+        navigation.select(.library)
+        XCTAssertEqual(navigation, LibraryTabNavigation())
+    }
+
+    func testExplicitAllClearsHistoryAndSessionsAreIndependent() {
+        var navigation = LibraryTabNavigation()
+        navigation.libraryFilter = "Favorites"
+        navigation.libraryFilter = "Not in an Album"
+        XCTAssertEqual(LibraryTabNavigation().libraryFilter, "All")
+        navigation.libraryFilter = "All"
+        navigation.libraryFilter = "Photos"
+        navigation.select(.library)
+        XCTAssertEqual(navigation, LibraryTabNavigation())
+    }
+
+    func testReturningToLibraryAndSelectingPreserveFilterHistory() {
+        var navigation = LibraryTabNavigation()
+        navigation.libraryFilter = "Photos"
+        navigation.libraryFilter = "Videos"
+        navigation.libraryFilter = "Photos"
+        navigation.openAlbum("album:Garden")
+        navigation.select(.library)
+        navigation.select(.search)
+        navigation.select(.search)
+        navigation.select(.library)
+        navigation.select(.library, selecting: true)
+        XCTAssertEqual(navigation.libraryFilter, "Photos")
+        for expected in ["Videos", "Photos", "All"] {
+            navigation.select(.library)
+            XCTAssertEqual(navigation.libraryFilter, expected)
+        }
+        XCTAssertEqual(navigation.albumPath, ["album:Garden"])
+    }
+
     func testLibraryReselectionClearsOnlyItsOwnFilter() {
         for filter in ["Photos", "Videos", "Favorites", "Not in an Album"] {
             var navigation = LibraryTabNavigation()

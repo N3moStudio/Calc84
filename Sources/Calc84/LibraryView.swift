@@ -596,95 +596,79 @@ private struct LibraryPane: View {
             .background(Calc84Palette.color(.surface, theme: theme), in: RoundedRectangle(cornerRadius: 14))
             .padding(.horizontal, 14).padding(.bottom, 8)
     }
+    private var filterTitle: String {
+        filter == "Favorites" ? "Favs" : filter
+    }
     private var filters: some View {
-        Group {
-            if showingAlbums { countAndSort }
-            else if textSize.isAccessibilitySize { stackedFilters }
-            else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        snapCount.fixedSize(horizontal: true, vertical: false)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        // Measure the complete labels before deciding to stack.
-                        filterButtons.fixedSize(horizontal: true, vertical: false)
-                        sortMenu
-                    }
-                    stackedFilters
-                }
-            }
-        }.padding(.horizontal, 16).padding(.bottom, 8)
-    }
-    private var stackedFilters: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                snapCount
-                Spacer(minLength: 0)
-                sortMenu
-            }
-            ViewThatFits(in: .horizontal) {
-                filterButtons.fixedSize(horizontal: true, vertical: false)
-                // Keep all actions discoverable at accessibility sizes. Only
-                // scroll if even a pair of controls is wider than the window.
-                VStack(alignment: .leading, spacing: 8) {
-                    filterRow(Array(filterValues.prefix(2)))
-                    filterRow(Array(filterValues.dropFirst(2)))
-                }.fixedSize(horizontal: true, vertical: false)
-                ScrollView(.horizontal) {
-                    filterButtons.fixedSize(horizontal: true, vertical: false)
-                }.scrollIndicators(.visible)
-                    .accessibilityLabel("Snap filters")
-                    .accessibilityHint(pageTab == .library && filter != "All"
-                        ? "Swipe horizontally for All, Photos, Videos and Favs."
-                        : "Swipe horizontally for Photos, Videos and Favs.")
-            }
+        HStack(spacing: 8) {
+            snapCount
+            Spacer(minLength: 0)
+            sortMenu
         }
-    }
-    private var countAndSort: some View {
-        HStack(spacing: 8) { snapCount; Spacer(minLength: 0); sortMenu }
-    }
-    private var sortHint: Text {
-        return showingAlbums ? Text("Change the sort order.") : Text("Change the sort order or filter by album membership.")
+        .padding(.horizontal, 16).padding(.bottom, 8)
     }
     private var sortMenu: some View {
+        let source = LibraryDateSource(rawValue: dateSource) ?? .captured
         let order = newestFirst ? "newest first" : "oldest first"
-        let albumScope = filteringUnfiledSnaps ? ", \(LibraryQuery.notInAnAlbum)" : ""
+        let summary = "\(source.title), \(order)"
+        let filtered = !showingAlbums && filter != "All"
         return Menu {
             sortAndFilterOptions
         } label: {
-            Image(systemName: filteringUnfiledSnaps ? "line.3.horizontal.decrease.circle.fill" : "arrow.up.arrow.down")
-                .font(.system(size: 22)).frame(width: 44, height: 44)
+            librarySymbol(showingAlbums ? "arrow.up.arrow.down" : "line.3.horizontal.decrease")
+                .foregroundStyle(Calc84Palette.color(filtered ? .accent : .text, theme: theme))
+                .modifier(Calc84Glass(tint: glassTint, shape: Circle()))
         }
-        .accessibilityLabel("Sort Snaps")
-        .accessibilityValue("\((LibraryDateSource(rawValue: dateSource) ?? .captured).title), \(order)\(albumScope)")
-        .accessibilityHint(sortHint)
+        .menuOrder(.fixed)
+        .accessibilityIdentifier(showingAlbums ? "albums.sortMenu" : searching ? "search.filterMenu" : "library.filterMenu")
+        .accessibilityLabel(showingAlbums ? "Sort Snaps" : "Filter and Sort")
+        .accessibilityValue(showingAlbums ? summary : "\(filterTitle), \(summary)")
+        .accessibilityHint(showingAlbums ? "Change the sort order." : "Choose which snaps to show and how to order them.")
     }
     @ViewBuilder private var sortAndFilterOptions: some View {
+        if !showingAlbums {
+            Picker("Filter", selection: Binding(get: { filter }, set: setFilter)) {
+                Label("All", systemImage: "square.grid.2x2").tag("All")
+                Label("Photos", systemImage: "photo").tag("Photos")
+                Label("Videos", systemImage: "video").tag("Videos")
+                Label("Favs", systemImage: "heart").tag("Favorites")
+                Label(LibraryQuery.notInAnAlbum, systemImage: "rectangle.stack.badge.minus")
+                    .tag(LibraryQuery.notInAnAlbum)
+            }
+            Divider()
+        }
         Picker("Sort by", selection: $dateSource) {
             ForEach(LibraryDateSource.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
         }
         Toggle("Newest First", isOn: $newestFirst)
-        if !showingAlbums {
-            Section("Filter") {
-                Toggle(LibraryQuery.notInAnAlbum, isOn: Binding(
-                    get: { filteringUnfiledSnaps },
-                    set: { setFilter($0 ? LibraryQuery.notInAnAlbum : "All") }
-                ))
-            }
-        }
     }
-    private var snapCount: some View {
-        Group {
-            if showingAlbums { countLabel.frame(maxWidth: .infinity, alignment: .leading) }
-            else {
-                Button(action: resetFilter) {
-                    countLabel.frame(minWidth: 44, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
+    @ViewBuilder private var snapCount: some View {
+        let count = "\(visible.count.formatted()) \(visible.count == 1 ? "Snap" : "Snaps")"
+        let label = Text(count).font(.subheadline.weight(.semibold)).monospacedDigit()
+        if showingAlbums {
+            label.frame(minHeight: 44)
+        } else {
+            Button(action: resetFilter) {
+                HStack(spacing: 8) {
+                    label
+                    if filter != "All" {
+                        Text(filterTitle)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Calc84Palette.color(.accent, theme: theme))
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                            .font(.subheadline)
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityHint("Clears the current filter.")
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
             }
-        }.frame(minHeight: 44)
+            .buttonStyle(.plain)
+            .accessibilityLabel(count)
+            .accessibilityValue(filter == "All" ? "" : filterTitle)
+            .accessibilityHint(filter == "All" ? "Hold for filters and sort order." : "Shows all snaps.")
             .contextMenu { sortAndFilterOptions }
+        }
     }
     private func setFilter(_ value: String) {
         guard isActive, vault.unlocked, vault.generation == session, filter != value else { return }
@@ -697,66 +681,6 @@ private struct LibraryPane: View {
     }
     private func resetFilter() {
         setFilter("All")
-    }
-    private var countLabel: some View {
-        let count = "\(visible.count.formatted()) \(visible.count == 1 ? "Snap" : "Snaps")"
-        return ZStack(alignment: .leading) {
-            // Use the whole library to choose a layout. A count change like
-            // 100 Snaps → 1 Snap must not move the filter buttons.
-            if !showingAlbums {
-                Text("\(content.albumItems.count.formatted()) Unfiled").hidden()
-                    .accessibilityHidden(true)
-            }
-            Text(filteringUnfiledSnaps ? "\(visible.count.formatted()) Unfiled" : count)
-                .accessibilityLabel(filteringUnfiledSnaps ? "\(count) Without Albums" : count)
-        }
-        .font(.subheadline.weight(.semibold)).monospacedDigit()
-        .fixedSize(horizontal: false, vertical: true)
-    }
-    @ViewBuilder private func filterLabel(_ value: String) -> some View {
-        let text = value == "Favorites" ? "Favs" : value
-        #if targetEnvironment(simulator) && CALC84_REVIEW_B
-        if value == "All" {
-            Text(text).font(.subheadline.weight(.semibold)).fixedSize()
-        } else {
-            Image(systemName: value == "Photos" ? "photo" : value == "Videos" ? "video" : "heart")
-                .font(.body.weight(.medium)).dynamicTypeSize(.xSmall ... .xxxLarge)
-                .accessibilityLabel(text)
-        }
-        #else
-        Text(text).font(.subheadline.weight(.semibold))
-            .fixedSize(horizontal: true, vertical: true)
-        #endif
-    }
-    private var filterValues: [String] {
-        pageTab == .library ? ["All", "Photos", "Videos", "Favorites"] : ["Photos", "Videos", "Favorites"]
-    }
-    private var filterButtons: some View { filterRow(filterValues) }
-    private func filterRow(_ values: [String]) -> some View {
-        HStack(spacing: Calc84Layout.filterSpacing) {
-            ForEach(values, id: \.self) { value in
-                let selected = filter == value
-                // Reserve the reset slot even when all snaps are already visible.
-                // ViewThatFits always measures the exact same buttons.
-                let hideReset = value == "All" && selected
-                Button { setFilter(selected ? "All" : value) } label: {
-                    filterLabel(value)
-                        .padding(.horizontal, 9).padding(.vertical, 6)
-                        .fixedSize(horizontal: true, vertical: true)
-                        .foregroundStyle(Calc84Palette.color(selected ? .onAccent : .text, theme: theme))
-                        .background(Calc84Palette.color(selected ? .accent : .surface, theme: theme), in: Capsule())
-                        .overlay { Capsule().strokeBorder(Calc84Palette.color(.text, theme: theme).opacity(selected ? 0 : 0.22)) }
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(CalcKeyStyle())
-                .opacity(hideReset ? 0 : 1)
-                .allowsHitTesting(!hideReset)
-                .accessibilityHidden(hideReset)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityHint(value == "All" || selected ? Text("Show all snaps.") : Text("Filter the library."))
-            }
-        }
     }
     private func cancelAdd() {
         awaitingPhotos = false

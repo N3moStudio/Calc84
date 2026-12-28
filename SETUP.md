@@ -71,6 +71,8 @@ For dated copies in other photo apps, select photos and open **Save or Share →
 
 ## Find settings and organize
 
+Open the three-line menu in Library to filter or sort. Choosing Photos and then Videos adds two steps. Tap the active Library tab once for Photos and again for All. Choose **All** in the menu to clear every step at once. Visiting Search or Albums and returning keeps your filter. Locking ends the session.
+
 - Hold a snap to select. Share, Add to Album or Delete. Tap Cancel or deselect all to exit.
 - Albums keeps its own navigation, including Recently Deleted. Reselect Albums to return to its home.
 - Open **Settings → Appearance** on the calculator or in the library to choose from ten themes. Liquid Glass is standard, with accessibility and older-iOS fallbacks. Legacy appearance values remain decodable.
