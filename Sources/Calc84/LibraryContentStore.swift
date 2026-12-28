@@ -20,6 +20,21 @@ struct LibraryQuery: Equatable {
 final class LibraryContentStore: ObservableObject {
     @Published private(set) var sections: [LibrarySection] = []
     private(set) var visible: [VaultItem] = []
+    private(set) var displayedFilter: String?
+    private var cachedCover: (preference: AlbumPreference, cover: GridAlbumCover)?
+
+    /// A NavigationStack destination may render before its query. Never
+    /// borrow thumbnails or counts from the preceding collection. Cache
+    /// only for this result set so drag selection does not rescan albums.
+    func albumCover(named name: String, preference: AlbumPreference) -> GridAlbumCover? {
+        guard displayedFilter == "album:" + name, !visible.isEmpty else { return nil }
+        if let cachedCover, cachedCover.preference == preference { return cachedCover.cover }
+        let cover = GridAlbumCover(name: name, count: visible.count,
+                                   tiles: preference.coverItems(in: visible, album: name))
+        cachedCover = (preference, cover)
+        return cover
+    }
+
     private(set) var albumItems: [VaultItem] = []
     private(set) var smartCounts: [LibrarySmartAlbum: Int] = [:]
     private(set) var revision = UUID()
@@ -135,6 +150,8 @@ final class LibraryContentStore: ObservableObject {
     }
 
     private func display(_ items: [VaultItem], query: LibraryQuery) {
+        cachedCover = nil
+        displayedFilter = query.filter
         visible = items
         revision = UUID()
         sections = LibraryPresentation.sections(items, source: query.dateSource, newestFirst: query.newestFirst)

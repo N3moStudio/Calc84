@@ -152,8 +152,8 @@ private struct LibraryPane: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var exportSelection: LibraryExportSelection?
     private var showingAlbums: Bool { pageTab == .albums }
-    private var visible: [VaultItem] { content.visible }
-    private var sections: [LibrarySection] { content.sections }
+    private var visible: [VaultItem] { content.displayedFilter == filter ? content.visible : [] }
+    private var sections: [LibrarySection] { content.displayedFilter == filter ? content.sections : [] }
     private var query: LibraryQuery {
         var query = LibraryQuery(filter: filter, search: search, dateSource: LibraryDateSource(rawValue: dateSource) ?? .captured, newestFirst: newestFirst)
         if showingAlbums && isActive {
@@ -398,7 +398,7 @@ private struct LibraryPane: View {
                     .overlay {
                         // Keep the presentation owner alive if unfavoriting the
                         // current photo empties this query while its viewer is open.
-                        if visible.isEmpty && content.isSearching {
+                        if visible.isEmpty && (content.isSearching || content.displayedFilter != filter) {
                             ProgressView("Searching…")
                         } else if visible.isEmpty {
                             emptyLibrary
@@ -411,10 +411,7 @@ private struct LibraryPane: View {
     private var albumCover: GridAlbumCover? {
         guard filter.hasPrefix("album:"), !visible.isEmpty else { return nil }
         let name = albumTitle(filter)
-        // The navigation destination can arrive one update before the filtered data.
-        guard visible.first?.albumNames.contains(name) == true else { return nil }
-        let preference = vault.albumPreferences[name] ?? .init()
-        return GridAlbumCover(name: name, count: visible.count, tiles: preference.coverItems(in: visible, album: name))
+        return content.albumCover(named: name, preference: vault.albumPreferences[name] ?? .init())
     }
     private var searchField: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -536,7 +533,7 @@ private struct LibraryPane: View {
             if !textSize.isAccessibilitySize {
                 HStack(spacing: 8) {
                     headerTitle
-                        .frame(minWidth: pageTab == .library ? 124 : nil, alignment: .leading)
+                        .frame(width: pageTab == .library && !selecting ? 140 : nil, alignment: .leading)
                     Spacer(minLength: 0)
                     headerButtons
                 }

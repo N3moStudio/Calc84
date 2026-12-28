@@ -413,6 +413,32 @@ final class LibraryContentStoreTests: XCTestCase {
         XCTAssertNil(LibrarySmartAlbum(route: "album:Videos"))
     }
 
+    func testAlbumCoverRequiresCurrentRouteAndRechecksConcealment() throws {
+        let first = try item("one.jpg", metadata: ["albums": ["Garden"]])
+        var second = try item("two.jpg", metadata: ["albums": ["Garden"]])
+        let other = try item("outside.jpg", metadata: ["albums": ["City"]])
+        let store = LibraryContentStore()
+        var query = LibraryQuery(filter: "All", search: "", dateSource: .captured, newestFirst: true)
+        store.update(items: [first, second, other], query: query)
+        XCTAssertNil(store.albumCover(named: "Garden", preference: .init()))
+        query.filter = "album:Garden"
+        store.update(items: [first, second, other], query: query)
+        let automatic = try XCTUnwrap(store.albumCover(named: "Garden", preference: .init()))
+        XCTAssertEqual(automatic.count, 2)
+        XCTAssertEqual(Set(automatic.tiles.map(\.id)), [first.id, second.id])
+        let explicit = AlbumPreference(coverID: second.id)
+        XCTAssertEqual(store.albumCover(named: "Garden", preference: explicit)?.tiles.map(\.id), [second.id])
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(second)) as? [String: Any])
+        fields["previewHidden"] = true
+        second = try JSONDecoder().decode(VaultItem.self, from: JSONSerialization.data(withJSONObject: fields))
+        store.update(items: [first, second, other], query: query)
+        XCTAssertEqual(store.albumCover(named: "Garden", preference: explicit)?.tiles.first?.isPreviewHidden, true)
+        query.filter = "album:City"
+        store.update(items: [first, second, other], query: query)
+        XCTAssertNil(store.albumCover(named: "Garden", preference: explicit))
+        XCTAssertEqual(store.albumCover(named: "City", preference: .init())?.tiles.map(\.id), [other.id])
+    }
+
     func testMonthHeadersUseActiveDateSourceAndKeepSectionIDs() throws {
         var first = try item("first.jpg")
         var second = try item("second.jpg")
