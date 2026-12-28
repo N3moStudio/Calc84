@@ -331,6 +331,8 @@ class Review:
                                                  'disabled' if 'QA_OPAQUE_INACTIVE' in log else 'unverified')
         for measure in re.findall(r'QA_FILES line=\d{1,4} selected=(?:true|false) confirmations=[012] alert=(?:true|false)|'
                                   r'QA_ALBUM field=(?:true|false) hasText=(?:true|false) placeholder=(?:true|false)|'
+                                  r'QA_CARD line=\d{1,4} cards=\d{1,4} buttons=\d{1,4} exact=\d{1,4} prefix=\d{1,4} placeholder=(?:true|false) expanded=(?:true|false)|'
+                                  r'QA_PROTECT line=\d{1,4} kind=(?:preview|photo|cloud) row=[01]{4} child=[01]{4}|'
                                   r'QA_DETAILS bar=\d{1,4} row=-?\d{1,4} ready=(?:true|false)|'
                                   r'QA_TAB line=\d{1,4} arrived=(?:true|false) library=(?:true|false) collections=(?:true|false) search=(?:true|false)|'
                                   r'QA_EXPORT verified=(?:true|false) check=(?:true|false) cancelled=(?:true|false) locked=(?:true|false)|'

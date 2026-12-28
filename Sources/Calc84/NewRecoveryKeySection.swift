@@ -9,7 +9,7 @@ struct NewRecoveryKeySection: View {
         Section("Save Your New Recovery Key") {
             Text(setup.recovery).font(.body.monospaced()).textSelection(.enabled)
                 .accessibilityIdentifier("setup.newRecoveryKey")
-            Text("Use this new key for every backup you make from this library. A source backup’s old key only opens the old backup. Save this separately; it cannot be shown again after setup.")
+            Text("Save this key separately. You can’t view it again after setup. Use it for new backups unless you set a file password. Keep the original key or password for each older file.")
                 .font(.footnote).foregroundStyle(Calc84Palette.color(.muted))
             Toggle("I Saved My New Key Somewhere Safe", isOn: $setup.saved)
                 .monochromeSwitch()

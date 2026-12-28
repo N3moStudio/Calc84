@@ -53,11 +53,19 @@ extension Calc84UITests {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(
             format: "label BEGINSWITH %@", "Save a fresh copy. Use Check a Backup")).firstMatch.waitForExistence(timeout: 5))
         back()
-        visit("How to Import from Files", title: "Import from Files", capture: "files-guide"); back()
+        visit("How to Import from Files", title: "Import from Files", capture: "files-guide")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@",
+            "recovery key or file password for each backup")).firstMatch.waitForExistence(timeout: 5))
+        back()
         visit("Recovery Key", capture: "key-guide"); back()
         visit("Restore after reinstalling", title: "Restore Your Library", capture: "restore-guide"); back()
         back(); back()
         visit("Cloud Backups", capture: "copies")
+        let run = app.buttons["Back Up Now"].firstMatch
+        XCTAssertTrue(run.waitForExistence(timeout: 6))
+        XCTAssertFalse(run.isEnabled, "No cloud account has been approved")
+        XCTAssertGreaterThanOrEqual(run.frame.height, 48)
+        XCTAssertGreaterThan(run.frame.width, app.frame.width * 0.6)
         for provider in ["MEGA","Koofr"] {
             let destination = app.buttons["cloud.service." + provider]
             reveal(destination)
@@ -75,6 +83,8 @@ extension Calc84UITests {
         back()
         visit("Code & Recovery", capture: "access")
         visit("Replace Recovery Key", capture: "replace")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@",
+            "original recovery key or file password")).firstMatch.waitForExistence(timeout: 5))
         let generate = app.buttons["replacement.generate"]
         reveal(generate)
         XCTAssertGreaterThanOrEqual(generate.frame.height, 44)

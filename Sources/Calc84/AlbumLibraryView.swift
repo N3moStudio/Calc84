@@ -475,9 +475,13 @@ struct AlbumLibraryView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape([.interaction, .accessibility], Rectangle())
         }
-        .buttonStyle(.plain).accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(name), \(summary)")
+        // Keep the native button and its activation action. Replacing it with
+        // an ignored-children element can drop the button role on empty cards.
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: name + ", " + summary))
         .accessibilityValue(pinned ? "Pinned" : "")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier(folder ? "folder.card" : "album.card")
     }
 }
 

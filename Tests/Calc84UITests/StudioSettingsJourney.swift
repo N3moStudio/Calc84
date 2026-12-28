@@ -176,7 +176,19 @@ extension Calc84UITests {
             for other in modes where other != name {
                 XCTAssertFalse(app.buttons[other].firstMatch.isSelected, other)
             }
+            // Check the visible sheet as well as the selected tile. On the
+            // 17 Pro Max the presenter is exposed above the sheet at y=26.
+            let matched = XCTNSPredicateExpectation(predicate: NSPredicate { [self] _, _ in
+                guard let top = try? calculatorPixels(at: CGPoint(x: 18, y: 26)),
+                      let sheet = try? calculatorPixels(at: CGPoint(x: 12, y: app.frame.midY)) else { return false }
+                let presenterLight = top.filter { $0 >= 128 }.count > top.count / 2
+                let sheetLight = sheet.filter { $0 >= 128 }.count > sheet.count / 2
+                let expectedLight = name == "System" ? presenterLight : name == "Light"
+                return sheetLight == expectedLight && presenterLight == expectedLight
+            }, object: nil)
+            let settled = XCTWaiter.wait(for: [matched], timeout: 5)
             capture("review-mode-" + name.lowercased())
+            XCTAssertEqual(settled, .completed, "Window and Appearance sheet disagree in " + name)
         }
         app.terminate()
         app.launch()

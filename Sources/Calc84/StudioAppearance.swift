@@ -402,12 +402,15 @@ struct StudioSizeSection: View {
             if scale != .standard {
                 if !stacked { Spacer(minLength: 0) }
                 Button { raw = StudioSize.standard.rawValue } label: {
-                    Text("Reset to Standard").font(.subheadline.weight(.semibold))
+                    Label("Reset to Standard", systemImage: "arrow.counterclockwise")
+                        .labelStyle(.titleAndIcon)
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Calc84Palette.color(.accent, theme: theme))
                         .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                         .frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(StudioTileStyle())
+                .accessibilityLabel("Reset to Standard")
                 .accessibilityIdentifier("appearance.resetScale")
             }
         }

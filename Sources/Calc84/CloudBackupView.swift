@@ -5,6 +5,9 @@ import CalcCore
 struct CloudBackupView: View {
     var restoring = false
     var setup: Binding<SetupSession>? = nil
+    @Environment(\.calc84Theme) private var theme
+    @Environment(\.verticalSizeClass) private var heightClass
+    @Environment(\.dynamicTypeSize) private var textSize
     @EnvironmentObject private var vault: VaultModel
     @EnvironmentObject private var cloud: CloudBackupModel
     @AppStorage("cloudUseCellular") private var cellular = true
@@ -24,10 +27,6 @@ struct CloudBackupView: View {
                     Button("Pause") { cloud.pause() }
                 }
                 if let error = cloud.error { Text(error).font(.subheadline).foregroundStyle(Calc84Palette.color(.muted)) }
-                if !restoring {
-                    Button("Back Up Now", systemImage: "icloud.and.arrow.up") { cloud.backup(vault: vault) }
-                        .disabled(vault.busy || cloud.backupConnections.isEmpty).frame(minHeight: 44)
-                }
             } header: {
                 if restoring {
                     Text("Bring your memories back")
@@ -36,8 +35,24 @@ struct CloudBackupView: View {
                         .accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("cloud.recoveryHeading")
                 }
-            } footer: {
-                if !restoring { Text("Back Up Now uses only approved accounts and their selected items.") }
+            }
+            if !restoring {
+                Section {
+                    Button { cloud.backup(vault: vault) } label: {
+                        Label("Back Up Now", systemImage: "icloud.and.arrow.up")
+                            .labelStyle(.titleAndIcon)
+                            .font(.body.weight(.semibold))
+                            .frame(minHeight: 52)
+                    }
+                    .buttonStyle(StudioAction(accent: Calc84Palette.color(.accent, theme: theme),
+                                              ink: Calc84Palette.color(.onAccent, theme: theme), radius: 26))
+                    .disabled(vault.busy || cloud.backupConnections.isEmpty)
+                    .accessibilityLabel("Back Up Now")
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                } footer: {
+                    Text("Back Up Now uses only approved accounts and their selected items.")
+                }
             }
             Section("Your services") {
                 ForEach(CloudProvider.backupProviders) { provider in
@@ -85,7 +100,8 @@ struct CloudBackupView: View {
                 }
             }
         }
-        .navigationTitle(restoring ? "Cloud Recovery" : "Cloud Backups").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(restoring ? "Cloud Recovery" : "Cloud Backups")
+        .navigationBarTitleDisplayMode(restoring || heightClass == .compact || textSize >= .xxLarge ? .inline : .large)
         .onAppear { cloud.refresh() }
     }
     private func summary(_ provider: CloudProvider) -> String {

@@ -71,7 +71,7 @@ struct SharedBackupGuide: View {
         ThemedList {
             Section("Choose a backup") {
                 Text("In Import Backup, tap Choose Backup Files to review one or more backups. To check a single backup without importing, open Check a Backup and tap Choose Backup File.")
-                Text("Enter each backup’s original key. Use the backup count menu to add another file. Turning off Skip exact duplicates lets you choose extra copies. Your originals stay in Files.")
+                Text("Use the recovery key or file password for each backup. Use the backup count menu to add another file. Turning off Skip exact duplicates lets you choose extra copies. Your originals stay in Files.")
             }
             Section("If the picker cannot open the file") {
                 Text("Download the backup in Files first, then return and choose it again. Cancelling the picker leaves the original unchanged.")

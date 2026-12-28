@@ -95,25 +95,55 @@ extension Calc84UITests {
             XCTAssertTrue(sheet.waitForNonExistence(timeout: 6))
         }
         func control(_ kind: String, _ on: Bool, line: UInt = #line) -> XCUIElement {
-            let item = app.switches["selection.protect." + kind].firstMatch
+            // In a native Form the identifier can belong to the containing
+            // row. Only its own switch may supply a tap or a switch value.
+            let id = "selection.protect." + kind
+            let named = app.switches[id].firstMatch
+            let row = named.exists ? named : app.descendants(matching: .any).matching(identifier: id).firstMatch
+            let child = row.switches.firstMatch
+            let expected = on ? "1" : "0"
+            func state(_ element: XCUIElement) -> String? {
+                let value = element.value
+                return (value as? String) ?? (value as? NSNumber)?.stringValue
+            }
             let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                item.exists && item.isHittable && item.isEnabled && (item.value as? String) == (on ? "1" : "0")
+                guard row.exists, row.isEnabled else { return false }
+                let nested = child.exists
+                guard !nested || child.isEnabled else { return false }
+                guard (nested && child.isHittable) || (row.elementType == .switch && row.isHittable)
+                else { return false }
+                // A grouped row can expose the state on either element.
+                // Wait for both to agree if both expose a binary state.
+                let values = [state(row), nested ? state(child) : nil]
+                    .compactMap { $0 }.filter { $0 == "0" || $0 == "1" }
+                return !values.isEmpty && values.allSatisfy { $0 == expected }
             }, object: nil)
-            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed, line: line)
-            let toggle = item.switches.firstMatch
-            return toggle.exists ? toggle : item
+            let outcome = XCTWaiter.wait(for: [ready], timeout: 10)
+            if outcome != .completed {
+                // Presence, enabled, hittable, expected value. No UI text.
+                func flags(_ element: XCUIElement) -> String {
+                    guard element.exists else { return "0000" }
+                    return [true, element.isEnabled, element.isHittable, state(element) == expected]
+                        .map { $0 ? "1" : "0" }.joined()
+                }
+                print("QA_PROTECT line=\(line) kind=\(kind) row=\(flags(row)) child=\(flags(child))")
+            }
+            XCTAssertEqual(outcome, .completed, "Expected a tappable \(kind) switch in the requested state", line: line)
+            return child.exists && child.isHittable ? child : row
         }
 
         edit()
-        for kind in ["preview", "photo", "cloud"] { _ = control(kind, false) }
         try captureCalculator("walk-protect")
+        for kind in ["preview", "photo", "cloud"] {
+            try checkSwitchThumb(control(kind, false))
+        }
         for kind in ["cloud", "photo", "preview"] {
             control(kind, false).tap()
             _ = control(kind, true)
         }
         try captureCalculator("walk-protected")
         for kind in ["preview", "photo", "cloud"] {
-            try checkSwitchThumb(app.switches["selection.protect." + kind].firstMatch)
+            try checkSwitchThumb(control(kind, true))
         }
         finish()
         XCTAssertTrue(protected.element(boundBy: 1).waitForExistence(timeout: 6))

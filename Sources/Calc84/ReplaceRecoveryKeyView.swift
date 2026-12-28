@@ -25,7 +25,7 @@ struct ReplaceRecoveryKeyView: View {
                 Section("Recovery key replaced") {
                     Label("New backup verified", systemImage: "checkmark.seal.fill")
                     Text(success).font(.subheadline)
-                    Text("Your calculator code stays the same. Keep the new key separate from this file. Earlier backups still need their original key.")
+                    Text("Your calculator code stays the same. Keep the new key separate from this file. Older backups still use their original recovery key or file password.")
                     Button("Done") { dismiss() }.buttonStyle(ImportButtonStyle())
                 }
             } else if work != nil {
@@ -35,7 +35,7 @@ struct ReplaceRecoveryKeyView: View {
                 }
             } else {
                 Section {
-                    Text("Keep your photos and calculator code. Earlier backups still need their original key. A replacement cannot recover missing photos from an old backup.")
+                    Text("Keep your photos and calculator code. Older backups still use their original recovery key or file password. A replacement cannot recover missing photos from an old backup.")
                     Text("Save a new full backup outside Calc84. The key changes only after the backup passes a restore test and the saved file is verified.")
                 }
                 if recovery.isEmpty {

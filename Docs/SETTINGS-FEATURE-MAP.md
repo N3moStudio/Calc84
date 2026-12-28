@@ -34,7 +34,7 @@
 
 ## Build 37
 
-- Code & Recovery → Replace Recovery Key requires the current personal calculator code and an external verified archive. Existing backups still use their original keys.
+- Code & Recovery → Replace Recovery Key requires the current personal calculator code and an external verified archive. Existing backup files still use their original recovery keys or file passwords.
 - Backups → Import Backup keeps authenticated sources in one review until cancellation, import or lock. Exact matches share a row. The Library original always stays.
 - Library → import progress and per-item cloud activity respect current accounts, receipts and exclusions. Photo selection remains separate from backup review.
 
@@ -67,6 +67,7 @@ device before approving layout. Source checks alone do not verify those states.
 | Backups | Transfer to iPhone | Send an encrypted portable archive with AirDrop. The recovery key travels separately. |
 | Backups → Backup Status | Backup health and Require Cloud Backup Before Deletion | Per-item coverage. The optional deletion check uses the local preference requireCloudCopyBeforePhotoDeletion and starts off. |
 | Cloud Backups → How Cloud Backups Work | Matching page titles and a separate explanation for each upload mode | Photo Lock and Never Upload continue to block new transfers. Saved remote copies remain in place. |
+| Cloud Backups → Back Up Now | Separate primary action below connection status | Disabled until an account is approved or while the library is busy. Keep Pause with the running transfer. |
 | Cloud Backups → Approved account | Test Connection | Confirm the account before testing an isolated encrypted sample. |
 | Cloud Backups → Restore Items or Test Recovery | Choose Items to Restore | Authenticate a snapshot, then choose items or albums to import into the open library. |
 

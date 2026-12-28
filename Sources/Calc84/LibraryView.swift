@@ -52,7 +52,7 @@ struct LibraryView: View {
                 Tab("Library", systemImage: LibraryTab.library.symbol, value: LibraryTab.library) { pane(.library) }
                 Tab("Collections", systemImage: LibraryTab.albums.symbol, value: LibraryTab.albums) { pane(.albums) }
                 Tab(value: LibraryTab.search, role: .search) { pane(.search) } label: {
-                    Label("Search", systemImage: LibraryTab.search.symbol)
+                    Label("Search", systemImage: navigation.selected == .search ? "magnifyingglass.circle.fill" : LibraryTab.search.symbol)
                 }
             }
         } else {
@@ -657,10 +657,14 @@ private struct LibraryPane: View {
             .disabled(vault.busy || selection.isEmpty)
         }
     }
+    private var addSymbol: some View {
+        librarySymbol("plus")
+            .foregroundStyle(Calc84Palette.color(vault.busy ? .muted : .text, theme: theme))
+    }
     @ViewBuilder private var headerActions: some View {
         switch pageTab {
         case .library:
-            Button { adding = true } label: { librarySymbol("plus") }
+            Button { adding = true } label: { addSymbol }
                 .accessibilityLabel("Add to Library").disabled(vault.busy)
                 .modifier(Calc84Glass(tint: glassTint, shape: Circle()))
             sortMenu
@@ -669,7 +673,7 @@ private struct LibraryPane: View {
             Menu {
                 Button("New Album", systemImage: "rectangle.stack.badge.plus") { albumCreation = .album }
                 Button("New Folder", systemImage: "folder.badge.plus") { albumCreation = .folder }
-            } label: { librarySymbol("plus") }
+            } label: { addSymbol }
                 .accessibilityLabel("Create Album or Folder").accessibilityIdentifier("collections.add")
                 .disabled(vault.busy)
                 .modifier(Calc84Glass(tint: glassTint, shape: Circle()))

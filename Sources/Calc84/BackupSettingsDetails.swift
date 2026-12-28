@@ -291,7 +291,7 @@ private struct RestoreLibraryHelpView: View {
             }
             Section("Updates and keys") {
                 Text("A normal update using the same app identity or LiveContainer data container should retain your library. Verify a backup first. Keep the app installed when updating.")
-                Text("Every new library gets a new key, even when it starts from the same photos in an old backup. Old archives keep their original keys. Adding more backups later keeps the current library’s key.")
+                Text("Every new library gets a new key, even when it starts from the same photos in an old backup. Older backup files still use their original recovery key or file password. Adding more backups later keeps the current library’s key.")
             }
         }.navigationTitle("Restore Your Library").navigationBarTitleDisplayMode(.inline)
     }

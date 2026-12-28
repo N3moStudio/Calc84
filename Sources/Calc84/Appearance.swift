@@ -3,6 +3,7 @@ import SwiftUI
 import CalcCore
 
 private struct ThemeKey: EnvironmentKey { static let defaultValue = Calc84Theme.defaultStyle }
+private struct WindowSchemeKey: EnvironmentKey { static let defaultValue: ColorScheme? = nil }
 extension Calc84Theme {
     var preferredScheme: ColorScheme? {
         switch self {
@@ -13,6 +14,10 @@ extension Calc84Theme {
     }
 }
 extension EnvironmentValues {
+    fileprivate var calc84WindowScheme: ColorScheme? {
+        get { self[WindowSchemeKey.self] }
+        set { self[WindowSchemeKey.self] = newValue }
+    }
     var calc84Theme: Calc84Theme { get { self[ThemeKey.self] } set { self[ThemeKey.self] = newValue } }
 }
 extension DynamicTypeSize {
@@ -79,11 +84,15 @@ extension Toggle {
 /// No theme-dependent identity: calculations, navigation, imports and zoom survive.
 /// Presented roots inherit the marker, so compact sizing is applied exactly once.
 struct AppearanceRoot: ViewModifier {
+    @Environment(\.colorScheme) private var windowScheme
     @AppStorage(Calc84Palette.themeKey) private var storedTheme = Calc84Theme.defaultStyle.rawValue
     private var theme: Calc84Theme { .init(storedValue: storedTheme) }
     func body(content: Content) -> some View {
         content.modifier(StudioPresentation())
             .environment(\.calc84Theme, theme)
+            // A sheet can retain its previous override after switching to
+            // System. Use the presenting window as its live source of truth.
+            .environment(\.calc84WindowScheme, windowScheme)
             .tint(Calc84Palette.color(.accent, theme: theme))
             .foregroundStyle(Calc84Palette.color(.text, theme: theme))
             .preferredColorScheme(theme.preferredScheme)
@@ -91,6 +100,7 @@ struct AppearanceRoot: ViewModifier {
 }
 struct SettingsScreen: ViewModifier {
     var directory = false
+    @Environment(\.calc84WindowScheme) private var windowScheme
     @Environment(\.studioSize) private var scale
     @Environment(\.calc84Theme) private var theme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -105,7 +115,7 @@ struct SettingsScreen: ViewModifier {
             .modifier(StudioPresentation())
             // Sheets intercept this preference; keep native chrome in sync with
             // the themed surface without replacing navigation or its active work.
-            .preferredColorScheme(theme.preferredScheme)
+            .preferredColorScheme(theme.preferredScheme ?? windowScheme)
         if #available(iOS 26.0, *) {
             list
         } else {
@@ -142,6 +152,7 @@ struct FloatingLibraryBar: ViewModifier {
     func body(content: Content) -> some View { content.modifier(Calc84Glass(tint: .clear, shape: Capsule(), interactive: false)) }
 }
 struct AppearanceSettingsView: View {
+    @Environment(\.calc84WindowScheme) private var windowScheme
     @AppStorage(Calc84Palette.themeKey) private var theme = Calc84Theme.defaultStyle.rawValue
     @Environment(\.dynamicTypeSize) private var size
     private var selectedTheme: Calc84Theme { Calc84Theme(storedValue: theme) }
@@ -160,7 +171,7 @@ struct AppearanceSettingsView: View {
         }
         .background(Calc84Palette.color(.canvas, theme: selectedTheme))
         .modifier(StudioPresentation())
-        .preferredColorScheme(selectedTheme.preferredScheme)
+        .preferredColorScheme(selectedTheme.preferredScheme ?? windowScheme)
         .studioPageTitle("Appearance")
     }
 

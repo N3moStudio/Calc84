@@ -106,14 +106,33 @@ extension Calc84UITests {
         let moreUtilities = app.buttons["album.moreUtilities"]
         let anniversary = app.buttons["album.smart.anniversary"]
         let deleted = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Recently Deleted")).firstMatch
-        func revealSmartAlbum(_ row: XCUIElement) {
+        func card(_ name: String, _ summary: String, line: UInt = #line) -> XCUIElement {
+            let exact = NSPredicate(format: "label == %@", name + ", " + summary)
+            let matches = app.buttons.matching(exact)
+            let button = matches.firstMatch
+            // A new card replaces the All Items placeholder after the sheet
+            // dismisses. Wait for the button before sending any scroll gesture.
+            if !button.waitForExistence(timeout: 5) {
+                // Only aggregate counts and flags. Never print a library label.
+                let all = app.descendants(matching: .any)
+                let cards = NSPredicate(format: "identifier == 'album.card' OR identifier == 'folder.card'")
+                let prefix = all.matching(NSPredicate(format: "label BEGINSWITH %@", name)).count
+                let placeholder = app.buttons["All Items, 2 items"].exists
+                let heading = all.matching(identifier: "album.previews").firstMatch
+                let expanded = heading.exists && heading.value as? String == "Expanded"
+                print("QA_CARD line=\(line) cards=\(all.matching(cards).count) buttons=\(app.buttons.matching(cards).count) exact=\(all.matching(exact).count) prefix=\(prefix) placeholder=\(placeholder) expanded=\(expanded)")
+            }
+            XCTAssertEqual(matches.count, 1, "Expected a unique album or folder button with its count", line: line)
+            return button
+        }
+        func revealSmartAlbum(_ row: XCUIElement, line: UInt = #line) {
             for _ in 0..<3 {
                 if row.exists && row.isHittable && row.frame.maxY < tabs.frame.minY { break }
                 if row.exists && row.frame.minY < app.frame.midY { app.swipeDown() }
                 else { app.swipeUp() }
             }
-            ready(row)
-            XCTAssertLessThan(row.frame.maxY, tabs.frame.minY)
+            ready(row, line: line)
+            XCTAssertLessThan(row.frame.maxY, tabs.frame.minY, line: line)
         }
         func expandSmartAlbums() {
             if !anniversary.exists {
@@ -157,7 +176,7 @@ extension Calc84UITests {
             XCTAssertTrue(creation.waitForNonExistence(timeout: 10))
         }
         try createAlbum("Coast", capture: true)
-        revealSmartAlbum(app.buttons["Coast, 0 items"])
+        revealSmartAlbum(card("Coast", "0 items"))
         visit(library, showing: app.buttons["library.filterMenu"])
         checkGrid(columns: 5)
 
@@ -250,11 +269,11 @@ extension Calc84UITests {
         seeAll.tap()
         let albumOptions = app.buttons["album.options"]
         ready(albumOptions)
-        let garden = app.buttons["Garden, 2 items"]
+        let garden = card("Garden", "2 items")
         let customize = app.buttons["album.customize"].firstMatch
         let album = app.navigationBars["Garden"]
-        let coast = app.buttons["Coast, 2 items"]
-        let trips = app.buttons["Trips, 0 albums"]
+        let coast = card("Coast", "2 items")
+        let trips = card("Trips", "0 albums")
         checkTarget(trips)
         checkTarget(garden)
         checkTarget(coast, beside: [garden])
@@ -304,7 +323,7 @@ extension Calc84UITests {
         checkTarget(folderBack, beside: [app.buttons["album.folderOptions"]])
         try captureCalculator("walk-folder")
         folderBack.tap()
-        let filled = app.buttons["Trips, 1 album"]
+        let filled = card("Trips", "1 album")
         ready(filled)
         XCTAssertFalse(coast.exists)
         filled.tap()
@@ -498,7 +517,7 @@ extension Calc84UITests {
         try createAlbum("Beach")
         revealSmartAlbum(seeAll)
         seeAll.tap()
-        let beach = app.buttons["Beach, 0 items"]
+        let beach = card("Beach", "0 items")
         ready(beach)
         beach.tap()
         let addSnaps = app.buttons["album.addSnaps"].firstMatch
