@@ -8,16 +8,19 @@ extension Calc84UITests {
         let photos = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Photo, '"))
         let albumAction = app.buttons["library.selection.album"].firstMatch
         let editor = app.navigationBars["Albums & Tags"]
-        let tags = app.buttons["album.tags"].firstMatch
         let field = app.textFields["album.tags.field"].firstMatch
         let coastal = app.buttons.matching(NSPredicate(format: "label == %@", "coastal")).firstMatch
         let winter = app.buttons.matching(NSPredicate(format: "label == %@", "winter")).firstMatch
 
         func ready(_ control: XCUIElement, line: UInt = #line) {
-            let available = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                control.exists && control.isEnabled && control.isHittable
-            }, object: nil)
-            XCTAssertEqual(XCTWaiter.wait(for: [available], timeout: 8), .completed, line: line)
+            let deadline = ProcessInfo.processInfo.systemUptime + 8
+            repeat {
+                if control.exists && control.isEnabled && control.isHittable { return }
+                Thread.sleep(forTimeInterval: 0.15)
+            } while ProcessInfo.processInfo.systemUptime < deadline
+            let exists = control.exists
+            print("QA_TARGET line=\(line) exists=\(exists) enabled=\(exists && control.isEnabled) hit=\(exists && control.isHittable)")
+            XCTFail("Editor control did not become available", line: line)
         }
         func enterText(_ text: String, in control: XCUIElement) {
             ready(control)
@@ -27,13 +30,17 @@ extension Calc84UITests {
             XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
             XCTAssertTrue((control.value as? String) == text)
         }
-        func expandTags() {
-            ready(tags)
-            XCTAssertFalse(field.exists)
+        func expandTags(line: UInt = #line) {
+            // The navigation bar appears before the form. Resolve this
+            // presentation's controls only once the form accepts input.
+            ready(app.textFields["album.name"].firstMatch, line: line)
+            let tags = app.buttons["album.tags"]
+            ready(tags, line: line)
+            XCTAssertFalse(field.exists, line: line)
             tags.tap()
-            ready(field)
+            ready(field, line: line)
         }
-        func reopenForBoth(expectAlbum: Bool = true) throws {
+        func reopenForBoth(expectAlbum: Bool = true, line: UInt = #line) throws {
             XCTAssertTrue(editor.waitForNonExistence(timeout: 10))
             ready(app.buttons["library.select"].firstMatch)
             let first = photos.element(boundBy: 0)
@@ -56,8 +63,8 @@ extension Calc84UITests {
             let count = "2 of 2 already here"
             XCTAssertTrue(album.label.contains(count) || (album.value as? String)?.contains(count) == true)
             XCTAssertFalse(album.isSelected)
-            expandTags()
-            ready(winter)
+            expandTags(line: line)
+            ready(winter, line: line)
             XCTAssertTrue((winter.value as? String) == "2 of 2 tagged")
         }
 
