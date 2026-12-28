@@ -924,6 +924,14 @@ class Review:
         validate_candidate_phase(self.report, self.phase)
         verify_screens(OUT / 'screens', self.report)
 
+    def details(self):
+        # Check the same sheet from both the info button and the pull gesture.
+        methods = {REVIEW, UI + '/' + UI + '/testLibraryFiltersAndViewer'}
+        require(methods <= expected(UI), 'Missing Details journeys')
+        failed = self.independent_ui(methods)
+        require(not failed and set(self.report['passed']) == methods, 'Failed Details checks ' + ', '.join(failed))
+        verify_screens(OUT / 'screens', self.report)
+
     def viewer(self):
         # The same current app and device as the focused calculator run. Keep
         # each library disposable and export only the states under review.
@@ -1105,7 +1113,7 @@ class Review:
             self.xcode('build')
             # A compilation failure would recur on a new simulator in the paired job.
             marker.write_text(self.report['source'])
-            if self.phase in ('devices', 'designs', 'appearance', 'setup', 'walkthrough', 'sizing', 'studio', 'preferences'):
+            if self.phase in ('devices', 'designs', 'details', 'appearance', 'setup', 'walkthrough', 'sizing', 'studio', 'preferences'):
                 simctl('shutdown', self.device)
             getattr(self, self.phase)()
             require(self.report['source'] == source_digest(), 'Source changed during native QA')
@@ -1252,7 +1260,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'organize', 'coverage', 'filepass', 'essentials', 'albums', 'locksettings', 'cloudmanager', 'sizeinput', 'filecheck', 'lockalbums', 'imports'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'details', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'organize', 'coverage', 'filepass', 'essentials', 'albums', 'locksettings', 'cloudmanager', 'sizeinput', 'filecheck', 'lockalbums', 'imports'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()

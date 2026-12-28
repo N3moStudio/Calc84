@@ -520,6 +520,9 @@ private struct CloudLockToggle: View {
 }
 
 private struct MediaDetailsView: View {
+    // Start above the fold for all three protections and the dates. The
+    // user can still pull down to keep part of the photo in view.
+    @State private var detent: PresentationDetent = .large
     let item: VaultItem
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.dismiss) private var dismiss
@@ -553,16 +556,19 @@ private struct MediaDetailsView: View {
             NavigationLink {
                 CaptureMetadataEditor(item: item)
             } label: {
-                SettingsRow("Date & Location", symbol: "calendar", value: captured, detail: "Imported " + imported)
+                SettingsRow("Date & Location", symbol: "calendar", detail: "Date taken · " + captured)
             }
             .disabled(vault.busy)
             .accessibilityIdentifier("media.editMetadata")
             .accessibilityLabel("Date & Location")
-            .accessibilityValue("Date taken \(captured). Imported \(imported)")
+            .accessibilityValue("Date taken \(captured)")
         } else {
             LabeledContent("Date taken", value: captured)
-            LabeledContent("Imported", value: imported)
         }
+        SettingsRow("Imported", symbol: "square.and.arrow.down", value: imported)
+            .accessibilityLabel("Imported")
+            .accessibilityValue(imported)
+            .accessibilityIdentifier("media.imported")
     }
 
     var body: some View {
@@ -607,7 +613,7 @@ private struct MediaDetailsView: View {
             }
             .navigationTitle("Details").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        }.presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        }.presentationDetents([.medium, .large], selection: $detent).presentationDragIndicator(.visible)
     }
 }
 #endif

@@ -391,6 +391,22 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(third.args[0], 'gallery')
             stub.record_extra.assert_called_with('gallery', 'screens', GALLERY_SCREENS)
 
+    def test_details_requires_both_entry_points(self):
+        from unittest.mock import Mock, patch
+        from review_native import Review, REVIEW
+        info = UI + '/' + UI + '/testLibraryFiltersAndViewer'
+        session = Mock()
+        session.report = {'passed': [REVIEW, info]}
+        session.independent_ui.return_value = []
+        with patch('review_native.verify_screens') as verify:
+            Review.details(session)
+            session.independent_ui.assert_called_once_with({REVIEW, info})
+            verify.assert_called_once()
+            for missing in ([REVIEW], [info]):
+                session.report['passed'] = missing
+                with self.assertRaisesRegex(ValueError, 'Failed Details checks'):
+                    Review.details(session)
+
     def test_backup_captures_retain_only_approved_window_geometry(self):
         from review_native import BACKUP_ROUTE_SCREENS, capture_geometry, check_capture
         import struct

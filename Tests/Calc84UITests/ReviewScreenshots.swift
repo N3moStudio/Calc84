@@ -30,6 +30,31 @@ extension Calc84UITests {
         // Scientific comparison ends
     }
 
+    #if !CALC84_BASELINE
+    private func checkExpandedDetails() throws {
+        let bar = app.navigationBars["Details"]
+        let window = app.windows.firstMatch
+        let editor = app.buttons["media.editMetadata"].firstMatch
+        let imported = app.descendants(matching: .any).matching(identifier: "media.imported").firstMatch
+        XCTAssertTrue(imported.waitForExistence(timeout: 5))
+        XCTAssertLessThan(bar.frame.minY, window.frame.height * 0.28)
+        var lowerEdge = bar.frame.maxY
+        for row in [app.switches["media.hidePreview"].firstMatch, app.switches["media.protect"].firstMatch,
+                    app.switches["media.cloudLock"].firstMatch, editor, imported] {
+            XCTAssertTrue(row.exists)
+            XCTAssertGreaterThanOrEqual(row.frame.minY, lowerEdge - 1)
+            XCTAssertLessThan(row.frame.maxY, window.frame.maxY - 34)
+            lowerEdge = row.frame.maxY
+        }
+        XCTAssertTrue(editor.isHittable)
+        let summary = try XCTUnwrap(editor.value as? String)
+        XCTAssertTrue(summary.contains("Date taken"))
+        XCTAssertEqual(imported.label, "Imported")
+        XCTAssertFalse(try XCTUnwrap(imported.value as? String).isEmpty)
+        XCTAssertFalse(imported.elementType == .datePicker || imported.elementType == .button)
+    }
+    #endif
+
     /// Run on its own fresh simulator with the single synthetic picker seed.
     /// Keep these captures separate from the matched designs and swipe journey.
     func testLibraryFiltersAndViewer() throws {
@@ -237,6 +262,9 @@ extension Calc84UITests {
         XCTAssertTrue(details.waitForExistence(timeout: 8))
         XCTAssertTrue(details.buttons["Done"].isHittable)
         try recordReview("review-library-details")
+        #if !CALC84_BASELINE
+        try checkExpandedDetails()
+        #endif
         let status = app.descendants(matching: .any).matching(identifier: "media.backupStatus").firstMatch
         XCTAssertTrue(status.waitForExistence(timeout: 6))
         XCTAssertTrue(status.isHittable)
@@ -313,6 +341,9 @@ extension Calc84UITests {
         let snooze = app.buttons["backup.reminder.snooze"]
         let reminder = app.buttons["backup.reminder.open"]
         XCTAssertFalse(reminder.exists || snooze.exists)
+        let selectButton = app.buttons["library.select"].firstMatch
+        XCTAssertTrue(selectButton.waitForExistence(timeout: 5))
+        XCTAssertFalse(selectButton.isEnabled)
         #endif
         try recordReview("review-empty")
         #if CALC84_BASELINE
@@ -362,6 +393,7 @@ extension Calc84UITests {
         XCTAssertTrue(photo.waitForExistence(timeout: 10))
         #if !CALC84_BASELINE
         XCTAssertTrue(reminder.waitForExistence(timeout: 8))
+        XCTAssertTrue(selectButton.isEnabled)
         XCTAssertTrue(snooze.isHittable)
         XCTAssertGreaterThanOrEqual(reminder.frame.height, 43.9)
         XCTAssertGreaterThanOrEqual(snooze.frame.width, 43.9)
@@ -403,11 +435,10 @@ extension Calc84UITests {
         XCTAssertTrue(app.navigationBars["Details"].waitForExistence(timeout: 10))
         try recordReview("review-details")
         let editor = app.buttons["media.editMetadata"].firstMatch
-        revealDetailsControl(editor)
         #if !CALC84_BASELINE
-        let dateSummary = try XCTUnwrap(editor.value as? String)
-        XCTAssertTrue(dateSummary.contains("Date taken") && dateSummary.contains("Imported"))
+        try checkExpandedDetails()
         #endif
+        revealDetailsControl(editor)
         editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.navigationBars["Date & Location"].waitForExistence(timeout: 10))
         #if !CALC84_BASELINE

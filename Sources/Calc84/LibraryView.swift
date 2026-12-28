@@ -686,12 +686,14 @@ private struct LibraryPane: View {
         }
     }
     private var selectButton: some View {
-        Button { selection = []; selecting = true } label: {
+        let unavailable = vault.busy || visible.isEmpty
+        return Button { selection = []; selecting = true } label: {
             Text("Select").font(.body.weight(.semibold)).fixedSize()
+                .foregroundStyle(Calc84Palette.color(unavailable ? .muted : .text, theme: theme))
                 .padding(.horizontal, 14).frame(minHeight: 44)
         }
         .accessibilityIdentifier("library.select")
-        .disabled(vault.busy || visible.isEmpty)
+        .disabled(unavailable)
         .modifier(Calc84Glass(tint: glassTint, shape: Capsule()))
     }
     private var headerTitle: some View {
