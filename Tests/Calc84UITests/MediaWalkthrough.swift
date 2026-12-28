@@ -432,6 +432,7 @@ extension Calc84UITests {
         XCTAssertTrue(clearQuery.exists)
         XCTAssertEqual(field.value as? String, "garden")
         XCTAssertFalse(clear.exists)
+        ready(app.buttons["Open album Garden"])
         try captureCalculator("walk-search-results")
 
         // Pause only after the viewer is interactive. Alternate short looks

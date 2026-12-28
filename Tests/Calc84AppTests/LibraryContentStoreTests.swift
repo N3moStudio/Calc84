@@ -181,6 +181,23 @@ final class LibraryContentStoreTests: XCTestCase {
         XCTAssertEqual(store.visibleSelection(chosen), [b.id])
     }
 
+    func testSearchAlbumResultsRequireMatchingNamesAndUncoveredMembers() async throws {
+        let hit = try item("one.jpg", metadata: ["albums": ["Côast", "Beach"]])
+        let tag = try item("two.jpg", metadata: ["albums": ["Trip"], "tags": ["coast"]])
+        let covered = try item("hidden.jpg", metadata: ["albums": ["Coast private"], "previewHidden": true])
+        let deleted = try item("deleted.jpg", metadata: ["albums": ["Coast old"], "deletedAt": 1])
+        let store = LibraryContentStore()
+        let query = LibraryQuery(filter: "All", search: "coast", dateSource: .captured, newestFirst: true)
+        await store.update(items: [hit, tag, covered, deleted], query: query)?.value
+        XCTAssertEqual(store.matchedAlbums, ["Côast": [hit]])
+        XCTAssertEqual(Set(store.visible.map(\.id)), [hit.id, tag.id])
+        let pending = store.update(items: [covered], query: query)
+        XCTAssertTrue(store.matchedAlbums.isEmpty)
+        await pending?.value
+        XCTAssertTrue(store.matchedAlbums.isEmpty)
+        XCTAssertTrue(store.visible.isEmpty)
+    }
+
     func testNewSearchConcealmentAndLockDiscardLateResults() async throws {
         let photo = try item("garden")
         let store = LibraryContentStore()

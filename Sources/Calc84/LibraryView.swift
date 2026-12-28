@@ -127,6 +127,8 @@ private struct LibraryPane: View {
     private var filteringUnfiledSnaps: Bool { filter == LibraryQuery.notInAnAlbum }
     @State private var search = ""
     @FocusState private var searchFocused: Bool
+    @State private var albumsExpanded = true
+    @Environment(\.verticalSizeClass) private var verticalSize
     @State private var photoIndexingEnabled = false
     @State private var showingPhotoIndexing = false
     private var searching: Bool { pageTab == .search }
@@ -447,9 +449,14 @@ private struct LibraryPane: View {
             .frame(minHeight: 44)
             .padding(.leading, 14)
             .background(Calc84Palette.color(.surface, theme: theme), in: Capsule())
+            if !searchFocused, verticalSize != .compact, !textSize.isAccessibilitySize,
+               filter == content.displayedFilter, search == content.displayedSearch,
+               !content.matchedAlbums.isEmpty {
+                albumHits
+            }
             if searchFilter != "All" || !search.isEmpty {
                 HStack {
-                    Text(filterTitle).font(.headline)
+                    Text(filter == "All" ? "Snaps" : filterTitle).font(.headline)
                     Spacer()
                     snapCount
                 }
@@ -465,6 +472,40 @@ private struct LibraryPane: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
     }
+    private var albumHits: some View {
+        DisclosureGroup("Albums", isExpanded: $albumsExpanded) {
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 8) {
+                    ForEach(content.matchedAlbums.keys.sorted(), id: \.self) { name in
+                        let members = content.matchedAlbums[name] ?? []
+                        let preference = vault.albumPreferences[name] ?? .init()
+                        Button {
+                            guard isActive, vault.unlocked, session == vault.generation,
+                                  content.matchedAlbums[name] != nil else { return }
+                            navigation.openAlbum("album:" + name)
+                        } label: {
+                            AlbumCoverTiles(tiles: preference.coverItems(in: members, album: name), engine: vault.engine)
+                                .frame(width: 120, height: 120)
+                                .overlay(alignment: .bottomLeading) {
+                                    Text(name).font(.subheadline.bold()).foregroundStyle(.white).lineLimit(1)
+                                        .padding(8).frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(LinearGradient(colors: [.clear, .black.opacity(0.85)],
+                                                                   startPoint: .top, endPoint: .bottom))
+                                }
+                                .clipShape(RoundedRectangle(cornerRadius: 16))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Open album \(name)")
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+            .frame(height: 120)
+        }
+        .font(.headline)
+        .padding(.vertical, 8)
+    }
+
     private func clearSearch() {
         search = ""
         searchFocused = true
@@ -721,26 +762,16 @@ private struct LibraryPane: View {
         }
         .padding(.horizontal, 16).padding(.bottom, 8)
     }
+    private var standardSort: SnapSortMenu {
+        SnapSortMenu(source: $dateSource, newestFirst: $newestFirst,
+                     identifier: showingAlbums ? "albums.sortMenu" : searching ? "search.filterMenu" : "library.filterMenu",
+                     filterTitle: showingAlbums ? nil : filterTitle,
+                     filter: showingAlbums ? nil : Binding(get: { filter }, set: setFilter))
+    }
+
     @ViewBuilder private var sortMenu: some View {
-        if deletedGrid {
-            UtilitySortMenu(order: deletedOrder, sections: sections)
-        } else {
-            SnapSortMenu(source: $dateSource, newestFirst: $newestFirst,
-                         identifier: showingAlbums ? "albums.sortMenu" : searching ? "search.filterMenu" : "library.filterMenu",
-                         filterTitle: showingAlbums ? nil : filterTitle) {
-                if !showingAlbums {
-                    Picker("Filter", selection: Binding(get: { filter }, set: setFilter)) {
-                        Label("All", systemImage: "square.grid.2x2").tag("All")
-                        Label("Photos", systemImage: "photo").tag("Photos")
-                        Label("Videos", systemImage: "video").tag("Videos")
-                        Label("Favs", systemImage: "heart").tag("Favorites")
-                        Label(LibraryQuery.notInAnAlbum, systemImage: "rectangle.stack.badge.minus")
-                            .tag(LibraryQuery.notInAnAlbum)
-                    }
-                    Divider()
-                }
-            }
-        }
+        if deletedGrid { UtilitySortMenu(order: deletedOrder, sections: sections) }
+        else { standardSort }
     }
     @ViewBuilder private var snapCount: some View {
         let count = "\(visible.count.formatted()) \(visible.count == 1 ? "Snap" : "Snaps")"
@@ -764,7 +795,7 @@ private struct LibraryPane: View {
             .accessibilityLabel(count)
             .accessibilityValue(filter == "All" ? "" : filterTitle)
             .accessibilityHint(filter == "All" ? "Hold for filters and sort order." : "Shows all snaps.")
-            .contextMenu { sortAndFilterOptions }
+            .contextMenu { standardSort.options }
         }
     }
     private func setFilter(_ value: String) {

@@ -4,7 +4,7 @@ import CalcCore
 
 /// The same menu and touch target appear on every grid. Only Library and
 /// Search have media filters. Utilities can also arrange individual snaps.
-struct SnapSortMenu<Filters: View>: View {
+struct SnapSortMenu: View {
     @Environment(\.calc84Theme) private var theme
     @Binding var source: String
     @Binding var newestFirst: Bool
@@ -12,7 +12,7 @@ struct SnapSortMenu<Filters: View>: View {
     var filterTitle: String? = nil
     var editOrder: (() -> Void)? = nil
     var canReorder = true
-    @ViewBuilder let filters: () -> Filters
+    var filter: Binding<String>? = nil
 
     private var summary: String {
         let date = LibraryDateSource(rawValue: source)?.title
@@ -21,25 +21,56 @@ struct SnapSortMenu<Filters: View>: View {
         return filterTitle.map { "\($0), \(detail)" } ?? detail
     }
 
-    var body: some View {
-        Menu {
-            filters()
-            Picker("Sort by", selection: $source) {
-                ForEach(LibraryDateSource.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
-                if editOrder != nil {
-                    Text("Custom Order").tag(UtilityOrder.custom).disabled(!canReorder)
-                }
+    private func dateChoice(_ value: LibraryDateSource, label: LocalizedStringKey, icon: String) -> some View {
+        let selected = source == value.rawValue
+        return Button(label, systemImage: selected ? "checkmark.circle.fill" : icon) {
+            source = value.rawValue
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var direction: Binding<String> {
+        Binding(get: { source == UtilityOrder.custom ? UtilityOrder.custom : (newestFirst ? "newest" : "oldest") },
+                set: { option in
+                    if option == UtilityOrder.custom { source = option }
+                    else { newestFirst = option == "newest" }
+                })
+    }
+
+    @ViewBuilder var options: some View {
+        ControlGroup {
+            dateChoice(.imported, label: "Date Imported", icon: "clock")
+            dateChoice(.captured, label: "Date Captured", icon: "camera")
+        }
+        .labelStyle(.titleAndIcon)
+        Divider()
+        if let filter {
+            Picker("Filter", selection: filter) {
+                Label("All", systemImage: "square.grid.2x2").tag("All")
+                Label("Photos", systemImage: "photo").tag("Photos")
+                Label("Videos", systemImage: "video").tag("Videos")
+                Label("Favs", systemImage: "heart").tag("Favorites")
+                Label(LibraryQuery.notInAnAlbum, systemImage: "rectangle.stack.badge.minus")
+                    .tag(LibraryQuery.notInAnAlbum)
             }
             Divider()
-            if source == UtilityOrder.custom, let editOrder {
-                Button("Reorder Snaps", systemImage: "line.3.horizontal", action: editOrder)
-                    .disabled(!canReorder)
-            } else {
-                Picker("Order", selection: $newestFirst) {
-                    Text("Newest First").tag(true)
-                    Text("Oldest First").tag(false)
-                }
+        }
+        Picker("Order", selection: direction) {
+            Text("Newest First").tag("newest")
+            Text("Oldest First").tag("oldest")
+            if editOrder != nil {
+                Text("Custom Order").tag(UtilityOrder.custom).disabled(!canReorder)
             }
+        }
+        if source == UtilityOrder.custom, let editOrder {
+            Button("Reorder Snaps", systemImage: "line.3.horizontal", action: editOrder)
+                .disabled(!canReorder)
+        }
+    }
+
+    var body: some View {
+        Menu {
+            options
         } label: {
             Image(systemName: "line.3.horizontal.decrease")
                 .font(.title3.weight(.semibold)).dynamicTypeSize(.xSmall ... .xxxLarge)
@@ -96,6 +127,7 @@ final class UtilityOrder: ObservableObject {
     }
 
     func setNewestFirst(_ newest: Bool) {
+        if manualOrder != nil { selectDate(source) }
         newestFirst = newest
         defaults.set(newest, forKey: key + ".newest")
     }
@@ -148,7 +180,7 @@ struct UtilitySortMenu: View {
             }
         }), newestFirst: Binding(get: { order.newestFirst }, set: { order.setNewestFirst($0) }),
         identifier: order.collection.rawValue + ".sortMenu", editOrder: { editing = true },
-        canReorder: canReorder) { EmptyView() }
+        canReorder: canReorder)
         .disabled(vault.busy || order.loadedSession != vault.generation)
         .task(id: vault.generation) { await order.load(from: vault) }
         .sheet(isPresented: $editing) {

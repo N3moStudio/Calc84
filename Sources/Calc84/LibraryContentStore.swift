@@ -22,6 +22,8 @@ final class LibraryContentStore: ObservableObject {
     @Published private(set) var sections: [LibrarySection] = []
     private(set) var visible: [VaultItem] = []
     private(set) var displayedFilter: String?
+    private(set) var displayedSearch = ""
+    private(set) var matchedAlbums: [String: [VaultItem]] = [:]
     private var cachedCover: (preference: AlbumPreference, cover: GridAlbumCover)?
 
     /// A NavigationStack destination may render before its query. Never
@@ -130,7 +132,21 @@ final class LibraryContentStore: ObservableObject {
                 updated[item.id] = document
                 if LibraryOrganization.matches(document: document.folded, terms: terms) { matches.append(item) }
             }
-            await self?.finishSearch(matches, documents: updated, query: query)
+            // Only an uncovered matching snap can contribute an album to
+            // Search. A filename, tag or OCR hit alone is not an album hit.
+            var albums = [String: [VaultItem]]()
+            var accepted = [String: Bool]()
+            for item in matches {
+                guard !Task.isCancelled else { return }
+                for name in item.albumNames {
+                    if accepted[name] == nil {
+                        let folded = name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+                        accepted[name] = LibraryOrganization.matches(document: folded, terms: terms)
+                    }
+                    if accepted[name] == true { albums[name, default: []].append(item) }
+                }
+            }
+            await self?.finishSearch(matches, documents: updated, query: query, albums: albums)
         }
         searchTask = task
         if itemsChanged || textChanged { documents.removeAll() }
@@ -141,16 +157,19 @@ final class LibraryContentStore: ObservableObject {
         return task
     }
 
-    private func finishSearch(_ matches: [VaultItem], documents: [UUID: Document], query: LibraryQuery) {
+    private func finishSearch(_ matches: [VaultItem], documents: [UUID: Document], query: LibraryQuery,
+                              albums: [String: [VaultItem]]) {
         // Recheck on the main actor. A replacement query or lock can cancel
         // between the worker finishing and the main actor handling its result.
         guard !Task.isCancelled else { return }
         searchTask = nil
         self.documents = documents
-        display(matches, query: query)
+        display(matches, query: query, albums: albums)
     }
 
-    private func display(_ items: [VaultItem], query: LibraryQuery) {
+    private func display(_ items: [VaultItem], query: LibraryQuery, albums: [String: [VaultItem]] = [:]) {
+        displayedSearch = query.search
+        matchedAlbums = albums
         cachedCover = nil
         displayedFilter = query.filter
         visible = items
