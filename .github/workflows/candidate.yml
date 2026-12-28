@@ -59,7 +59,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Queue coverage of the grid, cover editor and navigation first.
+          # Prioritize grid, cover editor and the two independent utility menus.
           - {phase: media, second: walkthrough, host: macos-15}
           - {phase: setup, second: '', host: macos-15}
           - {phase: designs, second: '', host: macos-26}
