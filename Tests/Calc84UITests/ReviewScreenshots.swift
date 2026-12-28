@@ -262,8 +262,11 @@ extension Calc84UITests {
             XCTAssertTrue(app.buttons["\(total) Snaps"].waitForExistence(timeout: 10))
         }
         XCTAssertTrue(entries.element(boundBy: 5).waitForExistence(timeout: 10))
-        let frames = entries.allElementsBoundByIndex.map(\.frame).sorted {
-            $0.minY == $1.minY ? $0.minX < $1.minX : $0.minY < $1.minY
+        let cells: [XCUIElement] = entries.allElementsBoundByIndex
+        var frames: [CGRect] = cells.map { element in element.frame }
+        frames.sort { (left: CGRect, right: CGRect) -> Bool in
+            if left.minY != right.minY { return left.minY < right.minY }
+            return left.minX < right.minX
         }
         guard frames.count == 6 else { return XCTFail("Expected six synthetic photos in Library") }
         for offset in 1..<5 {
