@@ -118,7 +118,7 @@ jobs:
           retention-days: 2
 
       - name: Run ${{ matrix.second }} on fresh simulators
-        if: ${{ !cancelled() && matrix.second != '' && hashFiles('.build/simulator/device-id.txt') != '' }}
+        if: ${{ !cancelled() && matrix.second != '' && hashFiles('.build/review/build-ready') != '' }}
         timeout-minutes: 120
         run: |
           set -euo pipefail
