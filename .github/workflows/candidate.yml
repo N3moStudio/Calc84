@@ -6,8 +6,9 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: candidate-${{ github.sha }}
-  cancel-in-progress: false
+  # Only an explicit, newer current-app request can supersede this queue.
+  group: candidate-${{ github.event.head_commit.message == 'QA current app only' && github.ref || github.sha }}
+  cancel-in-progress: true
 
 env:
   CALC84_SPLIT_QA: '1'
