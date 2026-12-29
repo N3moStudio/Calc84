@@ -394,6 +394,33 @@ final class PhotoImportInterruptionTests: XCTestCase {
     }
     #endif
 
+    func testManualRetryPrioritizesUnidentifiedAndExactPicksInEitherOrder() async throws {
+        let library = try await disposableLibrary()
+        let batch = try await library.engine.startPhotoImport([nil, "B"])
+        let slots = batch.remaining
+        // PhotosPickerItem's public initializer requires a non-nil ID. Exercise
+        // the same ordering and matching with an actual unidentified slot.
+        let cases: [([String?], [Int])] = [
+            (["C", nil, "B"], [1, 2, 0]),
+            ([nil, "C", "B"], [0, 2, 1]),
+            (["B", "C", nil], [0, 2, 1])
+        ]
+        for (picks, expected) in cases {
+            let order = VaultModel.photoRetryOrder(picks, remaining: slots)
+            XCTAssertEqual(order, expected)
+            let matches = batch.match(order.map { picks[$0] })
+            for (index, match) in zip(order, matches) {
+                switch picks[index] {
+                case nil: XCTAssertEqual(match, slots[0])
+                case "B": XCTAssertEqual(match, slots[1])
+                default: XCTAssertNil(match)
+                }
+            }
+        }
+        XCTAssertEqual(VaultModel.photoRetryOrder(["C", "B", "D"], remaining: slots), [1, 0, 2])
+        await library.engine.lock()
+    }
+
     func testPhotoPickerWaitsForIdleOnNewAndReselectedImports() async throws {
         #if targetEnvironment(simulator)
         let library = try await disposableLibrary()
@@ -423,6 +450,9 @@ final class PhotoImportInterruptionTests: XCTestCase {
         let item = try XCTUnwrap(model.items.first { $0.name == "\(tag)-0.png" })
         let bytes = try await model.engine.contents(id: item.id)
         XCTAssertEqual(bytes, sources[0])
+        let firstReview = try XCTUnwrap(model.photoImportReview)
+        XCTAssertEqual(firstReview.originals.map { $0.source.identifier }, [ids[0]])
+        XCTAssertEqual(firstReview.originals.map(\.vaultID), [item.id])
 
         // Resume an anonymous slot, with dismissal arriving before the result.
         model.photoImportReview = nil
@@ -443,6 +473,10 @@ final class PhotoImportInterruptionTests: XCTestCase {
         let slot = try XCTUnwrap(batch.remaining.first)
         let retried = try await model.engine.contents(id: slot.id)
         XCTAssertEqual(retried, sources[1])
+        let retryReview = try XCTUnwrap(model.photoImportReview)
+        XCTAssertTrue(retryReview.originals.isEmpty)
+        XCTAssertEqual(retryReview.retainedReasons, [.copyUnavailable])
+        XCTAssertEqual(retryReview.keptCount, 1)
         XCTAssertEqual(Set(model.items.filter(\.visible).map(\.id)), [library.priorID, item.id, slot.id])
         XCTAssertEqual(PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil).count, 3)
         model.lock()

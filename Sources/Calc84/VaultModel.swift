@@ -859,6 +859,21 @@ final class VaultModel: ObservableObject {
         runPhotoImport([], resuming: batch)
     }
 
+    /// A new identifier may stand in for an unidentified slot only after all
+    /// direct matches, including unidentified picks. Keep picker order within
+    /// each group and the original indices for any per-item error.
+    static func photoRetryOrder(_ identifiers: [String?], remaining: [PhotoImportQueue.Slot]) -> [Int] {
+        guard remaining.contains(where: { $0.assetID == nil }) else { return Array(identifiers.indices) }
+        let expected = Set(remaining.compactMap(\.assetID))
+        var direct = [Int]()
+        var substitutes = [Int]()
+        for (index, id) in identifiers.enumerated() {
+            if let id, !id.isEmpty, !expected.contains(id) { substitutes.append(index) }
+            else { direct.append(index) }
+        }
+        return direct + substitutes
+    }
+
     private func runPhotoImport(_ selections: [PhotosPickerItem], resuming previous: PhotoImportQueue?,
                                 addingNew: Bool = false) {
         guard unlocked, !busy, !interrupted, !selections.isEmpty || previous != nil else { return }
@@ -916,6 +931,11 @@ final class VaultModel: ObservableObject {
             let adding = addingNew && previous != nil
             let assignments = adding ? batch.match(picks.map(\.itemIdentifier),
                 excluding: Set(prior.filter { $0.assetID == nil }.map(\.id))) : []
+            let reselecting = previous != nil && !adding && !selections.isEmpty
+            let positions = reselecting
+                ? Self.photoRetryOrder(picks.map(\.itemIdentifier), remaining: remaining)
+                : Array(picks.indices)
+            var claimed = Set<UUID>()
             var consumed = Set<UUID>()
             var discarded = Set<UUID>()
             var seen = Set<String>()
@@ -927,8 +947,9 @@ final class VaultModel: ObservableObject {
             var attempted = 0
             var unmatched = 0
             var requested = remaining.count
-            for (position, selection) in picks.enumerated() {
+            for position in positions {
                 guard ticket == generation, !Task.isCancelled else { break }
+                let selection = picks[position]
                 let slot: PhotoImportQueue.Slot
                 if previous == nil { slot = remaining[position] }
                 else if selections.isEmpty { slot = retainedSlots[position] }
@@ -937,10 +958,10 @@ final class VaultModel: ObservableObject {
                     slot = assigned
                 }
                 else {
-                    if let id = selection.itemIdentifier, !seen.insert(id).inserted { continue }
+                    if let id = selection.itemIdentifier, !id.isEmpty, !seen.insert(id).inserted { continue }
                     // Re-evaluate after each result. A duplicate anonymous pick must
                     // not consume the slot needed by a later, genuinely missing item.
-                    guard let match = batch.match([selection.itemIdentifier], excluding: consumed).first ?? nil else {
+                    guard let match = batch.match([selection.itemIdentifier], excluding: claimed).first ?? nil else {
                         if !batch.alreadySaved(assetID: selection.itemIdentifier) { unmatched += 1 }
                         continue
                     }
@@ -978,7 +999,11 @@ final class VaultModel: ObservableObject {
                     guard ticket == generation else { return }
                     failedPhotos[slot.id] = nil
                     if let original = media.original {
-                        originals.append(ImportedOriginal(vaultID: slot.id, source: original))
+                        // A substitute can be copied, but even an automatic retry
+                        // cannot prove it was the originally selected asset.
+                        if slot.assetID == original.identifier {
+                            originals.append(ImportedOriginal(vaultID: slot.id, source: original))
+                        } else { retainedReasons.append(.copyUnavailable) }
                     } else { retainedReasons.append(media.retentionReason ?? .sourceUnavailable) }
                     latestItems = result
                     let now = ProcessInfo.processInfo.systemUptime
@@ -1001,6 +1026,9 @@ final class VaultModel: ObservableObject {
                     if !Task.isCancelled { errors.append("Item \(position + 1): " + error.localizedDescription) }
                     if importStopped(error) { break }
                 }
+                // Preserve a failed pick's slot until the next retry. A confirmed
+                // duplicate took the continue above and leaves the slot free.
+                if reselecting { claimed.insert(slot.id) }
                 progress = Double(batch.completed + consumed.count) / Double(batch.total)
             }
             guard ticket == generation, unlocked else { return }
