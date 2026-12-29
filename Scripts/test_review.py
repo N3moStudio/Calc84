@@ -44,7 +44,7 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Wrong runtime'):
                 validate_candidate_phase(dict(review.report, runtime=review.runtime[:-1] + '5'), 'devices')
 
-            groups = [setup_cases(phase) for phase in ('journey', 'setup', 'appearance', 'walkthrough')]
+            groups = [setup_cases(phase) for phase in ('journey', 'setup', 'appearance', 'walkthrough', 'multi')]
             groups += [media_cases(), {m for m in expected(APP) if '/NativeSelectionAccessibilityTests/' in m},
                        {JOURNEY, REVIEW, REVIEW_WIDE, MOTION, PHOTO, PALETTE_TEST, PROBE}, set(review.report['passed'])]
             all_methods = (expected(APP) | expected(UI)) - {SEED}
@@ -63,9 +63,9 @@ class ReviewTests(unittest.TestCase):
         with patch.dict(os.environ, CALC84_SINGLE_RUNTIME='1'):
             combined = {}
             for phase, fields in [('setup', {'filters': LIBRARY_FILTERS, 'settings': DIRECTORY_SCREENS}),
-                                  ('journey', {'journey-filters': FILTER_SCREENS})]:
+                                  ('journey', {'journey-filters': FILTER_SCREENS}), ('multi', {})]:
                 data = report(phase, fields)
-                if phase == 'journey':
+                if phase == 'multi':
                     data.update(passed=sorted(MULTI_METHODS), display={})
                     for method, (group, states) in MULTI_BACKUPS.items():
                         data['runs'][method] = 1
@@ -83,8 +83,9 @@ class ReviewTests(unittest.TestCase):
                         validate_candidate_phase(dict(data, extraScreens=unsafe), phase)
                 validate_candidate_phase(data, phase)
                 merge_screens(combined, data)
-                with self.assertRaisesRegex(ValueError, 'filter images'):
-                    validate_candidate_phase(dict(data, extraScreens={}), phase)
+                if phase != 'multi':
+                    with self.assertRaisesRegex(ValueError, 'filter images'):
+                        validate_candidate_phase(dict(data, extraScreens={}), phase)
             media = report('media', {'components': COMPONENTS, 'gallery': GALLERY_SCREENS})
             with self.assertRaisesRegex(ValueError, '4 GiB'):
                 validate_candidate_phase(dict(media, passed=[]), 'media')
@@ -264,7 +265,7 @@ class ReviewTests(unittest.TestCase):
         from unittest.mock import patch
         from review_native import DIRECTORY_SCREENS, Review, validate_candidate_phase
         with patch.dict(os.environ, CALC84_SPLIT_QA='1'):
-            groups = [setup_cases(phase) for phase in ('journey', 'setup', 'appearance', 'walkthrough')]
+            groups = [setup_cases(phase) for phase in ('journey', 'setup', 'appearance', 'walkthrough', 'multi')]
             groups.append({JOURNEY, REVIEW, REVIEW_WIDE, MOTION, PHOTO, PALETTE_TEST})
             self.assertEqual(set.union(*groups), expected(UI))
             focused = setup_cases('files')
@@ -273,7 +274,8 @@ class ReviewTests(unittest.TestCase):
                 'testMultipleBackupsCreateLibraryInOneSelection',
                 'testMultipleBackupsRetryThenReviewAndAdd',
                 'testMultipleBackupsFromFilesCancelBeforeImport')})
-            self.assertLess(focused, setup_cases('journey'))
+            self.assertLess(focused, setup_cases('journey') | setup_cases('multi'))
+            self.assertTrue(setup_cases('journey').isdisjoint(setup_cases('multi')))
             self.assertEqual(sum(map(len, groups)), len(expected(UI)))
         for phase in ('upgrade', 'upgrade30', 'upgrade40', 'reference41', 'direct_update'):
             self.assertFalse(hasattr(Review, phase))
@@ -292,7 +294,7 @@ class ReviewTests(unittest.TestCase):
         import copy
         import re
         from review_native import WALKS, WALK_METHODS, WALK_SCREENS, validate_candidate_phase
-        self.assertEqual((len(WALK_METHODS), len(WALK_SCREENS)), (8, 49))
+        self.assertEqual((len(WALK_METHODS), len(WALK_SCREENS)), (8, 51))
         for method, prefix in [('testHiddenOrderWalkthrough', 'walk-hidden'),
                                ('testDeletedOrderWalkthrough', 'walk-deleted')]:
             self.assertEqual(WALKS[method], (prefix, [prefix + '-' + state for state in ('menu', 'order', 'restored')]))
@@ -502,7 +504,10 @@ class ReviewTests(unittest.TestCase):
                       stub.xcode.call_args.args[1])
         self.assertEqual(stub.independent_ui.call_args.args[0], {
             UI + '/' + UI + '/' + method for method in (BACKUP_ROUTE, 'testManualBackupAcrossBackground')})
-        self.assertEqual(BACKUP_ROUTE_SCREENS, ['overlap-review', 'overlap-organization', 'overlap-complete', 'overlap-library'])
+        self.assertEqual(BACKUP_ROUTE_SCREENS, [
+            'overlap-review', 'overlap-organization', 'overlap-complete', 'overlap-library',
+            'overlap-missing', 'overlap-confirm', 'overlap-updated', 'overlap-restored',
+        ])
         self.assertTrue({SEED, PROBE, HEAVY}.isdisjoint(stub.xcode.call_args.args[1]))
 
     def test_review_grid_includes_its_last_scroll_position(self):
@@ -682,6 +687,7 @@ class ReviewTests(unittest.TestCase):
         candidate = (ROOT / '.github/workflows/candidate.yml').read_text()
         self.assertIn("CALC84_SPLIT_QA: '1'", candidate)
         self.assertIn("CALC84_SINGLE_RUNTIME: '1'", candidate)
+        self.assertIn('phase: media, second: multi', candidate)
         self.assertIn('com.apple.CoreSimulator.SimRuntime.iOS-26-2', candidate)
         self.assertNotIn('26-5', candidate)
         self.assertNotIn('26.5', candidate)

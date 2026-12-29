@@ -56,6 +56,20 @@ struct PickerScreenshot {
         return best
     }
 
+    /// The sparse icon match can still pass with a selection badge in a corner.
+    /// Compare the entire displayed tile, including its edges, before any retry.
+    func samePixels(in tile: CGRect, as other: PickerScreenshot) -> Bool {
+        guard width == other.width, height == other.height,
+              !tile.isEmpty, tile.integral == tile,
+              CGRect(x: 0, y: 0, width: width, height: height).contains(tile) else { return false }
+        for y in Int(tile.minY)..<Int(tile.maxY) {
+            for x in Int(tile.minX)..<Int(tile.maxX) where color(x, y) != other.color(x, y) {
+                return false
+            }
+        }
+        return true
+    }
+
     /// The disabled check button changes fill across its face when selection becomes valid.
     /// Require an actual visual change around the AX control's estimated center before tapping.
     func confirmation(after: PickerScreenshot, near center: CGPoint, radius: CGFloat) -> CGPoint? {

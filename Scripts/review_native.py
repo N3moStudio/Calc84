@@ -102,7 +102,8 @@ PALETTE_TEST = UI + '/' + UI + '/testCompactPalettesAndSizing'
 BACKUP_ROUTE = 'testBackupQueueAndNestedImportsReturnToLibrary'
 PASSWORD_ROUTE = 'testFilePasswordExportCheckAndImport'
 PASSWORD_SCREENS = ['file-protection']
-BACKUP_ROUTE_SCREENS = ['overlap-review', 'overlap-organization', 'overlap-complete', 'overlap-library']
+BACKUP_ROUTE_SCREENS = ['overlap-review', 'overlap-organization', 'overlap-complete', 'overlap-library',
+                        'overlap-missing', 'overlap-confirm', 'overlap-updated', 'overlap-restored']
 PRIVACY = {UI + '/' + UI + '/' + name for name in (
     'testDoubleEqualsBlocksAcrossLaunchAndNeverAuthenticates',
     'testOriginalDeletionDenial', 'testHiddenPreviewConsentEndsAtLock', BACKUP_ROUTE)}
@@ -149,7 +150,8 @@ WALKS = {
     'testWalkthroughCalculatorThemeEditingAndReturn': ('walk-calculator', [
         'walk-calculator-settings', 'walk-calculator-theme', 'walk-calculator-result',
         'walk-calculator-history', 'walk-calculator-scientific', 'walk-calculator-return',
-        'walk-calculator-menu', 'walk-calculator-input', 'walk-calculator-sheet']),
+        'walk-calculator-menu', 'walk-calculator-input', 'walk-calculator-sheet',
+        'walk-calculator-camera-button', 'walk-calculator-camera']),
     'testMediaWalkthrough': ('walk-media', [
         'walk-library', 'walk-selection', 'walk-album-editor', 'walk-albums', 'walk-album-options', 'walk-album-grid',
         'walk-search-empty', 'walk-search-results', 'walk-viewer',
@@ -239,7 +241,10 @@ def setup_cases(phase):
     if phase == 'files':
         return {UI + '/' + UI + '/' + BACKUP_ROUTE} | MULTI_METHODS
     if phase == 'journey':
-        return PRIVACY | MULTI_METHODS
+        return PRIVACY
+    if phase == 'multi':
+        require(MULTI_METHODS <= remaining, 'Undiscovered multiple backup test')
+        return MULTI_METHODS
     if phase == 'walkthrough':
         require(WALK_METHODS <= remaining, 'Undiscovered walkthrough test')
         return WALK_METHODS
@@ -348,6 +353,7 @@ class Review:
         for measure in re.findall(r'QA_FILES line=\d{1,4} selected=(?:true|false) confirmations=[012] alert=(?:true|false)|'
                                   r'QA_ALBUM field=(?:true|false) hasText=(?:true|false) placeholder=(?:true|false)|'
                                   r'QA_CARD line=\d{1,4} cards=\d{1,4} buttons=\d{1,4} exact=\d{1,4} prefix=\d{1,4} placeholder=(?:true|false) expanded=(?:true|false)|'
+                                  r'QA_ORDER firstY=-?\d{1,4} secondY=-?\d{1,4}|'
                                   r'QA_PROTECT line=\d{1,4} kind=(?:preview|photo|cloud) row=[01]{4} child=[01]{4}|'
                                   r'QA_DETAILS bar=\d{1,4} row=-?\d{1,4} ready=(?:true|false)|'
                                   r'QA_TAB line=\d{1,4} arrived=(?:true|false) library=(?:true|false) collections=(?:true|false) search=(?:true|false)|'
@@ -359,7 +365,7 @@ class Review:
         for marker in ('QA_EXPORT_NO_CALLBACK', 'QA_RETURN_LOCKED', 'QA_RETURN_REVIEW', 'QA_PICKER_LOCKED',
                        'QA_PICKER_NO_TILE', 'QA_PICKER_NOT_PRESENTED', 'QA_PICKER_REAUTH',
                        'QA_PICKER_GRID_GONE', 'QA_PICKER_CONFIRMATION_GONE', 'QA_PICKER_CONFIRMATION_DISABLED',
-                       'QA_PICKER_TILE_CHANGED', 'QA_PICKER_NO_SELECTION'):
+                       'QA_PICKER_TILE_CHANGED', 'QA_PICKER_RETRY_UNCHANGED', 'QA_PICKER_NO_SELECTION'):
             if marker in log:
                 print(marker, flush=True)
         if process.returncode:
@@ -1227,7 +1233,7 @@ def validate_candidate_phase(data, phase):
         require(set(data.get('passed', [])) == MULTI_METHODS, 'Wrong focused multiple backup results')
         require(set(data.get('extraScreens', {})) == {group for group, _ in MULTI_BACKUPS.values()},
                 'Unexpected focused multiple backup images')
-    if (single and phase == 'journey') or phase in ('files', 'multi'):
+    if phase in ('files', 'multi'):
         require(MULTI_METHODS <= set(data.get('passed', [])), 'Missing multiple backup results')
         for method, (group, states) in MULTI_BACKUPS.items():
             require(data['runs'].get(method) == 1, 'Missing multiple backup journey')
@@ -1288,7 +1294,7 @@ def merge_screens(result, data):
 def collect(folder):
     result = dict(scope='current-only', sha=revision(), source=source_digest(), phases={}, captures={}, passed=[])
     split = os.getenv('CALC84_SPLIT_QA') == '1'
-    phases = (*PHASES, 'appearance', 'walkthrough') if split else PHASES
+    phases = (*PHASES, 'appearance', 'walkthrough', 'multi') if split else PHASES
     for phase in phases:
         paths = list(folder.rglob(phase + '.json'))
         require(len(paths) == 1, 'Missing or duplicate phase ' + phase)

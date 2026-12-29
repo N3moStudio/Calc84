@@ -122,8 +122,10 @@ final class Calc84UITests: XCTestCase {
         let picker = XCUIApplication(bundleIdentifier: "com.apple.mobileslideshow.photospicker")
         // Photos can expose its tile as a cell or an image. Still require the
         // system grid identifier, the actual seeded pixels and enabled Add.
-        let photo = picker.descendants(matching: .any).matching(identifier: "PXGGridLayout-Info").firstMatch
-        let add = picker.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ OR label == %@", "Add", "Done")).firstMatch
+        let grid = picker.descendants(matching: .any).matching(identifier: "PXGGridLayout-Info")
+        let photo = grid.firstMatch
+        let confirmations = picker.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ OR label == %@", "Add", "Done"))
+        var add: XCUIElement { confirmations.firstMatch }
         guard photo.waitForExistence(timeout: 15) else {
             if app.buttons["Equals"].firstMatch.isHittable { print("QA_PICKER_LOCKED") }
             else if add.exists { print("QA_PICKER_NO_TILE") }
@@ -178,20 +180,51 @@ final class Calc84UITests: XCTestCase {
             }
             coordinate.tap()
         }
-        tapImagePoint(CGPoint(x: tile.midX, y: tile.midY))
-        // The system can replace its confirmation element after selection.
-        // Resolve it afresh, without sending a second tap that would deselect.
-        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            add.exists && add.isEnabled
-        }, object: nil)
-        guard XCTWaiter.wait(for: [enabled], timeout: 10) == .completed else {
+        // Photos can replace its confirmation button on selection. Resolve
+        // the live control each time, including after the remote view settles.
+        func waitForConfirmation() -> XCTWaiter.Result {
+            let enabled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                let current = confirmations.firstMatch
+                return current.exists && current.isEnabled
+            }, object: nil)
+            return XCTWaiter.wait(for: [enabled], timeout: 10)
+        }
+        let center = CGPoint(x: tile.midX, y: tile.midY)
+        let emptyLabel = add.label
+        let selected = grid.matching(NSPredicate(format: "selected == true")).firstMatch
+        func unchangedTile() throws -> Bool {
+            let now = try screenshot()
+            return now.thumbnail(matching: icon) == tile && before.samePixels(in: tile, as: now)
+        }
+        func stillEmpty() throws -> Bool {
+            guard app.state == .runningForeground, !app.buttons["Equals"].firstMatch.isHittable,
+                  !app.alerts.firstMatch.exists, !picker.alerts.firstMatch.exists,
+                  photo.exists, add.exists, bounds() == frames, try unchangedTile() else { return false }
+            let current = confirmations.firstMatch
+            return !photo.isSelected && !selected.exists && current.exists &&
+                current.label == emptyLabel && !current.isEnabled
+        }
+        tapImagePoint(center)
+        var outcome = waitForConfirmation()
+        // A second tap would deselect the photo. Require two independent
+        // observations of the original empty picker after the full timeout.
+        // One retry is confined to the same pixels, before any Add or import.
+        if outcome == .timedOut, try stillEmpty() {
+            Thread.sleep(forTimeInterval: 0.2)
+            if try stillEmpty() {
+                print("QA_PICKER_RETRY_UNCHANGED")
+                tapImagePoint(center)
+                outcome = waitForConfirmation()
+            }
+        }
+        guard outcome == .completed, add.exists, add.isEnabled else {
             if app.buttons["Equals"].firstMatch.isHittable { print("QA_PICKER_LOCKED") }
             else if !photo.exists { print("QA_PICKER_GRID_GONE") }
             else if !add.exists { print("QA_PICKER_CONFIRMATION_GONE") }
-            else if photo.isSelected { print("QA_PICKER_CONFIRMATION_DISABLED") }
-            else if try screenshot().thumbnail(matching: icon) != tile { print("QA_PICKER_TILE_CHANGED") }
+            else if photo.isSelected || selected.exists { print("QA_PICKER_CONFIRMATION_DISABLED") }
+            else if try !unchangedTile() { print("QA_PICKER_TILE_CHANGED") }
             else { print("QA_PICKER_NO_SELECTION") }
-            return XCTFail("One tap on the seeded photo must enable Add")
+            return XCTFail("Selecting the seeded photo must enable Add")
         }
         let button = add.frame
         let scale = tile.width / photoFrame.width
@@ -491,9 +524,19 @@ final class Calc84UITests: XCTestCase {
         revealSetup(toggle)
         waitForStableSwitch(toggle)
         XCTAssertEqual(saved.value as? String, "0")
-        toggle.tap()
-        let checked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: saved)
-        XCTAssertEqual(XCTWaiter.wait(for: [checked], timeout: 5), .completed)
+        // SwiftUI sometimes exposes only the whole Form row, whose center
+        // can land in the space between the key acknowledgement and its switch.
+        // Tap the trailing native control once and finish each AX observation.
+        let width = toggle.frame.width
+        let x = width > 88 ? 1 - 32 / width : 0.5
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5)).tap()
+        let checked = observeUI(minimumSamples: 2) {
+            saved.exists && saved.value as? String == "1"
+        }
+        if !checked {
+            print("QA_TARGET line=\(#line) exists=\(saved.exists) enabled=\(saved.exists && saved.isEnabled) hit=\(saved.exists && saved.isHittable)")
+        }
+        XCTAssertTrue(checked, "The recovery-key acknowledgement must turn on after a single tap")
     }
 
     func dismissSetupKeyboard() {

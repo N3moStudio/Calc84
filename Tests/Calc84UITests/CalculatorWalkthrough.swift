@@ -112,6 +112,20 @@ extension Calc84UITests {
 
         XCTAssertEqual(display.value as? String, "0")
         try checkBasicCanvas(dark: true)
+        try captureCalculator("walk-calculator-camera-button")
+        tap("Camera")
+        let done = app.buttons["Done"].firstMatch
+        waitForInteractive(done)
+        let cameraUnavailable = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Camera Unavailable")).firstMatch
+        XCTAssertTrue(cameraUnavailable.waitForExistence(timeout: 12))
+        XCTAssertFalse(app.buttons["Add to Library"].exists)
+        XCTAssertFalse(app.buttons["View Library"].exists)
+        try captureCalculator("walk-calculator-camera")
+        done.tap()
+        waitForInteractive(app.buttons["Camera"].firstMatch)
+        XCTAssertEqual(display.value as? String, "0")
+        XCTAssertFalse(scientific.exists)
         enter("128")
         tap("Add")
         app.buttons["3"].doubleTap()
