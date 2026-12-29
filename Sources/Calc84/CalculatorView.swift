@@ -777,11 +777,15 @@ struct CalculatorView: View {
         unlockRequest = request
         Task {
             defer { if unlockRequest == request { unlockRequest = nil } }
-            guard unlockRequest == request, ticket == vault.generation, scenePhase == .active else { return }
-            if await vault.enter(code: code) {
+            let stillCurrent: @MainActor () -> Bool = { [self] in
+                unlockRequest == request && ticket == vault.generation && scenePhase == .active &&
+                    !showingHistory && !showingSettings && !showingMode && !access &&
+                    expression.isEmpty && directCodeEntry && !didEvaluate && !EmergencyAccess.blocked
+            }
+            guard stillCurrent() else { return }
+            if await vault.enter(code: code, whileCurrent: stillCurrent) {
                 guard ticket == vault.generation else { return }
-                guard unlockRequest == request, !showingHistory, !showingSettings, expression.isEmpty,
-                      directCodeEntry, !didEvaluate, !EmergencyAccess.blocked, scenePhase == .active else {
+                guard stillCurrent() else {
                     vault.lock(forBackground: true); return
                 }
                 expression = ""; result = "0"; didEvaluate = false; directCodeEntry = true; calculationError = nil

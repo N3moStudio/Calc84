@@ -168,8 +168,14 @@ final class VaultModel: ObservableObject {
     }
 
     /// True means show the library or first-run setup. Wrong codes leave a normal calculator.
-    func enter(code: String) async -> Bool {
-        guard !EmergencyAccess.blocked, !interrupted else { return false }
+    func enter(code: String, whileCurrent: @MainActor () -> Bool = { true }) async -> Bool {
+        let ticket = generation
+        // Recheck the initiating gesture before publishing any library state.
+        // An edit can invalidate it even without changing the lock generation.
+        @MainActor func current() -> Bool {
+            !Task.isCancelled && ticket == generation && !interrupted && !EmergencyAccess.blocked && whileCurrent()
+        }
+        guard current() else { return false }
         guard !busy else { message = "Finishing the previous operation. Try again in a moment."; return false }
         var authenticatedLibrary: UUID?
         let operationToken = beginOperation()
@@ -177,25 +183,27 @@ final class VaultModel: ObservableObject {
             endOperation(operationToken)
             if let authenticatedLibrary { offerRetainedBackup(for: authenticatedLibrary) }
         }
-        let ticket = generation
         await lockTask?.value
-        guard ticket == generation else { return false }
+        guard current() else { return false }
         let hasLibrary = await engine.exists()
-        guard ticket == generation, !interrupted, !EmergencyAccess.blocked else { return false }
+        guard current() else { return false }
         exists = hasLibrary
         // An empty hold presents setup or authenticated recovery. It never unlocks a library.
         if code.isEmpty { return true }
         guard exists, VaultCode.valid(code) else { return false }
+        var opened = false
         do {
             let id = try await engine.identifier()
-            guard ticket == generation, !interrupted, !EmergencyAccess.blocked else { return false }
+            guard current() else { return false }
             guard let credential = try await deviceAccess.unlock(code: code, id: id),
-                  ticket == generation, !interrupted, !EmergencyAccess.blocked else { return false }
+                  current() else { return false }
             let result = try await engine.unlock(credential: credential)
-            guard ticket == generation else { await engine.lock(); return false }
+            opened = true
+            guard current() else { await engine.lock(); return false }
             let preferences = try await engine.cloudPreferences()
+            guard current() else { await engine.lock(); return false }
             let libraryIdentifier = try await engine.identifier()
-            guard ticket == generation else { await engine.lock(); return false }
+            guard libraryIdentifier == id, current() else { await engine.lock(); return false }
             authenticatedLibrary = libraryIdentifier
             cloudPreferences = preferences; items = result; cloud.setLibrary(libraryIdentifier)
             if interruptedDeletion == libraryIdentifier {
@@ -207,7 +215,8 @@ final class VaultModel: ObservableObject {
             scheduleAutomaticBackup()
             return true
         } catch {
-            if ticket == generation { message = error.localizedDescription }
+            if opened { await engine.lock() }
+            if current() { message = error.localizedDescription }
             return false
         }
     }

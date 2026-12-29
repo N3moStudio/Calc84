@@ -62,6 +62,45 @@ final class DeviceAccessTests: XCTestCase {
         XCTAssertEqual(reset.nextAttempt, .distantPast)
     }
 
+    func testHoldInvalidatedByEditingCannotPublishLibraryAndFreshRetryWorks() async throws {
+        let engine = VaultEngine(root: root.appendingPathComponent("library"))
+        _ = try await engine.create(password: VaultCode.generateRecovery())
+        let saved = try await engine.add(data: Data([1]), name: "Fixture", contentType: "public.data")
+        try await access.enroll(code: personalCode, credential: engine.credential())
+        await engine.lock()
+        let model = VaultModel(engine: engine, deviceAccess: access)
+        // Simulate a new input arriving immediately after the operation begins.
+        let stale = await model.enter(code: personalCode, whileCurrent: { !model.busy })
+        XCTAssertFalse(stale)
+        XCTAssertFalse(model.unlocked)
+        XCTAssertTrue(model.items.isEmpty)
+        XCTAssertFalse(model.busy)
+        XCTAssertNil(model.message)
+
+        // Also revoke the request at the final check. At that point the
+        // engine has opened the fixture but the UI should still be locked.
+        var checks = 0
+        let first = await model.enter(code: personalCode) { checks += 1; return true }
+        XCTAssertTrue(first && model.unlocked)
+        XCTAssertGreaterThan(checks, 2)
+        model.lock()
+        var remaining = checks
+        let late = await model.enter(code: personalCode) { remaining -= 1; return remaining > 0 }
+        XCTAssertFalse(late)
+        XCTAssertEqual(remaining, 0)
+        XCTAssertFalse(model.unlocked || model.busy)
+        XCTAssertTrue(model.items.isEmpty)
+        do {
+            _ = try await engine.credential()
+            XCTFail("A cancelled hold left the engine open.")
+        } catch VaultError.locked { }
+
+        let retry = await model.enter(code: personalCode)
+        XCTAssertTrue(retry && model.unlocked)
+        XCTAssertEqual(model.items, saved)
+        model.lock()
+    }
+
     func testRepeatedEntryLoadsTheCurrentLibraryAndLockClearsIt() async throws {
         let engine = VaultEngine(root: root.appendingPathComponent("library"))
         _ = try await engine.create(password: VaultCode.generateRecovery())
