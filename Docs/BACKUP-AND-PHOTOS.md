@@ -10,6 +10,8 @@ For example, if you selected 100 photos and 40 finished, those 40 stay in the Li
 
 The app saves progress on this device after Photos returns the selection. Leaving the picker before then can require a new selection. A force quit stops the current transfer. If Apple Photos cannot supply an original or its identifier, you may need to select it again. Keep originals available until you have checked the copies. The unfinished selection is private to this installation. A backup carries the completed copies only.
 
+If you select an item that was already saved, Calc84 skips the repeat. When Photos supplies no identifier, Calc84 can compare contents with saved copies but cannot identify an unseen photo for you. Choose only the missing originals. If a file ends early, changes during the copy or cannot be verified, the unfinished slot stays open. Uncertain matches stay out of removal requests.
+
 Tap **×** on the unfinished import to stop. **Keep Importing** returns to the saved list. **Stop Import** forgets that selection after confirmation. Copies already saved and the originals in Photos stay in place. An unfinished Files import has a separate retry button.
 
 If the list cannot be read, try **Retry** first. If **Set Aside Unfinished Selection** appears, you can confirm it to start a new selection. Calc84 keeps the damaged list separately on this device. It cannot tell which items are missing from that list. Check the Library before selecting the rest. If the list is temporarily inaccessible or needs a newer format, this build will leave it in place.
@@ -56,7 +58,7 @@ Saved coordinates are retained. New Files imports can read embedded GPS. Missing
 
 | Backup | Stored form |
 | --- | --- |
-| Files / connected folder | One portable `.calc84backup` snapshot containing two authenticated catalogs and encrypted resources, including Recently Deleted |
+| Files / connected folder | One portable snapshot containing two authenticated catalogs and encrypted resources, including Recently Deleted. A large manual Files export may be split into numbered parts. |
 | MEGA / Koofr | Separate encrypted objects plus versioned recovery catalogs, limited to that provider's eligible items. |
 
 The new portable backup is an indexed `ARITHB03` archive, **not an ordinary ZIP**. It packages encrypted data for convenient copying; the extension is not its security mechanism. Resources use authenticated AES-GCM records, and each snapshot has a separate HKDF-derived catalog key. Either authenticated catalog can recover from damage to the other. Old `C84B0001` and `C84B0002` readers remain available.
@@ -66,6 +68,10 @@ Cloud uploads reuse previously verified unchanged objects. New objects are downl
 Cloud catalogs contain an encrypted private index and a visible inventory of opaque object identifiers, lengths and hashes. Providers can see transfer sizes/counts/times, but do not receive plaintext photos or the Calc84 recovery key. Both the `objects/` and `snapshots/` folders are needed for cloud recovery; one catalog alone is not a complete copy.
 
 ## Reliability safeguards
+
+**Back up new items** appears in the unlocked Library only when reminders are enabled and an eligible new item lacks checked coverage. A checked Files backup starts a seven-day cooldown. Dismiss the reminder with **×**. New saves record a protected list of included items on this device. Older saves use their date until you make another checked backup.
+
+If you quit during a restore, reopen the source and review it again. An authenticated unlock can distinguish an interrupted copy from a committed library update. The Photos progress row does not track a Files transfer or a cloud upload. A cloud request may finish after locking. Check the provider in Calc84 after unlocking and use **Back Up Now** if needed.
 
 - Keep an independent portable backup outside the app as well as a cloud copy; losing access to one destination should not remove the only recoverable copy.
 - Keep the matching recovery key separately. Updating the app does not rotate an existing vault's key. Importing into a new vault uses that vault's key for future backups; older archives still need their original key.

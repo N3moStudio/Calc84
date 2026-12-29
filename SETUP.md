@@ -24,6 +24,8 @@ Every earlier backup still needs its original key. Replacement changes the key p
 
 For photos and videos, open **+ → Photos & Videos**. For a document, open **+ → Import from Files → Choose Files**, select it in Files, review its name and tap **Add to Library**. If the document is online, first download it to a folder you can open in Files.
 
+If you leave during a Photos import, unlock Library again. Check the saved count, then tap **Continue** or **Select Photos**. If you leave before Calc84 records the selection, you may need to choose the photos again. A partly copied movie restarts from the beginning. [How to recover or stop an import](Docs/BACKUP-AND-PHOTOS.md#if-an-import-from-photos-stops)
+
 After successful import, keeping originals is always an option. Removing an original requires verification.
 
 - Photos uses the system deletion confirmation. Changed, inaccessible or incomplete originals stay. iCloud Photos can synchronize removal across devices.
@@ -32,18 +34,24 @@ After successful import, keeping originals is always an option. Removing an orig
 
 ## Save and check a backup
 
-1. Open **Settings → Backups → Create Backup**.
-2. Save the `.calc84backup` outside Calc84/LiveContainer, such as your own Files folder.
-3. Open **Check a Backup**, select that saved file and enter its recovery key. This checks restoration without importing into your library.
+1. Open **Settings → Backups → Create Backup**. Choose **Recovery Key** or **File Password**. A file password applies only to this backup and cannot be reset. Keep it separately. Your library key stays the same.
+2. Save the backup outside Calc84, for example in your own Files folder. If the finished archive exceeds 4 GB, you can save all the numbered parts in one folder or choose **Keep One File**. All parts use the same password or recovery key.
+3. Open **Check a Backup**. Select the file or all parts of one backup and enter the password or key used when saving it. This checks restoration without importing into your library.
 4. Wait for your Files provider to finish uploading. A successful local save is not proof of a completed cloud upload.
 
-The indexed archive stores encrypted resources with two authenticated recovery catalogs. Keep the file and its recovery key separately. Both are needed after deleting the app. Earlier backup formats remain readable. See [the compatibility list](Docs/BRANDING.md) and [backup design](Docs/BACKUP-DESIGN-2026-11-22.md).
+The indexed archive stores encrypted resources with two authenticated recovery catalogs. You need the complete file or set of parts and its original password or key after deleting the app. Earlier backup formats remain readable. See [the compatibility list](Docs/BRANDING.md) and [backup design](Docs/BACKUP-DESIGN-2026-11-22.md).
 
 **Connected Folder → Automatic Daily Backup** can save changed libraries while the app is open and unlocked. It keeps seven tracked, checked automatic copies and protects manual/pre-existing copies. It depends on app availability. iOS decides when suspended apps can run. Private backup reminders are on by default and stay inside the unlocked library.
 
 ## Import another backup
 
-Open **Settings → Backups → Import Backup** or **+ → From a Backup**. Tap **Choose Backup Files** and select one or more backups. For each, enter its own key and tap **Review Backup**. The backup count menu lets you add another file. A cancelled picker or wrong key leaves earlier verified selections in place. Closing the review, locking Calc84 or leaving the app clears the temporary review. Your source files stay in Files.
+Open **Settings → Backups → Import Backup** or **+ → From a Backup**. Tap **Choose Backup Files** and select one or more backups. Include every part of each split backup. On a new installation, use **Start from Existing Backups**.
+
+For example, if you selected parts 1 and 3, tap **Add Missing Parts** and choose part 2. A complete set appears as one backup with its part count. You only enter the password for that set once.
+
+Enter the original password or key for each backup. For several backups, **Paste List** accepts one entry per line. **Automatic** checks them on this device. Tap it to choose which files to try first. Retry an unopened file or use **Skip** to continue with the others. A canceled picker or wrong password leaves earlier verified selections ready. Tap **Review Backup** before importing.
+
+Locking Calc84 or leaving the app clears the temporary review. After an interruption, open the source files again and review the selection. Keep the files until you have verified the result.
 
 Review all active items by date. Photos, Videos and Favs only change what is visible. The import count includes selected items outside the current filter. **Skip exact duplicates** keeps the existing local copy or one copy across the selected backups. The local copy never counts as a new import. A match in Recently Deleted stays there. To choose extra copies, turn off skipping and tap the specific thumbnails. Turning off the switch alone adds nothing.
 

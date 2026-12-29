@@ -33,7 +33,7 @@ Compare both keypads in Bloom and Glacier at the same dimensions, including scie
 
 ## Conditions for private delivery
 
-- Use a clean revision, disposable fixtures and isolated macOS simulator testing. Check that both native test suites ran and report skips. Verify a seeded upgrade and fresh install.
+- Use a clean revision, disposable fixtures and isolated macOS simulator testing. Check that both native test suites ran and report skips. Verify a fresh install and a restore into a separate disposable installation. Record in-place upgrades as untested in this current-app review.
 - Require native and independent recovery round trips for the new extension, plus wrong-key, damage and historical backup cases. Preserve every original and test copy on failure.
 - Validate the exact arm64 package, resources, notices, version, executable, signing state, identifier and digest. Withhold any candidate with failed or incomplete critical checks.
 - Only sanitized synthetic captures, structured results and a device package encrypted on the runner may enter review artifacts. No public app release, website preview or deployment is authorized.
