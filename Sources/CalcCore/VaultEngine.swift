@@ -1,5 +1,46 @@
 import Foundation
 
+/// A private handoff from a trusted local capture queue. Reuse the same
+/// random ID and digest on retry. Neither one grants access to the vault.
+public struct CaptureReceipt: Sendable {
+    public enum Format: String, Sendable {
+        case jpeg = "public.jpeg"
+        case heic = "public.heic"
+        case movie = "com.apple.quicktime-movie"
+        case mp4 = "public.mpeg-4"
+
+        var name: String {
+            switch self {
+            case .jpeg: return "Photo.jpg"
+            case .heic: return "Photo.heic"
+            case .movie: return "Video.mov"
+            case .mp4: return "Video.mp4"
+            }
+        }
+    }
+
+    public let id: UUID
+    public let libraryID: UUID
+    public let format: Format
+    public let captured: Date
+    public let duration: TimeInterval?
+    public let digest: Data
+
+    public init(id: UUID, libraryID: UUID, format: Format, captured: Date,
+                duration: TimeInterval? = nil, digest: Data) {
+        self.id = id
+        self.libraryID = libraryID
+        self.format = format
+        self.captured = captured
+        self.duration = duration
+        self.digest = digest
+    }
+}
+
+public enum CaptureAcceptance: Equatable, Sendable {
+    case imported, alreadyPresent
+}
+
 public actor VaultEngine {
     private let repository: VaultRepository
     public init(root: URL) { repository = VaultRepository(root: root) }
@@ -32,6 +73,11 @@ public actor VaultEngine {
         try repository.addMedia(file: file, name: name, contentType: contentType, details: details,
                                 companion: companion, companionType: companionType, thumbnail: thumbnail)
         return repository.items
+    }
+    /// Call from the authenticated library session only. The caller retains
+    /// the incoming file until this returns and owns its eventual removal.
+    public func acceptCapture(_ receipt: CaptureReceipt, file: URL) throws -> CaptureAcceptance {
+        try repository.acceptCapture(receipt, file: file)
     }
     public func contents(id: UUID) throws -> Data { try repository.contents(of: id) }
     public func albumPreferences() throws -> [String: AlbumPreference] { try repository.albumPreferences() }

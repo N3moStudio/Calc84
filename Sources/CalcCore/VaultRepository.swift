@@ -145,21 +145,81 @@ public final class VaultRepository {
         } catch { try? fm.removeItem(at: path); throw error }
         return item
     }
-    /// Reserve the entire asset in one index update. Unlock cleans these reservations
-    /// after interruption. Only the final index update makes the photo visible.
+    func acceptCapture(_ receipt: CaptureReceipt, file: URL) throws -> CaptureAcceptance {
+        // Check the unlocked session and its current destination before touching the source.
+        guard let key, let header, let manifest else { throw VaultError.locked }
+        try Task.checkCancellation()
+        let isVideo = receipt.format == .movie || receipt.format == .mp4
+        guard header.id == receipt.libraryID, try identifier() == receipt.libraryID,
+              receipt.captured.timeIntervalSince1970.isFinite, receipt.digest.count == 32,
+              receipt.duration.map({ isVideo && $0.isFinite && $0 >= 0 }) ?? true,
+              file.isFileURL, file.host == nil || file.host == "" || file.host == "localhost" else {
+            throw VaultError.changed
+        }
+        // Do not overwrite a newer index or acknowledge a missing or damaged commit.
+        let index = try Self.read(root.appendingPathComponent("index.enc"), limit: VaultLimits.manifestBytes)
+        let current = try Self.decodeManifest(index, header: header, key: key)
+        guard current.items == manifest.items, current.cloudPreferences == manifest.cloudPreferences,
+              current.albumPreferences == manifest.albumPreferences, current.albumDirectory == manifest.albumDirectory else {
+            throw VaultError.changed
+        }
+
+        var incoming = file
+        incoming.removeAllCachedResourceValues()
+        let library = root.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        guard !incoming.resolvingSymlinksInPath().standardizedFileURL.pathComponents.starts(with: library) else {
+            throw VaultError.changed
+        }
+        let source = try incoming.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard source.isRegularFile == true, source.isSymbolicLink != true,
+              let size = source.fileSize, size > 0, size <= VaultLimits.fileBytes else { throw VaultError.changed }
+
+        let path = assetURL(receipt.id)
+        if let existing = item(for: receipt.id) {
+            // A crash may have followed the commit but preceded acknowledgement.
+            // Match the bytes on both sides. Never reapply defaults over user edits.
+            guard existing.visible, existing.storageVersion == 2, existing.byteCount == size,
+                  existing.contentType == receipt.format.rawValue, existing.companionID == nil,
+                  existing.thumbnailID == nil, try BackupCopy.digest(incoming) == receipt.digest,
+                  try VaultStream.digest(path, size: size, key: key,
+                                         context: Self.context(header, receipt.id.uuidString)) == receipt.digest else {
+                throw VaultError.changed
+            }
+            return .alreadyPresent
+        }
+        // Never let transaction rollback delete a pre-existing orphan or link.
+        do {
+            _ = try fm.attributesOfItem(atPath: path.path)
+            throw VaultError.exists
+        } catch CocoaError.fileReadNoSuchFile { }
+
+        try addMedia(file: incoming, name: receipt.format.name, contentType: receipt.format.rawValue,
+                     details: MediaDetails(captured: receipt.captured, duration: receipt.duration),
+                     companion: nil, companionType: nil, thumbnail: nil, capture: receipt)
+        return .imported
+    }
+
     func addMedia(file: URL, name: String, contentType: String, details: MediaDetails,
                   companion: URL?, companionType: String?, thumbnail: Data?) throws {
+        try addMedia(file: file, name: name, contentType: contentType, details: details,
+                     companion: companion, companionType: companionType, thumbnail: thumbnail, capture: nil)
+    }
+
+    /// Reserve the entire asset in one index update. Unlock cleans these reservations
+    /// after interruption. Only the final index update makes the photo visible.
+    private func addMedia(file: URL, name: String, contentType: String, details: MediaDetails,
+                          companion: URL?, companionType: String?, thumbnail: Data?, capture: CaptureReceipt?) throws {
         guard let key, let header, let previous = manifest else { throw VaultError.locked }
-        func record(_ name: String, _ type: String, _ size: Int) throws -> VaultItem {
+        func record(_ name: String, _ type: String, _ size: Int, id: UUID = UUID()) throws -> VaultItem {
             guard size >= 0, size <= VaultLimits.fileBytes else { throw VaultError.limit }
-            var item = VaultItem(id: UUID(), name: String(name.prefix(180)), contentType: String(type.prefix(120)),
+            var item = VaultItem(id: id, name: String(name.prefix(180)), contentType: String(type.prefix(120)),
                                  byteCount: size, added: Date())
             item.storageVersion = 2
             item.pendingImport = true
             return item
         }
-        func fileRecord(_ url: URL, _ name: String, _ type: String) throws -> VaultItem {
-            var item = try record(name, type, url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max)
+        func fileRecord(_ url: URL, _ name: String, _ type: String, id: UUID = UUID()) throws -> VaultItem {
+            var item = try record(name, type, url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max, id: id)
             item.captured = details.captured
             item.duration = details.duration
             item.latitude = details.latitude
@@ -167,7 +227,8 @@ public final class VaultRepository {
             return item
         }
 
-        var main = try fileRecord(file, name, contentType)
+        var main = try fileRecord(file, name, contentType, id: capture?.id ?? UUID())
+        if capture != nil { main.previewHidden = true }
         main.isScreenshot = details.isScreenshot
         let motion = try companion.map { url -> VaultItem in
             var item = try fileRecord(url, "Live Photo video.mov", companionType ?? "com.apple.quicktime-movie")
@@ -196,7 +257,13 @@ public final class VaultRepository {
             let path = assetURL(item.id)
             let context = Self.context(header, item.id.uuidString)
             try VaultStream.encrypt(url, to: path, size: item.byteCount, key: key, context: context)
-            try VaultStream.decrypt(path, to: nil, size: item.byteCount, key: key, context: context)
+            if let capture {
+                guard try VaultStream.digest(path, size: item.byteCount, key: key, context: context) == capture.digest else {
+                    throw VaultError.changed
+                }
+            } else {
+                try VaultStream.decrypt(path, to: nil, size: item.byteCount, key: key, context: context)
+            }
         }
         do {
             try writeFile(file, item: main)
@@ -211,6 +278,15 @@ public final class VaultRepository {
             }
             try Task.checkCancellation()
             for index in records.indices { next.items[index].pendingImport = false }
+            if capture != nil {
+                // Exclude before the first visible commit, preserving providers' existing choices.
+                var preferences = next.cloudPreferences ?? .init()
+                for provider in CloudProvider.backupProviders {
+                    preferences[provider].blocked.insert(main.id)
+                }
+                try preferences.validate(items: next.items)
+                next.cloudPreferences = preferences
+            }
             try persist(next, key: key, header: header)
             manifest = next
         } catch {
