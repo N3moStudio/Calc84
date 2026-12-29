@@ -125,15 +125,38 @@ def _export_metadata(item, target):
                 captureDateUnixMs=None if capture_time is None else round(capture_time * 1000))
 
 
-def recover(backup: Path, secret: str, output: Path | None = None, include_deleted=False, salvage=False):
+def _recover_parts(selection, secret, output, include_deleted, salvage):
+    if output is not None and os.path.lexists(output):
+        raise ValueError("Choose a new output folder. Existing folders are never overwritten.")
+    if __package__:
+        from .backup_parts import joined_archive
+    else:
+        from backup_parts import joined_archive
+    with joined_archive(selection) as archive:
+        return recover_v3(archive, secret, output, include_deleted, salvage)
+
+
+def recover(backup: Path | list[Path] | tuple[Path, ...], secret: str, output: Path | None = None,
+            include_deleted=False, salvage=False):
     """Strict verification is the default. Salvage never bypasses authentication."""
+    if isinstance(backup, (list, tuple)):
+        return _recover_parts(backup, secret, output, include_deleted, salvage)
     backup = Path(backup)
+    if backup.is_symlink():
+        raise ValueError("Choose the original backup or parts folder instead of a link.")
+    if backup.is_dir():
+        return _recover_parts(backup, secret, output, include_deleted, salvage)
+    if not backup.is_file():
+        raise ValueError("Choose a regular backup file or a folder containing one complete set.")
     if backup.stat().st_size > MAX_BACKUP:
         raise ValueError("Backup exceeds the supported 1 TiB limit.")
     with backup.open("rb") as stream:
         magic = stream.read(8)
         stream.seek(max(0, backup.stat().st_size - 8))
         footer = stream.read(8)
+    # The final part also ends with the v3 footer. It cannot be opened alone.
+    if magic == b"C84PART1":
+        return _recover_parts([backup], secret, output, include_deleted, salvage)
     if magic == V3_MAGIC or footer == V3_END:
         return recover_v3(backup, secret, output, include_deleted, salvage)
     if salvage:
@@ -609,21 +632,26 @@ def assemble_cloud(catalog: Path, secret: str, destination: Path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("backup", type=Path, nargs="?")
+    parser.add_argument("backup", type=Path, nargs="*",
+                        help="One backup, all parts of one split backup in any order, or a folder containing just those parts.")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--verify-only", action="store_true")
     parser.add_argument("--include-deleted", action="store_true")
     parser.add_argument("--salvage", action="store_true", help="v3 only: recover whole authenticated resources and report every damaged or missing record")
     args = parser.parse_args()
-    if args.backup is None:
-        args.backup = Path(input("Encrypted .calc84backup, .arithenbackup, .c84backup or .c84cloud file: ").strip().strip('"'))
+    if not args.backup:
+        chosen = input("Encrypted .calc84backup, .arithenbackup, .c84backup, .c84cloud or split backup folder: ").strip().strip('"')
+        if not chosen:
+            parser.error("Choose a backup or a folder of backup parts.")
+        args.backup = [Path(chosen)]
         if not args.verify_only and args.output is None:
             args.output = Path(input("New folder for recovered originals: ").strip().strip('"'))
     if not args.verify_only and args.output is None:
         parser.error("Choose --output NEW_FOLDER or --verify-only.")
-    secret = getpass.getpass("Recovery key (or original 0.1 password): ")
+    secret = getpass.getpass("Recovery key, backup file password or original 0.1 password: ")
     try:
-        result = recover(args.backup, secret, None if args.verify_only else args.output, args.include_deleted, args.salvage)
+        source = args.backup[0] if len(args.backup) == 1 else args.backup
+        result = recover(source, secret, None if args.verify_only else args.output, args.include_deleted, args.salvage)
     except Exception as error:
         print("Recovery failed. Wrong secret, damaged backup, unsupported file, or storage error.")
         print(f"Details: {type(error).__name__}: {error}")

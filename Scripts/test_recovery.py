@@ -233,6 +233,115 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(len(list(output.iterdir())), 1)
 
 
+class SplitRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name)
+        self.output = self.base / "recovered"
+        self.folder = self.base / "parts"
+        self.archive = (FIXTURES / "v3.c84backup").read_bytes()
+
+    def split(self, payload, folder=None):
+        # Independently wrap a real encrypted Swift archive so tests can
+        # change one transport field at a time without changing its contents.
+        folder = folder or self.folder
+        folder.mkdir()
+        width = (len(payload) - 5) // 3
+        group = os.urandom(16)
+        result = []
+        for number, offset in enumerate(range(0, len(payload), width), 1):
+            data = payload[offset:offset + width]
+            header = struct.pack(">8s16sQQQQQ32s", b"C84PART1", group, number, 4, len(payload),
+                                 width, len(data), hashlib.sha256(data).digest())
+            path = folder / f"renamed-{5 - number}"
+            path.write_bytes(header + hashlib.sha256(header).digest() + data)
+            result.append(path)
+        return result
+
+    def test_swift_writer_with_recovery_key_and_file_password(self):
+        if not (FIXTURES / "v3-parts").exists():
+            self.skipTest("Regenerate Calc84RecoveryFixtureTests to exercise Swift split output.")
+        for folder, password in (("v3-parts", SECRET), ("v3-password-parts", "Synthetic file password")):
+            with self.subTest(folder=folder):
+                result = recover(FIXTURES / folder, password)
+                self.assertTrue(result["complete"])
+                self.assertEqual(result["authenticatedRecords"], 3)
+                self.assertEqual(result["metadataCopies"], ["front", "footer"])
+
+    def test_unsorted_paths_and_explicit_directory_use_original_v3_recovery(self):
+        parts = self.split(self.archive)
+        before = [p.read_bytes() for p in parts]
+        console = io.StringIO()
+        with mock.patch("sys.argv", ["recover.py", *map(str, reversed(parts)), "--verify-only"]), \
+             mock.patch("recover.getpass.getpass", return_value=SECRET), redirect_stdout(console):
+            self.assertEqual(main(), 0)
+        self.assertEqual(json.loads(console.getvalue())["authenticatedRecords"], 3)
+        self.assertEqual(list(self.base.iterdir()), [self.folder])
+        result = recover(self.folder, SECRET, self.output)
+        self.assertTrue(result["complete"])
+        entries = json.loads((self.output / "metadata.json").read_text(encoding="utf-8"))
+        item = next(x for x in entries if x["name"].endswith("AUX.jpg"))
+        self.assertEqual((self.output / item["exportedFilename"]).read_bytes(), b"portable original bytes")
+        with self.assertRaises(ValueError):
+            recover(parts, SECRET, self.output)
+        self.assertEqual([p.read_bytes() for p in parts], before)
+
+    def test_incomplete_duplicate_mixed_and_nonpart_selections_are_refused(self):
+        parts = self.split(self.archive)
+        other = self.split(self.archive, self.base / "other")
+        for selection in ([], parts[-1], parts[:-1], parts + [parts[0]], parts[:2] + other[2:],
+                          parts + [FIXTURES / "v3.c84backup"]):
+            with self.assertRaises(ValueError):
+                recover(selection, SECRET, self.output, salvage=True)
+            self.assertFalse(self.output.exists())
+
+    def test_links_are_never_used_as_parts(self):
+        parts = self.split(self.archive)
+        link = self.base / "link"
+        folder_link = self.base / "folder-link"
+        try:
+            link.symlink_to(parts[0])
+            folder_link.symlink_to(self.folder, target_is_directory=True)
+        except OSError:
+            self.skipTest("This filesystem does not permit creating test symlinks.")
+        for selection in ([link, *parts[1:]], link, folder_link):
+            with self.assertRaises(ValueError):
+                recover(selection, SECRET, self.output)
+        self.assertFalse(self.output.exists())
+
+    def test_invalid_transport_sizes_and_checksums_never_reach_extraction(self):
+        parts = self.split(self.archive)
+        original = parts[1].read_bytes()
+        cases = [original[:127], original[:-1], original + b"x"]
+        for offset, number in ((24, 0), (32, 551), (40, 1024**4 + 1), (48, 0), (56, 2**64 - 1)):
+            changed = bytearray(original)
+            struct.pack_into(">Q", changed, offset, number)
+            changed[96:128] = hashlib.sha256(changed[:96]).digest()
+            cases.append(changed)
+        for offset in (96, 130):
+            changed = bytearray(original)
+            changed[offset] ^= 1
+            cases.append(changed)
+        with mock.patch("recover.recover_v3", side_effect=AssertionError("Unchecked transport")), \
+             mock.patch.object(tempfile, "tempdir", str(self.base)):
+            for damaged in cases:
+                parts[1].write_bytes(damaged)
+                with self.assertRaises(ValueError):
+                    recover(parts, SECRET, self.output, salvage=True)
+                self.assertEqual(list(self.base.iterdir()), [self.folder])
+
+    def test_valid_part_checksums_cannot_authorize_a_damaged_archive(self):
+        damaged = bytearray(self.archive)
+        body = 16 + struct.unpack_from(">Q", damaged, 8)[0]
+        damaged[body] ^= 1
+        parts = self.split(damaged)
+        with mock.patch.object(tempfile, "tempdir", str(self.base)):
+            with self.assertRaisesRegex(ValueError, "Resource .* damaged"):
+                recover(parts, SECRET, self.output)
+        self.assertEqual(list(self.base.iterdir()), [self.folder])
+
+
 class RedundantRecoveryTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

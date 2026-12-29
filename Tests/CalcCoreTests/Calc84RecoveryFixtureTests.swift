@@ -58,6 +58,16 @@ final class Calc84RecoveryFixtureTests: XCTestCase {
         let destination = URL(fileURLWithPath: path)
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: archive, to: destination.appendingPathComponent("v3.c84backup"))
+        // Split the footer marker across the last two files. The desktop
+        // verifier consumes this set independently of the Swift reader.
+        let parts = destination.appendingPathComponent("v3-parts", isDirectory: true)
+        try FileManager.default.createDirectory(at: parts, withIntermediateDirectories: false)
+        _ = try BackupPartSet.split(archive, into: parts, partBytes: (Int64(bytes.count) - 5) / 3)
+        let protected = folder.appendingPathComponent("file-password.calc84backup")
+        try source.backupExport(password: "Synthetic file password").write(to: protected)
+        let protectedParts = destination.appendingPathComponent("v3-password-parts", isDirectory: true)
+        try FileManager.default.createDirectory(at: protectedParts, withIntermediateDirectories: false)
+        _ = try BackupPartSet.split(protected, into: protectedParts, partBytes: 256_009)
         try source.update(id: photo.id, favorite: true)
         // A second independently authenticated catalog enables disagreement tests.
         try source.exportBackup(to: destination.appendingPathComponent("v3-other.c84backup"))
