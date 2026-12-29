@@ -42,6 +42,7 @@ public enum Calc84BackupArchive {
         public let metadataRecovered: Bool
         public let snapshotID: UUID
         fileprivate let archiveSize: UInt64
+        fileprivate let locations: [UUID: (index: Int, offset: UInt64)]
     }
     private struct Envelope: Codable {
         let version: Int
@@ -62,6 +63,20 @@ public enum Calc84BackupArchive {
         var bodyStart: UInt64 { UInt64(16 + raw.count) }
         var bodyEnd: UInt64 { bodyStart + catalog.records.reduce(UInt64(0)) { $0 + UInt64($1.bytes) } }
         var expectedSize: UInt64 { bodyEnd + UInt64(raw.count + 16) }
+
+        func opened(archiveSize: UInt64, metadataRecovered: Bool) -> Opened {
+            // Authentication has validated unique IDs and bounded lengths. Index
+            // the chosen catalog once, keeping its on-disk ordering unchanged.
+            var locations = [UUID: (index: Int, offset: UInt64)](minimumCapacity: catalog.records.count)
+            var offset = bodyStart
+            for (index, record) in catalog.records.enumerated() {
+                locations[record.id] = (index, offset)
+                offset += UInt64(record.bytes)
+            }
+            return Opened(header: envelope.vaultHeader, index: catalog.index, records: catalog.records,
+                          key: key, bodyStart: bodyStart, metadataRecovered: metadataRecovered,
+                          snapshotID: envelope.snapshotID, archiveSize: archiveSize, locations: locations)
+        }
     }
 
     public static func prepare(header: Data, index: Data, resources: [UUID: URL], orderedIDs: [UUID], key: SymmetricKey,
@@ -154,9 +169,7 @@ public enum Calc84BackupArchive {
     /// No payload is read here; each resource still needs digest and AEAD checks.
     public static func authenticateEnvelope(_ raw: Data, unlock: (Data) throws -> SymmetricKey) throws -> Opened {
         let value = try authenticate(raw, unlock: unlock)
-        return Opened(header: value.envelope.vaultHeader, index: value.catalog.index, records: value.catalog.records,
-                      key: value.key, bodyStart: value.bodyStart, metadataRecovered: false,
-                      snapshotID: value.envelope.snapshotID, archiveSize: value.expectedSize)
+        return value.opened(archiveSize: value.expectedSize, metadataRecovered: false)
     }
 
     public static func read(_ url: URL, allowIncompletePayload: Bool = false, unlock: (Data) throws -> SymmetricKey) throws -> Opened {
@@ -205,9 +218,7 @@ public enum Calc84BackupArchive {
         if let back {
             guard back.bodyEnd == footerOffset, back.expectedSize == size else { throw VaultError.invalidBackup }
         }
-        return Opened(header: chosen.envelope.vaultHeader, index: chosen.catalog.index, records: chosen.catalog.records,
-                      key: chosen.key, bodyStart: chosen.bodyStart, metadataRecovered: front == nil || back == nil,
-                      snapshotID: chosen.envelope.snapshotID, archiveSize: size)
+        return chosen.opened(archiveSize: size, metadataRecovered: front == nil || back == nil)
     }
 
     /// Copy ciphertext into an owned staging file. A failed digest or cancellation
@@ -216,11 +227,11 @@ public enum Calc84BackupArchive {
     public static func copyResource(from source: URL, opened: Opened, record: Record, to destination: URL) throws {
         try Task.checkCancellation()
         guard try fileSize(source) == opened.archiveSize,
-              let index = opened.records.firstIndex(of: record) else { throw VaultError.invalidBackup }
-        let offset = opened.bodyStart + opened.records.prefix(index).reduce(UInt64(0)) { $0 + UInt64($1.bytes) }
+              let location = opened.locations[record.id],
+              opened.records[location.index] == record else { throw VaultError.invalidBackup }
         let input = try FileHandle(forReadingFrom: source)
         defer { try? input.close() }
-        try input.seek(toOffset: offset)
+        try input.seek(toOffset: location.offset)
         let output = try createExclusive(destination)
         var finished = false
         defer { try? output.close(); if !finished { try? FileManager.default.removeItem(at: destination) } }

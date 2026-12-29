@@ -75,6 +75,44 @@ final class VaultBackupExportTests: XCTestCase {
         try assertNoSnapshots()
     }
 
+    func testRecoveryKeyExportRejectsSameLengthSnapshotChangeAfterAuthentication() throws {
+        let repository = try source(), item = try XCTUnwrap(repository.items.first)
+        let original = try repository.contents(of: item.id)
+        let destination = root.appendingPathComponent("changed.calc84backup")
+        let directory = destination.deletingLastPathComponent()
+        let resourceName = item.id.uuidString
+        let authority = try repository.backupExport()
+        XCTAssertThrowsError(try authority.write(to: destination) { value in
+            guard value.stage == .preparingArchive, value.completed == 0 else { return }
+            do {
+                let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                let stage = try XCTUnwrap(files.first { $0.lastPathComponent.hasPrefix("snapshot-") })
+                let staged = stage.appendingPathComponent(resourceName)
+                var data = try Data(contentsOf: staged)
+                data[data.count / 2] ^= 1
+                try data.write(to: staged)
+            } catch { XCTFail("Could not modify the staged fixture: \(error)") }
+        }) { XCTAssertEqual($0 as? VaultError, .wrongPasswordOrDamaged) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        XCTAssertEqual(try repository.contents(of: item.id), original)
+        try assertNoSnapshots()
+    }
+
+    func testRecoveryKeyExportRestoresManifestAndExactBytesAcrossChunkSizes() throws {
+        let repository = try source()
+        _ = try repository.add(data: Data(), name: "empty.bin", contentType: "public.data")
+        _ = try repository.add(data: Data(repeating: 53, count: 17), name: "short.bin", contentType: "public.data")
+        let destination = root.appendingPathComponent("several.calc84backup")
+        try repository.backupExport().write(to: destination)
+        let restored = VaultRepository(root: root.appendingPathComponent("restored"))
+        try restored.restore(from: destination, password: password)
+        XCTAssertEqual(restored.items, repository.items)
+        for item in repository.items {
+            XCTAssertEqual(try restored.contents(of: item.id), try repository.contents(of: item.id))
+        }
+        try assertNoSnapshots()
+    }
+
     func testExistingDestinationIsNeverOverwrittenOrDeleted() throws {
         let repository = try source()
         let destination = root.appendingPathComponent("existing.calc84backup")

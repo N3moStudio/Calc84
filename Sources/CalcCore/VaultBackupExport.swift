@@ -58,6 +58,7 @@ public struct VaultBackupExport: Sendable {
         }
         var copied: Int64 = 0
         var snapshot: [UUID: URL] = [:]
+        var records: [Calc84BackupArchive.Record] = []
         progress(.init(stage: .copyingSnapshot, completed: 0, total: total))
         for item in items {
             try Task.checkCancellation()
@@ -65,13 +66,16 @@ public struct VaultBackupExport: Sendable {
             let target = stage.appendingPathComponent(item.id.uuidString)
             if passwordWrapper != nil {
                 try reencrypt(item, source: source, to: target, fileHeader: archive.header, fileKey: archive.key)
+                copied += Int64(try target.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
+                progress(.init(stage: .copyingSnapshot, completed: copied, total: total))
             } else {
-                try Self.copyCiphertext(source, to: target) { count in
+                let record = try Self.copyCiphertext(source, id: item.id, to: target) { count in
                     progress(.init(stage: .copyingSnapshot, completed: copied + count, total: total))
                 }
+                copied += Int64(record.bytes)
+                guard copied <= Int64(VaultLimits.backupBytes) else { throw VaultError.limit }
+                records.append(record)
             }
-            copied += Int64(try target.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
-            if passwordWrapper != nil { progress(.init(stage: .copyingSnapshot, completed: copied, total: total)) }
             snapshot[item.id] = target
         }
         for (offset, item) in items.enumerated() {
@@ -79,8 +83,28 @@ public struct VaultBackupExport: Sendable {
             try VaultRepository.authenticateResource(item, at: snapshot[item.id]!, key: archive.key, header: archive.header)
             progress(.init(stage: .checkingItems, completed: Int64(offset + 1), total: Int64(items.count)))
         }
-        let prepared = try Calc84BackupArchive.prepare(header: JSONEncoder().encode(archive.header), index: archive.index,
-            resources: snapshot, orderedIDs: items.map(\.id), key: archive.key, progress: progress)
+        let headerBytes = try JSONEncoder().encode(archive.header)
+        let prepared: Calc84BackupArchive.Prepared
+        if passwordWrapper != nil {
+            prepared = try Calc84BackupArchive.prepare(header: headerBytes, index: archive.index,
+                resources: snapshot, orderedIDs: items.map(\.id), key: archive.key, progress: progress)
+        } else {
+            // Reuse the copy-time digests only after authenticating every staged
+            // resource. The archive writer independently hashes each one again.
+            try Task.checkCancellation()
+            let count = Int64(records.count)
+            progress(.init(stage: .preparingArchive, completed: 0, total: count))
+            for (offset, record) in records.enumerated() {
+                try Task.checkCancellation()
+                guard let url = snapshot[record.id] else { throw VaultError.missing }
+                let file = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+                guard file.isRegularFile == true, file.isSymbolicLink != true,
+                      file.fileSize == record.bytes else { throw VaultError.invalidBackup }
+                progress(.init(stage: .preparingArchive, completed: Int64(offset + 1), total: count))
+            }
+            prepared = try Calc84BackupArchive.prepare(header: headerBytes, index: archive.index,
+                records: records, key: archive.key)
+        }
         try Calc84BackupArchive.write(prepared, sources: snapshot, to: destination, progress: progress)
     }
 
@@ -101,12 +125,15 @@ public struct VaultBackupExport: Sendable {
         }
     }
 
-    private static func copyCiphertext(_ source: URL, to destination: URL, progress: (Int64) -> Void) throws {
+    private static func copyCiphertext(_ source: URL, id: UUID, to destination: URL,
+                                       progress: (Int64) -> Void) throws -> Calc84BackupArchive.Record {
         let input = try FileHandle(forReadingFrom: source)
         defer { try? input.close() }
         let output = try Calc84BackupArchive.createExclusive(destination)
         defer { try? output.close() }
+        let limit = Int64(min(VaultLimits.backupBytes, VaultStream.encryptedSize(VaultLimits.fileBytes)))
         var copied: Int64 = 0
+        var hash = SHA256()
         var ended = false
         var lastReport = ProcessInfo.processInfo.systemUptime
         while !ended {
@@ -114,13 +141,16 @@ public struct VaultBackupExport: Sendable {
             try VaultStream.withChunkPool {
                 guard let chunk = try input.read(upToCount: VaultLimits.chunkBytes), !chunk.isEmpty else { ended = true; return }
                 copied += Int64(chunk.count)
-                guard copied <= Int64(VaultLimits.backupBytes) else { throw VaultError.limit }
+                guard copied <= limit else { throw VaultError.limit }
+                hash.update(data: chunk)
                 try output.write(contentsOf: chunk)
             }
             let now = ProcessInfo.processInfo.systemUptime
             if ended || now - lastReport >= 0.1 { progress(copied); lastReport = now }
         }
         try Task.checkCancellation()
+        guard copied >= 28 else { throw VaultError.limit }
         try output.synchronize()
+        return .init(id: id, bytes: Int(copied), sha256: hash.finalize().map { String(format: "%02x", $0) }.joined())
     }
 }

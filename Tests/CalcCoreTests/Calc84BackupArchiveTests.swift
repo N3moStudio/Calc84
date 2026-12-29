@@ -21,8 +21,8 @@ final class Calc84BackupArchiveTests: XCTestCase {
         let url: URL
         let index: Data
     }
-    private func fixture() throws -> Fixture {
-        let ids = [UUID(), UUID()]
+    private func fixture(resourceCount: Int = 2) throws -> Fixture {
+        let ids = (0..<resourceCount).map { _ in UUID() }
         var sources: [UUID: URL] = [:]
         for (offset, id) in ids.enumerated() {
             let url = root.appendingPathComponent(id.uuidString + ".enc")
@@ -59,6 +59,46 @@ final class Calc84BackupArchiveTests: XCTestCase {
             XCTAssertFalse(try VaultCrypto.open(Data(contentsOf: copy), key: opened.key, context: record.id.uuidString).isEmpty)
         }
         XCTAssertFalse(String(decoding: fixture.prepared.envelope, as: UTF8.self).contains("encrypted index fixture"))
+    }
+    func testResourceLookupSupportsOutOfOrderAndRepeatedReads() throws {
+        let fixture = try fixture(resourceCount: 4)
+        let envelope = try Calc84BackupArchive.authenticateEnvelope(fixture.prepared.envelope) { _ in self.key }
+        for opened in [try read(fixture.url), envelope] {
+            for index in [3, 0, 2, 1, 3] {
+                let record = fixture.prepared.records[index]
+                let destination = root.appendingPathComponent(UUID().uuidString)
+                try Calc84BackupArchive.copyResource(from: fixture.url, opened: opened, record: record, to: destination)
+                let source = try XCTUnwrap(fixture.sources[record.id])
+                XCTAssertEqual(try Data(contentsOf: destination), try Data(contentsOf: source))
+            }
+        }
+    }
+    func testResourceLookupRequiresExactCatalogRecordBeforeCopying() throws {
+        let fixture = try fixture(), opened = try read(fixture.url)
+        let record = opened.records[1]
+        let mismatches: [Calc84BackupArchive.Record] = [
+            .init(id: UUID(), bytes: record.bytes, sha256: record.sha256),
+            .init(id: record.id, bytes: record.bytes - 1, sha256: record.sha256),
+            .init(id: record.id, bytes: record.bytes, sha256: opened.records[0].sha256)
+        ]
+        for mismatch in mismatches {
+            let destination = root.appendingPathComponent(UUID().uuidString)
+            XCTAssertThrowsError(try Calc84BackupArchive.copyResource(from: fixture.url, opened: opened,
+                                                                       record: mismatch, to: destination)) {
+                XCTAssertEqual($0 as? VaultError, .invalidBackup)
+            }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        }
+    }
+    func testResourceLookupRechecksArchiveSizeAfterOpening() throws {
+        let fixture = try fixture(), opened = try read(fixture.url)
+        let resized = try changed(fixture) { $0.append(0) }
+        let destination = root.appendingPathComponent("unexpected-copy")
+        XCTAssertThrowsError(try Calc84BackupArchive.copyResource(from: resized, opened: opened,
+                                                                   record: opened.records[0], to: destination)) {
+            XCTAssertEqual($0 as? VaultError, .invalidBackup)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
     }
     func testEmptyArchiveAndPreverifiedRecordPreparationRemainReadable() throws {
         let index = try VaultCrypto.seal(Data("empty index".utf8), key: key, context: "index")

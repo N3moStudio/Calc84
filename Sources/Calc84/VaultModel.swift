@@ -894,26 +894,35 @@ final class VaultModel: ObservableObject {
         status = title
     }
 
+    // Publish one consistent activity value per event instead of separately
+    // invalidating every observer for the counter, title and background hint.
+    private func publishProgress(_ value: BackupProgress, token: UUID, generation ticket: UUID,
+                                 hint: String? = nil) {
+        guard generation == ticket, var activity = backupActivity, activity.id == token,
+              activity.running, activity.acceptsProgress, !activity.cancelling else { return }
+        if let previous = activity.progress {
+            guard value.stage.rawValue > previous.stage.rawValue ||
+                (value.stage == previous.stage && value.completed >= previous.completed) else { return }
+            if previous == value && (hint == nil || hint == activity.continuationHint) { return }
+        }
+        activity.progress = value
+        if let hint { activity.continuationHint = hint }
+        switch value.stage {
+        case .copyingSnapshot: activity.title = "Copying encrypted snapshot"
+        case .checkingItems: activity.title = "Checking items"
+        case .preparingArchive: activity.title = "Preparing backup"
+        case .writingArchive: activity.title = "Creating backup"
+        case .checkingArchive: activity.title = "Checking backup"
+        case .savingCopy: activity.title = "Saving encrypted copy"
+        case .checkingSavedCopy: activity.title = "Checking saved copy"
+        }
+        backupActivity = activity
+    }
+
     private func backupProgressHandler(_ token: UUID, generation ticket: UUID) -> @Sendable (BackupProgress) -> Void {
         { [weak self] value in
             Task { @MainActor in
-                guard let self, self.generation == ticket,
-                      self.backupActivity?.id == token, self.backupActivity?.running == true,
-                      self.backupActivity?.acceptsProgress == true, self.backupActivity?.cancelling == false else { return }
-                if let previous = self.backupActivity?.progress {
-                    guard value.stage.rawValue > previous.stage.rawValue ||
-                        (value.stage == previous.stage && value.completed >= previous.completed) else { return }
-                }
-                self.backupActivity?.progress = value
-                switch value.stage {
-                case .copyingSnapshot: self.backupActivity?.title = "Copying encrypted snapshot"
-                case .checkingItems: self.backupActivity?.title = "Checking items"
-                case .preparingArchive: self.backupActivity?.title = "Preparing backup"
-                case .writingArchive: self.backupActivity?.title = "Creating backup"
-                case .checkingArchive: self.backupActivity?.title = "Checking backup"
-                case .savingCopy: self.backupActivity?.title = "Saving encrypted copy"
-                case .checkingSavedCopy: self.backupActivity?.title = "Checking saved copy"
-                }
+                self?.publishProgress(value, token: token, generation: ticket)
             }
         }
     }
@@ -1029,17 +1038,18 @@ final class VaultModel: ObservableObject {
     }
 
     private func manualProgress(_ run: ManualBackupRun) -> @Sendable (BackupProgress) -> Void {
-        let display = backupProgressHandler(run.token, generation: generation)
+        let ticket = generation
         return { [weak self, weak run] value in
-            display(value)
             Task { @MainActor in
                 guard let self, let run, self.manualRun === run, !run.cancelled else { return }
+                // The system task can outlive a lock. Only the originating
+                // unlocked session may receive any presentation updates.
                 run.runtime.report(value)
-                if self.unlocked, self.backupActivity?.id == run.token {
-                    self.backupActivity?.continuationHint = run.runtime.canContinue
-                        ? "You can switch apps. The library will lock; iOS may stop the task."
-                        : "Keep Calc84 open to finish this task."
-                }
+                guard self.unlocked else { return }
+                let hint = run.runtime.canContinue
+                    ? "You can switch apps. The library will lock; iOS may stop the task."
+                    : "Keep Calc84 open to finish this task."
+                self.publishProgress(value, token: run.token, generation: ticket, hint: hint)
             }
         }
     }
