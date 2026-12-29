@@ -39,6 +39,7 @@ final class PasswordBackupModelTests: XCTestCase {
         defaults.set(Date.distantFuture.timeIntervalSince1970, forKey: "lastEncryptedExport")
         defaults.set(digest.map { String(format: "%02x", $0) }.joined(), forKey: "lastBackupDigest")
         defaults.set(copy.sourceRevision, forKey: "lastBackupRevision")
+        defaults.set(try copy.filesReceipt().encryptedMembers, forKey: "lastBackupMembers")
         let current = await vault.savedCopyIsStale(libraryID: id, items: first, defaults: defaults)
         XCTAssertFalse(current)
         // The engine wrote the new document. No view-model callback ran.
@@ -49,6 +50,8 @@ final class PasswordBackupModelTests: XCTestCase {
         let reopened = VaultModel(engine: clean)
         let stale = await reopened.savedCopyIsStale(libraryID: id, items: restored, defaults: defaults)
         XCTAssertTrue(stale)
+        let covered = await reopened.savedFilesMembers(libraryID: id, defaults: defaults)
+        XCTAssertEqual(covered, Set(first.map(\.id)))
         defaults.set(Data([0]), forKey: "lastBackupRevision")
         let damaged = await reopened.savedCopyIsStale(libraryID: id, items: restored, defaults: defaults)
         XCTAssertTrue(damaged)

@@ -130,6 +130,25 @@ final class LibraryEfficiencyTests: XCTestCase {
         XCTAssertFalse(reminder(items: items, protectedIDs: [old.id, first.id, second.id]))
     }
 
+    func testFilesMembershipHandlesOlderImportsAndClockChangesWithoutNaggingForMetadataEdits() {
+        let saved = now.addingTimeInterval(-8 * 86400)
+        let existing = item(added: saved.addingTimeInterval(50))
+        let newlyImported = item(added: saved.addingTimeInterval(-500))
+        func due(_ items: [VaultItem], protected: Set<UUID> = [], date: Date? = nil) -> Bool {
+            LibraryEfficiency.needsReminder(enabled: true, unlocked: true, items: items,
+                changed: true, now: now, lastBackup: date ?? saved, snoozedUntil: nil,
+                savedIDs: [existing.id], protectedIDs: protected)
+        }
+        XCTAssertFalse(due([existing]))
+        XCTAssertTrue(due([existing, newlyImported]))
+        XCTAssertFalse(due([existing, newlyImported], protected: [newlyImported.id]))
+        XCTAssertFalse(due([existing, newlyImported], date: now))
+        XCTAssertFalse(due([existing, newlyImported], date: now.addingTimeInterval(3600)))
+        var removed = newlyImported
+        removed.deletedAt = now
+        XCTAssertFalse(due([existing, removed]))
+    }
+
     func testWeeklyThresholdIncludesExactlySevenDays() {
         let week: TimeInterval = 7 * 24 * 60 * 60
         XCTAssertFalse(reminder(lastBackup: now.addingTimeInterval(-week + 1)))

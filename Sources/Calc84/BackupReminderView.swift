@@ -22,6 +22,7 @@ struct BackupReminderView: View {
         return LibraryEfficiency.needsReminder(enabled: enabled, unlocked: vault.unlocked, items: vault.items,
             changed: changed, now: Date(), lastBackup: matchingCopy ? Date(timeIntervalSince1970: saved) : nil,
             snoozedUntil: snoozed > 0 ? Date(timeIntervalSince1970: snoozed) : nil,
+            savedIDs: matchingCopy ? vault.lastFilesMembers : nil,
             protectedIDs: cloud.backupConnections.isEmpty ? [] : cloud.backupHealth(for: vault).protectedIDs)
     }
 

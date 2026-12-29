@@ -104,6 +104,7 @@ final class VaultModel: ObservableObject {
     // only the expected digest for an explicit check during this session.
     // This never marks a destination as saved or replaces provider evidence.
     private var lastFilesExportDigest: String?
+    private(set) var lastFilesMembers: Set<UUID>?
     private var manualBackupTask: Task<Void, Never>?
     private var manualRun: ManualBackupRun?
     private var retainedBackup: OwnedBackupArchive?
@@ -246,6 +247,9 @@ final class VaultModel: ObservableObject {
             guard current() else { await engine.lock(); return false }
             let outdated = await savedCopyIsStale(libraryID: id, items: result)
             guard current() else { await engine.lock(); return false }
+            let members = await savedFilesMembers(libraryID: id)
+            guard current() else { await engine.lock(); return false }
+            lastFilesMembers = members
             authenticatedLibrary = libraryIdentifier
             showPhotoProgress(pending.batch, issue: pending.issue)
             cloudPreferences = preferences; items = result; cloud.setLibrary(libraryIdentifier)
@@ -343,7 +347,7 @@ final class VaultModel: ObservableObject {
             try await engine.finishReplacement(plan, saved: saved)
             let digest = plan.digest.map { String(format: "%02x", $0) }.joined()
             cloud.resetReceipts()
-            recordBackup(saved, digest: digest, libraryID: plan.libraryID, revision: plan.sourceRevision)
+            recordBackup(saved, digest: digest, libraryID: plan.libraryID, receipt: plan.filesReceipt)
             recordRecoveryEvidence(source: "Files", snapshotID: digest, items: archivedCount)
             if ticket == generation, unlocked { scheduleAutomaticBackup() }
             return saved
@@ -398,7 +402,8 @@ final class VaultModel: ObservableObject {
         photoPickerRequest = nil; failedPhotos = [:]; failedFiles = []
         photoProgress = nil; photoReselectionRequired = false; photoImportIssue = nil
         cloud.lock(); cloud.setLibrary(nil); textSearch.lock(); cloudPreferences = .init(); albumPreferences = [:]; albumDirectory = .init()
-        generation = UUID(); unlocked = false; items = []; status = ""; message = nil; photoImportReview = nil
+        generation = UUID(); unlocked = false; items = []; lastFilesMembers = nil
+        status = ""; message = nil; photoImportReview = nil
         if let pendingBackup { finishBackupExport(pendingBackup, destination: nil) }
         lockTask = Task { await engine.lock(); exists = await engine.exists() }
     }
@@ -417,7 +422,8 @@ final class VaultModel: ObservableObject {
             TemporaryFiles.clean()
             cloud.resetReceipts()
             BackupFolder.forget() // Disconnect only; never remove an external copy.
-            for key in ["lastBackupDigest", "lastBackupLibraryID", "lastBackupRevision", "lastBackupFilename", "lastBackupFolder",
+            for key in ["lastBackupDigest", "lastBackupLibraryID", "lastBackupRevision", "lastBackupMembers",
+                        "lastBackupFilename", "lastBackupFolder",
                         "lastEncryptedExport", "backupReminderSnoozedUntil", "libraryNeedsBackup", RecoveryEvidenceStore.key] {
                 UserDefaults.standard.removeObject(forKey: key)
             }
@@ -1408,7 +1414,7 @@ final class VaultModel: ObservableObject {
             defer { try? FileManager.default.removeItem(at: source) }
             backupActivity = BackupActivity(id: operationToken, title: "Checking items", cancellable: true)
             try StoragePreflight.require(bytes: items.reduce(Int64(0)) { $0 + Int64($1.byteCount) } * 2)
-            let revision = try await engine.exportWithRevision(to: source,
+            let receipt = try await engine.exportWithReceipt(to: source,
                 progress: backupProgressHandler(operationToken, generation: ticket))
             try Task.checkCancellation()
             guard ticket == generation, unlocked else { return }
@@ -1420,7 +1426,7 @@ final class VaultModel: ObservableObject {
             try Task.checkCancellation()
             guard ticket == generation else { return }
             recordBackup(saved.url, digest: saved.digest.map { String(format: "%02x", $0) }.joined(),
-                         libraryID: libraryID, revision: revision)
+                         libraryID: libraryID, receipt: receipt)
             let title = saved.cleanupDeferred
                 ? "Backup saved. Some older automatic copies were kept because cleanup could not finish."
                 : "Backup saved. Check Files for cloud upload status."
@@ -1454,13 +1460,24 @@ final class VaultModel: ObservableObject {
         return expected != actual
     }
 
-    private func recordBackup(_ destination: URL, digest: String, libraryID: UUID, revision: Data) {
+    func savedFilesMembers(libraryID: UUID, defaults: UserDefaults = .standard) async -> Set<UUID>? {
+        guard defaults.string(forKey: "lastBackupLibraryID") == libraryID.uuidString,
+              let revision = defaults.data(forKey: "lastBackupRevision"),
+              let data = defaults.data(forKey: "lastBackupMembers") else { return nil }
+        return try? await engine.filesBackupMembers(data, revision: revision)
+    }
+
+    private func recordBackup(_ destination: URL, digest: String, libraryID: UUID, receipt: FilesBackupReceipt) {
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "lastEncryptedExport")
         UserDefaults.standard.set(destination.lastPathComponent, forKey: "lastBackupFilename")
         UserDefaults.standard.set(destination.deletingLastPathComponent().lastPathComponent, forKey: "lastBackupFolder")
         UserDefaults.standard.set(digest, forKey: "lastBackupDigest")
         UserDefaults.standard.set(libraryID.uuidString, forKey: "lastBackupLibraryID")
-        UserDefaults.standard.set(revision, forKey: "lastBackupRevision")
+        UserDefaults.standard.set(receipt.encryptedMembers, forKey: "lastBackupMembers")
+        UserDefaults.standard.set(receipt.revision, forKey: "lastBackupRevision")
+        // The operation owns the library until this save finishes. If it
+        // finished while locked, reload the protected list only after unlock.
+        lastFilesMembers = unlocked ? Set(items.lazy.filter(\.visible).map(\.id)) : nil
         UserDefaults.standard.set(false, forKey: "libraryNeedsBackup")
     }
 
@@ -1621,7 +1638,7 @@ final class VaultModel: ObservableObject {
             try requireCurrent(run)
             // Gate still owns this unchanged library, even if its UI is locked.
             recordBackup(saved.url, digest: saved.digest.map { String(format: "%02x", $0) }.joined(),
-                         libraryID: archive.libraryID, revision: archive.sourceRevision)
+                         libraryID: archive.libraryID, receipt: archive.receipt)
             succeeded = true
             finishBackupActivity(run.token, title: "Backup saved. Check Files for cloud upload status.")
         } catch {
@@ -1702,7 +1719,7 @@ final class VaultModel: ObservableObject {
                 guard let first = destinations.first else { throw VaultError.invalidBackup }
                 let digest = request.digest.map { String(format: "%02x", $0) }.joined()
                 recordBackup(first, digest: digest, libraryID: request.archive.libraryID,
-                             revision: request.archive.sourceRevision)
+                             receipt: request.archive.receipt)
                 succeeded = true
                 if case .parts = outcome {
                     if request.generation == generation && unlocked { lastFilesExportDigest = digest }

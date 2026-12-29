@@ -11,7 +11,7 @@ public enum ReplacementError: LocalizedError, Sendable {
 public struct RecoveryReplacement: Sendable {
     public let libraryID: UUID
     public let digest: Data
-    public let sourceRevision: Data
+    public let filesReceipt: FilesBackupReceipt
     let original: Data
     let indexDigest: Data
     let replacement: Data

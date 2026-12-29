@@ -5,6 +5,34 @@ import CryptoKit
 import Crypto
 #endif
 
+/// The app keeps this local receipt only after the saved archive passes its
+/// readback check. No list of library identifiers is stored in cleartext.
+public struct FilesBackupReceipt: Sendable {
+    public let revision: Data
+    public let encryptedMembers: Data
+
+    init(header: VaultHeader, key: SymmetricKey, revision: Data, items: [VaultItem]) throws {
+        let identifiers = items.compactMap { $0.visible ? $0.id : nil }
+        self.revision = revision
+        encryptedMembers = try VaultCrypto.seal(JSONEncoder().encode(identifiers), key: key,
+            context: Self.context(header, revision))
+    }
+
+    static func members(_ sealed: Data, revision: Data, header: VaultHeader, key: SymmetricKey) throws -> Set<UUID> {
+        guard revision.count == 32, sealed.count <= 64 + VaultLimits.itemCount * 40 else {
+            throw VaultError.invalidBackup
+        }
+        let clear = try VaultCrypto.open(sealed, key: key, context: context(header, revision))
+        let ids = try JSONDecoder().decode([UUID].self, from: clear)
+        guard ids.count <= VaultLimits.itemCount else { throw VaultError.invalidBackup }
+        return Set(ids)
+    }
+
+    private static func context(_ header: VaultHeader, _ revision: Data) -> String {
+        VaultRepository.context(header, "files-members-v1/" + revision.base64EncodedString())
+    }
+}
+
 /// Read-only authority for one explicitly requested export. It has no library
 /// mutation or unlock API. The worker releases this value (including its key)
 /// before offering the completed, encrypted archive to the UI.
@@ -15,6 +43,10 @@ public struct VaultBackupExport: Sendable {
     /// gives the archive its own identity. Contains no names or clear media.
     public var sourceRevision: Data {
         Self.revision(header: header, indexDigest: Data(SHA256.hash(data: index)))
+    }
+
+    public func filesReceipt() throws -> FilesBackupReceipt {
+        try FilesBackupReceipt(header: header, key: key, revision: sourceRevision, items: items)
     }
 
     static func revision(header: VaultHeader, indexDigest: Data) -> Data {

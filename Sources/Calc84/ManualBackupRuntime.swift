@@ -92,11 +92,11 @@ final class OwnedBackupArchive: Sendable {
     // Resume and Files coverage belong to the live library, even when the
     // archive was created with its own identity and password.
     let libraryID: UUID
-    let sourceRevision: Data
+    let receipt: FilesBackupReceipt
     let usesFilePassword: Bool
-    init(directory: URL, url: URL, digest: Data, libraryID: UUID, sourceRevision: Data, usesFilePassword: Bool) {
+    init(directory: URL, url: URL, digest: Data, libraryID: UUID, receipt: FilesBackupReceipt, usesFilePassword: Bool) {
         self.directory = directory; self.url = url; self.digest = digest; self.libraryID = libraryID
-        self.sourceRevision = sourceRevision
+        self.receipt = receipt
         self.usesFilePassword = usesFilePassword
     }
     func discard() { try? FileManager.default.removeItem(at: directory) }
@@ -120,9 +120,10 @@ final class OwnedBackupArchive: Sendable {
                 progress(.init(stage: .checkingArchive, completed: completed, total: total))
             }
             try Task.checkCancellation()
+            let receipt = try authority.filesReceipt()
             succeeded = true
             return OwnedBackupArchive(directory: directory, url: url, digest: digest, libraryID: authority.libraryID,
-                                      sourceRevision: authority.sourceRevision, usesFilePassword: usesFilePassword)
+                                      receipt: receipt, usesFilePassword: usesFilePassword)
         }
         return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
     }

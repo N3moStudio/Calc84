@@ -29,12 +29,23 @@ final class VaultBackupExportTests: XCTestCase {
         XCTAssertEqual(original.count, 32)
         let prepared = try await engine.backupExport(password: "separate file password")
         XCTAssertEqual(prepared.sourceRevision, original)
-        let folderCopy = try await engine.exportWithRevision(to: root.appendingPathComponent("file.c84backup"))
-        XCTAssertEqual(folderCopy, original)
+        let passwordCopy = try prepared.filesReceipt()
+        let folderCopy = try await engine.exportWithReceipt(to: root.appendingPathComponent("file.c84backup"))
+        XCTAssertEqual(folderCopy.revision, original)
+        XCTAssertEqual(passwordCopy.revision, original)
+        for receipt in [passwordCopy, folderCopy] {
+            XCTAssertNil(receipt.encryptedMembers.range(of: Data(first.id.uuidString.utf8)))
+            let ids = try await engine.filesBackupMembers(receipt.encryptedMembers, revision: original)
+            XCTAssertEqual(ids, [first.id])
+        }
         await engine.lock()
         do {
             _ = try await engine.backupRevision()
             XCTFail("A locked library cannot attest to a backup")
+        } catch VaultError.locked {}
+        do {
+            _ = try await engine.filesBackupMembers(folderCopy.encryptedMembers, revision: original)
+            XCTFail("Revealed a member of a locked library")
         } catch VaultError.locked {}
         let next = VaultEngine(root: folder)
         _ = try await next.unlock(password: password)
@@ -46,9 +57,21 @@ final class VaultBackupExportTests: XCTestCase {
         _ = try await next.add(data: Data([3, 4]), name: "next.jpg", contentType: "public.jpeg")
         let current = try await next.backupRevision()
         XCTAssertNotEqual(current, edited)
+        let previousIDs = try await next.filesBackupMembers(passwordCopy.encryptedMembers, revision: original)
+        XCTAssertEqual(previousIDs, [first.id])
+        var damaged = passwordCopy.encryptedMembers
+        damaged[0] ^= 1
+        for (data, revision) in [(passwordCopy.encryptedMembers, current), (damaged, original)] {
+            do {
+                _ = try await next.filesBackupMembers(data, revision: revision)
+                XCTFail("Accepted stale or damaged backup membership")
+            } catch {}
+        }
         XCTAssertEqual(prepared.sourceRevision, original)
         let latest = try await next.backupExport()
         XCTAssertEqual(latest.sourceRevision, current)
+        let currentIDs = try await next.filesBackupMembers(latest.filesReceipt().encryptedMembers, revision: current)
+        XCTAssertEqual(currentIDs.count, 2)
     }
 
     func testCapturedExportFinishesAfterEngineLockAndRestoresExactBytes() async throws {

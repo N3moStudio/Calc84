@@ -165,10 +165,13 @@ public actor VaultEngine {
     public func export(to: URL, progress: @Sendable (BackupProgress) -> Void = { _ in }) throws {
         try repository.exportBackup(to: to, progress: progress)
     }
-    public func exportWithRevision(to url: URL, progress: @Sendable (BackupProgress) -> Void = { _ in }) throws -> Data {
-        try repository.exportWithRevision(to: url, progress: progress)
+    public func exportWithReceipt(to url: URL, progress: @Sendable (BackupProgress) -> Void = { _ in }) throws -> FilesBackupReceipt {
+        try repository.exportWithReceipt(to: url, progress: progress)
     }
     public func backupRevision() throws -> Data { try repository.backupRevision() }
+    public func filesBackupMembers(_ data: Data, revision: Data) throws -> Set<UUID> {
+        try repository.filesBackupMembers(data, revision: revision)
+    }
     public func backupExport(password: String? = nil) throws -> VaultBackupExport {
         try repository.backupExport(password: password)
     }

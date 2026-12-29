@@ -1042,8 +1042,10 @@ public final class VaultRepository {
               test.manifest?.albumPreferences == manifest.albumPreferences,
               test.manifest?.cloudPreferences == manifest.cloudPreferences else { throw VaultError.invalidBackup }
         let indexDigest = Data(SHA256.hash(data: index))
+        let receipt = try FilesBackupReceipt(header: candidate, key: key,
+            revision: VaultBackupExport.revision(header: candidate, indexDigest: indexDigest), items: items)
         return RecoveryReplacement(libraryID: header.id, digest: try BackupCopy.digest(archive),
-            sourceRevision: VaultBackupExport.revision(header: candidate, indexDigest: indexDigest),
+            filesReceipt: receipt,
             original: original, indexDigest: indexDigest, replacement: replacement)
     }
 
@@ -1081,7 +1083,7 @@ public final class VaultRepository {
     }
 
     public func exportBackup(to url: URL, progress: @Sendable (BackupProgress) -> Void = { _ in }) throws {
-        _ = try exportWithRevision(to: url, progress: progress)
+        _ = try exportWithReceipt(to: url, progress: progress)
     }
 
     func backupRevision() throws -> Data {
@@ -1089,7 +1091,12 @@ public final class VaultRepository {
         return try VaultBackupExport.revision(header: header, indexDigest: reviewRevision())
     }
 
-    func exportWithRevision(to url: URL, progress: @Sendable (BackupProgress) -> Void) throws -> Data {
+    func filesBackupMembers(_ data: Data, revision: Data) throws -> Set<UUID> {
+        guard let header, let key, manifest != nil else { throw VaultError.locked }
+        return try FilesBackupReceipt.members(data, revision: revision, header: header, key: key)
+    }
+
+    func exportWithReceipt(to url: URL, progress: @Sendable (BackupProgress) -> Void) throws -> FilesBackupReceipt {
         guard let header, let key, manifest != nil else { throw VaultError.locked }
         let index = try committedIndex()
         var resources: [UUID: URL] = [:]
@@ -1102,8 +1109,11 @@ public final class VaultRepository {
         }
         let prepared = try Calc84BackupArchive.prepare(header: JSONEncoder().encode(header),
             index: index, resources: resources, orderedIDs: items.map(\.id), key: key, progress: progress)
+        let receipt = try FilesBackupReceipt(header: header, key: key,
+            revision: VaultBackupExport.revision(header: header, indexDigest: Data(SHA256.hash(data: index))),
+            items: items)
         try Calc84BackupArchive.write(prepared, sources: resources, to: url, progress: progress)
-        return VaultBackupExport.revision(header: header, indexDigest: Data(SHA256.hash(data: index)))
+        return receipt
     }
 
     /// Capture authenticated metadata and read-only export authority without
