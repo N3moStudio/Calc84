@@ -16,8 +16,8 @@ from review_native import (PHOTO, PHOTO_COLD, PHOTO_STAGE, PHOTO_PARTIAL, PHOTO_
 
 def cold_launch_fixture(data):
     data['runs'].update({'photos-stage': 1, 'photos-partial': 1, 'photos-verify': 1})
-    data['display'] = {'photos-partial': {'photos-partial': [440, 956, 3]}}
-    data['extraScreens']['photos-partial'] = {'review-photos-partial': 'f' * 64}
+    data['display'] = {'photos-partial': {'photos-partial': [440, 956, 3], 'photos-resumed': [440, 956, 3]}}
+    data['extraScreens']['photos-partial'] = {'review-photos-partial': 'f' * 64, 'review-photos-resumed': 'e' * 64}
     data['passed'] = sorted(set(data['passed']) | PHOTO_COLD)
 
 
@@ -111,6 +111,9 @@ class ReviewTests(unittest.TestCase):
             validate_candidate_phase(media, 'media')
             with self.assertRaisesRegex(ValueError, 'partial progress image'):
                 validate_candidate_phase(dict(media, display={}), 'media')
+            media['extraScreens']['photos-partial']['review-photos-resumed'] = 'f' * 64
+            with self.assertRaisesRegex(ValueError, 'partial progress image'):
+                validate_candidate_phase(media, 'media')
 
     def test_icon_catalog_contains_all_exports(self):
         from home_icons import catalog, SOURCES, PRIMARY, ALTERNATES, validate
@@ -415,7 +418,7 @@ class ReviewTests(unittest.TestCase):
         Review.cold_photos(stub)
         self.assertEqual(stub.method_calls, [
             call.xcode('photos-stage', {PHOTO_STAGE}), call.xcode('photos-partial', {PHOTO_PARTIAL}),
-            call.record_extra('photos-partial', 'screenshot', ['photos-partial']),
+            call.record_extra('photos-partial', 'screenshot', ['photos-partial', 'photos-resumed']),
             call.xcode('photos-verify', {PHOTO_VERIFY})])
         # A resumed screen alone cannot pass the test if the byte check fails.
         stub.xcode.side_effect = ['stage', 'screenshot', ValueError('verification failed')]

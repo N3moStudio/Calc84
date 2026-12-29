@@ -105,6 +105,12 @@ extension Calc84UITests {
         stopForPhotoRelaunch()
         openSeededPhotos(expected: 4)
         checkNoPendingPhotos()
+        guard app.state == .runningForeground, !equals.exists || !equals.isHittable,
+              app.buttons["4 Snaps"].exists, coldLaunchPhotos.count == 4,
+              !continuePhotos.exists, !stopPhotos.exists, !imported.exists else {
+            return XCTFail("Unexpected screen after the second cold launch")
+        }
+        try captureCalculator("photos-resumed")
     }
 }
 #endif

@@ -110,6 +110,7 @@ PHOTO_STAGE = APP + '/PhotosColdLaunchTests/testStageRealPhotosForColdLaunch'
 PHOTO_PARTIAL = UI + '/' + UI + '/testPartialPhotoImportSurvivesColdLaunch'
 PHOTO_VERIFY = APP + '/PhotosColdLaunchTests/testVerifyRealPhotosAfterColdLaunch'
 PHOTO_COLD = {PHOTO_STAGE, PHOTO_PARTIAL, PHOTO_VERIFY}
+PHOTO_COLD_SCREENS = ['photos-partial', 'photos-resumed']
 PHOTOS_UI = {f'{UI}/{UI}/{name}' for name in (
     PHOTOS_RECOVERY, 'testPhotosStopInterruptedImportPreservesOriginal', 'testOriginalDeletionDenial')}
 BACKUP_ROUTE_SCREENS = ['overlap-review', 'overlap-organization', 'overlap-complete', 'overlap-library',
@@ -225,7 +226,7 @@ def capture_geometry(log):
     """Keep only approved XCTest window sizes, including the backup journeys."""
     approved = {*DIRECTORY_SCREENS, *FILTER_SCREENS, *LIBRARY_FILTERS, *HIDDEN_SCREENS, *WALK_SCREENS, *PALETTE,
                 *DEVICE_SCREENS, *STUDIO_SCREENS, *BACKUP_ROUTE_SCREENS, *MULTI_SCREENS, 'resume-backup', *PASSWORD_SCREENS,
-                *PHOTOS_RECOVERY_SCREENS, 'photos-partial',
+                *PHOTOS_RECOVERY_SCREENS, *PHOTO_COLD_SCREENS,
                 'emergency', 'collections', 'search', 'scientific', 'scientific-wide',
                 'delete', 'protected', 'permanent', 'lock', 'icons', 'studio-accessibility'}
     display = {}
@@ -517,7 +518,7 @@ class Review:
         elif name == PHOTOS_RECOVERY:
             approved = {'review-' + state for state in PHOTOS_RECOVERY_SCREENS}
         elif name == 'photos-partial':
-            approved = {'review-photos-partial'}
+            approved = {'review-' + state for state in PHOTO_COLD_SCREENS}
         elif name == PASSWORD_ROUTE:
             approved = {'review-' + state for state in PASSWORD_SCREENS}
         elif name == BACKUP_ROUTE:
@@ -756,7 +757,7 @@ class Review:
         require(PHOTO_COLD <= expected(APP) | expected(UI), 'Missing cold launch tests')
         self.xcode('photos-stage', {PHOTO_STAGE})
         result = self.xcode('photos-partial', {PHOTO_PARTIAL})
-        self.record_extra('photos-partial', result, ['photos-partial'])
+        self.record_extra('photos-partial', result, PHOTO_COLD_SCREENS)
         self.xcode('photos-verify', {PHOTO_VERIFY})
 
     def photos(self):
@@ -1309,8 +1310,9 @@ def validate_candidate_phase(data, phase):
     if (single and phase == 'media') or phase == 'photos':
         require(PHOTO_COLD <= set(data['passed']) and all(data['runs'].get(name) == 1 for name in
                 ('photos-stage', 'photos-partial', 'photos-verify')), 'Missing Photos cold launch results')
-        require(set(data['extraScreens'].get('photos-partial', {})) == {'review-photos-partial'} and
-                data.get('display', {}).get('photos-partial', {}).get('photos-partial') == [440, 956, 3],
+        cold = data['extraScreens'].get('photos-partial', {})
+        require(set(cold) == {'review-' + s for s in PHOTO_COLD_SCREENS} and len(set(cold.values())) == 2 and
+                data.get('display', {}).get('photos-partial', {}) == {s: [440, 956, 3] for s in PHOTO_COLD_SCREENS},
                 'Missing Photos partial progress image')
     if (single and phase == 'setup') or phase == 'photos':
         recovery = data['extraScreens'].get('photos-recovery', {})
