@@ -1152,6 +1152,7 @@ public final class VaultRepository {
     private struct ImportPart {
         let repository: VaultRepository
         let selection: Set<UUID>
+        var reviewID: UUID?
         var explicitCopies = false
         var mergeOnly = false
     }
@@ -1174,8 +1175,8 @@ public final class VaultRepository {
                 source.lock()
                 throw VaultError.changed
             }
-            if !ids.isEmpty { additions.append(ImportPart(repository: source, selection: ids, explicitCopies: !skipDuplicates)) }
-            if !merge.isEmpty { merges.append(ImportPart(repository: source, selection: merge, mergeOnly: true)) }
+            if !ids.isEmpty { additions.append(ImportPart(repository: source, selection: ids, reviewID: input.id, explicitCopies: !skipDuplicates)) }
+            if !merge.isEmpty { merges.append(ImportPart(repository: source, selection: merge, reviewID: input.id, mergeOnly: true)) }
         }
         let applied = try importParts(additions + merges, includingDeleted: false, review: review)
         return BackupImportResult(items: applied.items, added: applied.added, skipped: total - applied.added)
@@ -1236,7 +1237,6 @@ public final class VaultRepository {
             var mapping: [UUID: UUID] = [:]
             var claimed = Set<UUID>()
             var exclusions: [CloudProvider: Set<UUID>] = [:]
-            let input = review?.sources.first(where: { $0.root == source.root })
             let origin = ObjectIdentifier(source)
             let orderOffset = orderOffsets[origin] ?? nextOrder
             if parts.count > 1, orderOffsets[origin] == nil {
@@ -1255,9 +1255,14 @@ public final class VaultRepository {
                 for resource in resources {
                     guard claimed.insert(resource.id).inserted else { throw VaultError.invalidBackup }
                 }
-                let signature = try source.importSignature(resources) + (includingDeleted && item.deletedAt != nil ? "|deleted" : "")
-                if let input {
-                    guard expected[ReviewItemID(source: input.id, item: item.id)] == signature else { throw VaultError.changed }
+                let signature: String
+                if let reviewID = part.reviewID {
+                    // Use the reviewed signature to choose a path. Both paths
+                    // verify the actual bytes before accepting that decision.
+                    guard let value = expected[ReviewItemID(source: reviewID, item: item.id)] else { throw VaultError.changed }
+                    signature = value
+                } else {
+                    signature = try source.importSignature(resources) + (includingDeleted && item.deletedAt != nil ? "|deleted" : "")
                 }
                 let group = "\(item.contentType)|\(item.byteCount)|\(item.companionID != nil)"
                 if scanned.insert(group).inserted {
@@ -1275,6 +1280,9 @@ public final class VaultRepository {
                 }
                 if part.mergeOnly && known[signature] == nil { throw VaultError.changed }
                 if !part.explicitCopies, let existing = known[signature] {
+                    // Merges have no destination readback. Recheck this source
+                    // before any memberships or protections can be combined.
+                    if part.reviewID != nil, try source.importSignature(resources) != signature { throw VaultError.changed }
                     mapping[item.id] = existing; skipped += 1
                     if let index = destinationSlots[existing] {
                         let names = LibraryOrganization.names(next.items[index].albumNames + item.albumNames)
@@ -1306,6 +1314,7 @@ public final class VaultRepository {
                 guard next.items.count + resources.count <= VaultLimits.itemCount,
                       totalBytes < VaultLimits.libraryBytes else { throw VaultError.limit }
                 let ids = Dictionary(uniqueKeysWithValues: resources.map { ($0.id, UUID()) })
+                var readback = ImportSignature()
                 for resource in resources {
                     try Task.checkCancellation()
                     let id = ids[resource.id]!
@@ -1315,7 +1324,14 @@ public final class VaultRepository {
                         try VaultStream.reencrypt(source.assetURL(resource.id), to: url, size: resource.byteCount,
                             sourceKey: sourceKey, sourceContext: Self.context(sourceHeader, resource.id.uuidString), key: key, context: context)
                     } else { try VaultStream.encrypt(source.contents(of: resource.id), to: url, key: key, context: context) }
-                    try VaultStream.decrypt(url, to: nil, size: resource.byteCount, key: key, context: context)
+                    // Verify the authenticated destination against the review.
+                    // This also avoids a second full read of each original.
+                    if part.reviewID != nil, resource.isThumbnail != true {
+                        let digest = try VaultStream.digest(url, size: resource.byteCount, key: key, context: context)
+                        readback.append(resource, digest: digest)
+                    } else {
+                        try VaultStream.decrypt(url, to: nil, size: resource.byteCount, key: key, context: context)
+                    }
                     var copy = VaultItem(id: id, name: resource.name, contentType: resource.contentType, byteCount: resource.byteCount, added: resource.added)
                     copy.captured = resource.captured; copy.duration = resource.duration
                     copy.isScreenshot = resource.isScreenshot
@@ -1334,6 +1350,7 @@ public final class VaultRepository {
                     destinationSlots[id] = next.items.endIndex
                     next.items.append(copy)
                 }
+                if part.reviewID != nil, readback.finish() != signature { throw VaultError.changed }
                 mapping[item.id] = ids[item.id]!
                 // Respect exclusions even when the user deliberately adds another copy.
                 restrictions[signature]?.recordExclusions(for: ids[item.id]!, in: &exclusions)
@@ -1398,22 +1415,32 @@ public final class VaultRepository {
         }
         return result
     }
+    private struct ImportSignature {
+        private var hash = SHA256()
+
+        mutating func append(_ item: VaultItem, digest: Data) {
+            hash.update(data: Data("\(item.contentType.utf8.count):\(item.contentType):\(item.byteCount):".utf8))
+            hash.update(data: digest)
+        }
+
+        mutating func finish() -> String { Data(hash.finalize()).base64EncodedString() }
+    }
+
     private func importSignature(_ item: VaultItem) throws -> String {
         try importSignature(importResources(for: item))
     }
     private func importSignature(_ resources: [VaultItem]) throws -> String {
         guard let key, let header else { throw VaultError.locked }
-        var hash = SHA256()
+        var signature = ImportSignature()
         // Thumbnails are derived previews, not original content. Live Photo motion
         // participates so two stills with different motion are never collapsed.
         for resource in resources where resource.isThumbnail != true {
-            hash.update(data: Data("\(resource.contentType.utf8.count):\(resource.contentType):\(resource.byteCount):".utf8))
             let digest = resource.storageVersion == 2
                 ? try VaultStream.digest(assetURL(resource.id), size: resource.byteCount, key: key, context: Self.context(header, resource.id.uuidString))
                 : Data(SHA256.hash(data: try contents(of: resource.id)))
-            hash.update(data: digest)
+            signature.append(resource, digest: digest)
         }
-        return Data(hash.finalize()).base64EncodedString()
+        return signature.finish()
     }
     private func assetURL(_ id: UUID) -> URL { root.appendingPathComponent(id.uuidString + ".enc") }
     static func context(_ header: VaultHeader, _ item: String) -> String { "Calc84/v\(header.version)/\(header.id.uuidString)/\(item)" }
