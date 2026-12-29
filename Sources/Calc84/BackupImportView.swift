@@ -112,6 +112,7 @@ struct BackupImportView: View {
     @StateObject private var batch = BackupBatch()
     @State private var started = false
     @State private var key = ""
+    @FocusState private var keyFocused: Bool
     @State private var openingGroup = false
     @State private var selectedKeyID: UUID?
     @State private var comparison: Task<Void, Never>?
@@ -121,8 +122,24 @@ struct BackupImportView: View {
     @State private var importError: String?
     @State private var resultNotice: String?
     @State private var restoredSummary: String?
+
+    private var canReviewSelection: Bool {
+        guard let backup = input.backup, selectedKeyID == backup.id, !key.isEmpty else { return false }
+        return !shared.working && !input.working && !input.isChoosing && !review.working
+            && review.recoveryReport == nil && !vault.busy
+    }
+
+    private func reviewSelection(recoverIntact: Bool = false) {
+        guard canReviewSelection, let backup = input.backup else { return }
+        keyFocused = false
+        review.prepare(backup, key: key, recoverIntact: recoverIntact)
+        key = ""
+    }
+
     var body: some View {
-        Group {
+        // The cleanup below belongs to the whole route. Group would attach
+        // it to each child, including the form we replace while comparing.
+        ZStack {
             if let result {
                 ContentUnavailableView {
                     Label(restoredSummary == nil ? "Added to Your Library" : "Details Restored",
@@ -195,15 +212,14 @@ struct BackupImportView: View {
                                         prompt: Text("Key or password").foregroundColor(Calc84Palette.color(.muted, theme: theme)))
                                 .accessibilityLabel("Backup key or file password")
                                 .textInputAutocapitalization(.never).autocorrectionDisabled()
+                                .focused($keyFocused).submitLabel(.done)
+                                .onSubmit { keyFocused = false }
                                 .disabled(input.working || review.working || review.recoveryReport != nil || vault.busy)
-                            Button("Review Backup") {
-                                if let backup = input.backup, selectedKeyID == backup.id { review.prepare(backup, key: key); key = "" }
-                            }.buttonStyle(ImportButtonStyle())
-                                .disabled(input.backup == nil || key.isEmpty || shared.working || input.working || review.working || review.recoveryReport != nil || vault.busy)
+                            Button("Review Backup") { reviewSelection() }
+                                .buttonStyle(ImportButtonStyle()).disabled(!canReviewSelection)
                             if review.canRecover {
-                                Button("Recover Intact Files") {
-                                    if let backup = input.backup, selectedKeyID == backup.id { review.prepare(backup, key: key, recoverIntact: true); key = "" }
-                                }.disabled(input.backup == nil || key.isEmpty || input.working || review.working || vault.busy)
+                                Button("Recover Intact Files") { reviewSelection(recoverIntact: true) }
+                                    .disabled(!canReviewSelection)
                                 Text("Re-enter the key or password to check for intact files. You’ll review what can be recovered before anything is added.")
                                     .font(.footnote).fixedSize(horizontal: false, vertical: true)
                             }
@@ -231,7 +247,7 @@ struct BackupImportView: View {
                         }
                     }
                     if let error = shared.error ?? input.error ?? review.error, error != input.missingPartMessage {
-                        Section { OperationFailureLabel(message: error) }
+                        Section { OperationFailureLabel(message: error).accessibilityIdentifier("backup.reviewError") }
                     }
                     if let notice = input.notice {
                         Section { Text(notice).font(.subheadline).fixedSize(horizontal: false, vertical: true) }

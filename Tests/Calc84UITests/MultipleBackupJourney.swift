@@ -243,10 +243,23 @@ extension Calc84UITests {
         XCTAssertFalse(app.buttons["backup.openMultiple"].exists || app.buttons["backup.openAll"].exists)
         waitForInteractive(key)
         XCTAssertFalse(app.buttons["Review Backup"].isEnabled)
-        key.tap(); key.typeText(familyKey)
-        tap("Review Backup")
+        enterBackupKey(familyKey, in: "Backup key or file password")
+        let review = app.buttons["Review Backup"]
+        waitForInteractive(review)
+        review.tap()
         let apply = app.buttons["backup.apply"]
-        XCTAssertTrue(apply.waitForExistence(timeout: 45))
+        guard apply.waitForExistence(timeout: 45) else {
+            // Only location markers, never field values, errors or filenames.
+            let inline = app.descendants(matching: .any)["backup.reviewError"].firstMatch.exists
+            let state = [
+                review.exists && review.isEnabled, app.buttons["Cancel Check"].exists,
+                inline, app.alerts["Couldn’t Add Backup"].exists,
+                app.navigationBars["Review Import"].exists, key.exists,
+                app.staticTexts["Library · 3 parts"].exists
+            ].map { $0 ? "1" : "0" }.joined()
+            print("QA_NUMBERED state=\(state)")
+            return XCTFail("The three-part backup did not reach review")
+        }
         waitForInteractive(apply)
         XCTAssertEqual(apply.label, "Import 1 item")
         XCTAssertEqual(app.buttons["backup.more"].label, "1 backup")
