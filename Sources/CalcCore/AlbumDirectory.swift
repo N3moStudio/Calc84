@@ -115,9 +115,14 @@ public struct AlbumDirectory: Codable, Equatable, Sendable {
 
     mutating func merge(_ source: Self) throws {
         var ids = [UUID: UUID]()
+        let localIDs = Set(folders.map(\.id))
         for incoming in source.folders {
-            if let existing = folders.first(where: {
-                $0.id == incoming.id || $0.name.caseInsensitiveCompare(incoming.name) == .orderedSame
+            // A local rename can free the old name for a different folder.
+            // A stable ID must win regardless of the current display order.
+            if localIDs.contains(incoming.id) {
+                ids[incoming.id] = incoming.id
+            } else if let existing = folders.first(where: {
+                $0.name.caseInsensitiveCompare(incoming.name) == .orderedSame
             }) {
                 ids[incoming.id] = existing.id
             } else {

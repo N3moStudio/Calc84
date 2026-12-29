@@ -1101,12 +1101,14 @@ public final class VaultRepository {
         }
         let revision = try reviewRevision()
         var matches: [String: [ReviewCopy]] = [:]
+        var sourceRevisions: [UUID: Data] = [:]
         var incomingSizes = Set<Int>()
         for input in sources {
             try Task.checkCancellation()
             let source = VaultRepository(root: input.root)
             defer { source.lock() }
             try source.unlock(credential: input.credential)
+            sourceRevisions[input.id] = try source.reviewRevision()
             let policy = try source.cloudPreferences()
             for item in source.items where item.visible && item.deletedAt == nil {
                 try Task.checkCancellation()
@@ -1139,7 +1141,8 @@ public final class VaultRepository {
         }
         let sorted = matches.map { ReviewMatch(id: $0.key, copies: $0.value) }
             .sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }
-        return ImportReview(matches: sorted, sources: sources, destination: header.id, revision: revision)
+        return ImportReview(matches: sorted, sources: sources, sourceRevisions: sourceRevisions,
+                            destination: header.id, revision: revision)
     }
 
     private struct ImportPart {
@@ -1171,6 +1174,12 @@ public final class VaultRepository {
             guard !ids.isEmpty || !merge.isEmpty else { continue }
             let source = VaultRepository(root: input.root)
             try source.unlock(credential: input.credential)
+            // Equal media bytes do not imply equal memberships, tags or locks.
+            // Apply only a catalog that was actually presented for review.
+            guard try source.reviewRevision() == review.sourceRevisions[input.id] else {
+                source.lock()
+                throw VaultError.changed
+            }
             if !ids.isEmpty { additions.append(ImportPart(repository: source, selection: ids, explicitCopies: !skipDuplicates)) }
             if !merge.isEmpty { merges.append(ImportPart(repository: source, selection: merge, mergeOnly: true)) }
         }
@@ -1208,6 +1217,12 @@ public final class VaultRepository {
         var scanned = Set<String>()
         var added = 0, skipped = 0
         var restrictions = [String: ImportRestrictions]()
+        // A reviewed archive can contribute new items first and matched copies
+        // later. Both parts share one membership sequence and one cover ID map.
+        var nextOrder = next.items.isEmpty ? 0 : next.nextAlbumOrder
+        var orderOffsets = [ObjectIdentifier: UInt32]()
+        var importedIDs = [ObjectIdentifier: [UUID: UUID]]()
+        var incomingPreferences = [String: (source: ObjectIdentifier, preference: AlbumPreference)]()
         if let review {
             for match in review.matches {
                 for copy in match.copies {
@@ -1225,9 +1240,15 @@ public final class VaultRepository {
             var claimed = Set<UUID>()
             var exclusions: [CloudProvider: Set<UUID>] = [:]
             let input = review?.sources.first(where: { $0.root == source.root })
-            // Existing memberships keep their position. Append incoming batches
-            // in their source order, including when a duplicate maps to a local ID.
-            let orderOffset: UInt32 = next.items.isEmpty ? 0 : next.nextAlbumOrder
+            let origin = ObjectIdentifier(source)
+            let orderOffset = orderOffsets[origin] ?? nextOrder
+            if parts.count > 1, orderOffsets[origin] == nil {
+                orderOffsets[origin] = orderOffset
+                // Reserve only the orders this source actually contributes.
+                let ids = parts.lazy.filter { $0.repository === source }.flatMap(\.selection)
+                let last = ids.compactMap { source.item(for: $0)?.albumOrder?.max() }.max() ?? 0
+                nextOrder = UInt32(clamping: UInt64(orderOffset) + UInt64(last) + 1)
+            }
             func importedOrder(_ item: VaultItem, _ name: String) -> UInt32 {
                 UInt32(clamping: UInt64(orderOffset) + UInt64(item.order(in: name)))
             }
@@ -1335,19 +1356,28 @@ public final class VaultRepository {
             }
             next.cloudPreferences = policies
             let selectedNames = Set(roots.flatMap(\.albumNames))
-            var albumPreferences = next.albumPreferences ?? [:]
+            importedIDs[origin, default: [:]].merge(mapping) { existing, _ in existing }
             for (name, preference) in source.manifest?.albumPreferences ?? [:] where selectedNames.contains(name) {
-                if albumPreferences[name] == nil {
-                    albumPreferences[name] = preference.remappingCovers { mapping[$0] }
+                if next.albumPreferences?[name] == nil, incomingPreferences[name] == nil {
+                    incomingPreferences[name] = (origin, preference)
                 }
             }
-            next.albumPreferences = albumPreferences
             if let incoming = source.manifest?.albumDirectory {
                 var directory = next.albumDirectory ?? .init()
-                try directory.merge(incoming.subset(selectedNames))
+                // An existing album keeps its local folder. A picked import
+                // must not create empty folders for discarded placements.
+                let placements = selectedNames.subtracting(directory.entries.keys)
+                try directory.merge(incoming.subset(placements))
                 next.albumDirectory = directory
             }
         }
+        // Resolve only selected or matched originals from the winning archive.
+        // Other archives may reuse the same original UUID with different bytes.
+        var albumPreferences = next.albumPreferences ?? [:]
+        for (name, incoming) in incomingPreferences {
+            albumPreferences[name] = incoming.preference.remappingCovers { importedIDs[incoming.source]?[$0] }
+        }
+        next.albumPreferences = albumPreferences
         cleanAlbumCovers(&next)
         try next.cloudPreferences?.validate(items: next.items)
         for url in try fm.contentsOfDirectory(at: stage, includingPropertiesForKeys: nil) {

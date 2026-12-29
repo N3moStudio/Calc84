@@ -48,6 +48,7 @@ public struct ReviewMatch: Identifiable, Sendable {
 public struct ImportReview: Sendable {
     public let matches: [ReviewMatch]
     let sources: [ReviewSource]
+    let sourceRevisions: [UUID: Data]
     let destination: UUID
     let revision: Data
     public var suggested: Set<ReviewItemID> {
