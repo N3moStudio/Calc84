@@ -189,6 +189,43 @@ final class BackupPartsTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: output.path).count, set.urls.count)
     }
 
+    func testFailedSplitPreservesReplacementFileDirectoryAndLink() throws {
+        let file = try archive(), folder = output
+        let original = try Data(contentsOf: file)
+        let moved = root.appendingPathComponent("moved")
+        let replacement = Data("unrelated file".utf8)
+        try FileManager.default.createDirectory(at: moved, withIntermediateDirectories: false)
+
+        XCTAssertThrowsError(try BackupPartSet.split(file, into: folder, partBytes: 1024) { done, total in
+            guard done == total / 2 else { return }
+            do {
+                let fm = FileManager.default
+                let parts = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                    .sorted { $0.lastPathComponent < $1.lastPathComponent }
+                guard parts.count > 3 else { return XCTFail("Expected three closed parts") }
+                for part in parts.prefix(3) {
+                    try fm.moveItem(at: part, to: moved.appendingPathComponent(part.lastPathComponent))
+                }
+                try replacement.write(to: parts[0])
+                try fm.createDirectory(at: parts[1], withIntermediateDirectories: false)
+                try replacement.write(to: parts[1].appendingPathComponent("keep"))
+                // The link resolves to the original inode. Following it would
+                // incorrectly identify the new directory entry as our file.
+                try fm.createSymbolicLink(at: parts[2], withDestinationURL: moved.appendingPathComponent(parts[2].lastPathComponent))
+            } catch { XCTFail("Could not replace closed parts: \(error)") }
+        })
+
+        let fm = FileManager.default
+        let names = try fm.contentsOfDirectory(atPath: moved.path).sorted()
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: folder.path).sorted(), names)
+        guard names.count == 3 else { return XCTFail("Missing test replacements") }
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(names[0])), replacement)
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent(names[1]).appendingPathComponent("keep")), replacement)
+        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: folder.appendingPathComponent(names[2]).path),
+                       moved.appendingPathComponent(names[2]).path)
+        XCTAssertEqual(try Data(contentsOf: file), original)
+    }
+
     func testReadbackRejectsDamageBeforeReportingSuccess() throws {
         let file = try archive(), folder = output
         let original = try Data(contentsOf: file)

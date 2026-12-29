@@ -26,6 +26,8 @@ Keep `Scripts/backup_parts.py` alongside `Scripts/recover.py`. Use the same Pyth
 
 The desktop reader temporarily assembles one encrypted archive before using the existing authenticated reader. Allow room for that file in addition to the recovered files. Missing, mixed and damaged parts stop the operation even in salvage mode. The iPhone reader does not need this extra joined file.
 
+If the pieces themselves pass every checksum but the original archive has lost one of its two authenticated catalogs, the iPhone requires both for a split set. The desktop tool can use the surviving catalog and reports the loss of redundancy. Keep the original parts and verify the recovered files before making a fresh backup. A missing or damaged part cannot be filled in by either catalog.
+
 ## Size and integrity
 
 The threshold uses the final encrypted archive size in decimal bytes. The archive includes metadata, encrypted resource framing and paired media. Those bytes can push a library past an exact boundary.
