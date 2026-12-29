@@ -104,6 +104,12 @@ PASSWORD_ROUTE = 'testFilePasswordExportCheckAndImport'
 PASSWORD_SCREENS = ['file-protection']
 PHOTOS_RECOVERY = 'testPhotosImportSurvivesTerminationAtAccessPrompt'
 PHOTOS_RECOVERY_SCREENS = ['photos-interrupted', 'photos-stop-confirm', 'photos-after-retry']
+# These steps share the simulator which just granted access to the test photo.
+# Use separate processes for the fixture, user interaction and byte verification.
+PHOTO_STAGE = APP + '/PhotosColdLaunchTests/testStageRealPhotosForColdLaunch'
+PHOTO_PARTIAL = UI + '/' + UI + '/testPartialPhotoImportSurvivesColdLaunch'
+PHOTO_VERIFY = APP + '/PhotosColdLaunchTests/testVerifyRealPhotosAfterColdLaunch'
+PHOTO_COLD = {PHOTO_STAGE, PHOTO_PARTIAL, PHOTO_VERIFY}
 PHOTOS_UI = {f'{UI}/{UI}/{name}' for name in (
     PHOTOS_RECOVERY, 'testPhotosStopInterruptedImportPreservesOriginal', 'testOriginalDeletionDenial')}
 BACKUP_ROUTE_SCREENS = ['overlap-review', 'overlap-organization', 'overlap-complete', 'overlap-library',
@@ -219,7 +225,7 @@ def capture_geometry(log):
     """Keep only approved XCTest window sizes, including the backup journeys."""
     approved = {*DIRECTORY_SCREENS, *FILTER_SCREENS, *LIBRARY_FILTERS, *HIDDEN_SCREENS, *WALK_SCREENS, *PALETTE,
                 *DEVICE_SCREENS, *STUDIO_SCREENS, *BACKUP_ROUTE_SCREENS, *MULTI_SCREENS, 'resume-backup', *PASSWORD_SCREENS,
-                *PHOTOS_RECOVERY_SCREENS,
+                *PHOTOS_RECOVERY_SCREENS, 'photos-partial',
                 'emergency', 'collections', 'search', 'scientific', 'scientific-wide',
                 'delete', 'protected', 'permanent', 'lock', 'icons', 'studio-accessibility'}
     display = {}
@@ -230,7 +236,7 @@ def capture_geometry(log):
 
 
 def setup_cases(phase):
-    remaining = expected(UI) - {REVIEW, REVIEW_WIDE, JOURNEY, PHOTO, MOTION}
+    remaining = expected(UI) - {REVIEW, REVIEW_WIDE, JOURNEY, PHOTO, PHOTO_PARTIAL, MOTION}
     if os.getenv('CALC84_SPLIT_QA') != '1':
         return remaining
     if os.getenv('CALC84_SINGLE_RUNTIME') == '1':
@@ -265,7 +271,8 @@ def photo_cases():
 
 
 def media_cases():
-    methods = {m for m in expected(APP) - {PROBE, SEED} if '/NativeSelectionAccessibilityTests/' not in m}
+    methods = {m for m in expected(APP) - {PROBE, SEED, PHOTO_STAGE, PHOTO_VERIFY}
+               if '/NativeSelectionAccessibilityTests/' not in m}
     if os.getenv('CALC84_SINGLE_RUNTIME') == '1':
         # These run with the phone regressions on the same runtime.
         methods -= edit_cases()[0]
@@ -328,6 +335,7 @@ class Review:
             env['TEST_RUNNER_CALC84_QA_APPEARANCE'] = name.removeprefix('palette-')
         if motion:
             env['TEST_RUNNER_CALC84_MOTION_QA'] = '1'
+        if motion or name in ('photos-stage', 'photos-verify'):
             env['TEST_RUNNER_CALC84_REVIEW_DEVICE'] = self.device
         print('Running', name, flush=True)
         logfile = self.path / (name + '.log')
@@ -340,6 +348,8 @@ class Review:
             print(state, flush=True)
         for timing in re.findall(r'QA_ENTRY median_ms=[0-9]{1,6}\b', log):
             print(timing, flush=True)
+        for marker in re.findall(r'QA_COLD (?:authorized|unlocked|seed|queued|checking)\b', log):
+            print(marker, flush=True)
         for rotation in re.findall(r'QA_ROTATION \d{2,4}x\d{2,4} layout=(?:true|false) equals=(?:true|false)', log):
             self.report.setdefault('rotation', {}).setdefault(name, []).append(rotation)
             print(rotation, flush=True)
@@ -506,6 +516,8 @@ class Review:
             approved = {'review-resume-backup'}
         elif name == PHOTOS_RECOVERY:
             approved = {'review-' + state for state in PHOTOS_RECOVERY_SCREENS}
+        elif name == 'photos-partial':
+            approved = {'review-photos-partial'}
         elif name == PASSWORD_ROUTE:
             approved = {'review-' + state for state in PASSWORD_SCREENS}
         elif name == BACKUP_ROUTE:
@@ -740,12 +752,23 @@ class Review:
         require('review-collections' in hashes, 'Missing Collections review')
         self.report.setdefault('extraScreens', {})['navigation'] = hashes
 
+    def cold_photos(self):
+        require(PHOTO_COLD <= expected(APP) | expected(UI), 'Missing cold launch tests')
+        self.xcode('photos-stage', {PHOTO_STAGE})
+        result = self.xcode('photos-partial', {PHOTO_PARTIAL})
+        self.record_extra('photos-partial', result, ['photos-partial'])
+        self.xcode('photos-verify', {PHOTO_VERIFY})
+
     def photos(self):
         """Exercise a granted library and independent fresh permission prompts."""
         failed = []
         try:
             simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
             self.xcode('photo-access', {PHOTO})
+            try:
+                self.cold_photos()
+            except GROUP_ERRORS:
+                failed.append('photos-partial')
             self.xcode('photo-interruption', photo_cases())
         except GROUP_ERRORS:
             failed.append('photo-interruption')
@@ -781,6 +804,12 @@ class Review:
                     print('Gallery failed after Photos access failure.', flush=True)
             raise
         methods = media_cases()
+        component_error = False
+        try:
+            self.cold_photos()
+        except GROUP_ERRORS:
+            component_error = True
+            print('Photos cold launch failed. Continuing independent media and recovery checks.', flush=True)
         require(HEAVY in methods, 'Missing high-bitrate fixture test')
         if shutil.disk_usage(ROOT).free > 28 * 1024**3:
             subprocess.run(['bash', 'Scripts/review_media.sh', self.device], check=True)
@@ -791,7 +820,6 @@ class Review:
             print('::warning::4 GiB media case unavailable, requires 28 GiB free.', flush=True)
         components = {m for m in methods if '/WidgetComponentTests/' in m or '/ConsentLayoutTests/' in m}
         require(len(components) == 2, 'Missing production component layout tests')
-        component_error = False
         try:
             components_result = self.xcode('components', components)
             self.record_extra('components', components_result, COMPONENTS)
@@ -821,7 +849,7 @@ class Review:
         subprocess.run([sys.executable, 'Scripts/cloud_probe.py', 'loopback'], check=True)
         self.report['loopback'] = True
         self.report['passed'].append(PROBE)
-        require(not component_error, 'Component review failed')
+        require(not component_error, 'Media or component review failed')
 
     def activity(self):
         tests = {m for m in expected(APP) if any('/' + suite + '/' in m for suite in
@@ -1276,8 +1304,14 @@ def validate_candidate_phase(data, phase):
         require(set(data['extraScreens'].get(group, {})) == {'review-' + s for s in states},
                 'Missing ' + phase + ' filter images')
     if phase == 'photos':
-        require(set(data['passed']) == {PHOTO} | PHOTOS_UI | photo_cases(), 'Wrong Photos results')
-        require(set(data.get('extraScreens', {})) == {'photos-recovery'}, 'Unexpected Photos images')
+        require(set(data['passed']) == {PHOTO} | PHOTOS_UI | photo_cases() | PHOTO_COLD, 'Wrong Photos results')
+        require(set(data.get('extraScreens', {})) == {'photos-recovery', 'photos-partial'}, 'Unexpected Photos images')
+    if (single and phase == 'media') or phase == 'photos':
+        require(PHOTO_COLD <= set(data['passed']) and all(data['runs'].get(name) == 1 for name in
+                ('photos-stage', 'photos-partial', 'photos-verify')), 'Missing Photos cold launch results')
+        require(set(data['extraScreens'].get('photos-partial', {})) == {'review-photos-partial'} and
+                data.get('display', {}).get('photos-partial', {}).get('photos-partial') == [440, 956, 3],
+                'Missing Photos partial progress image')
     if (single and phase == 'setup') or phase == 'photos':
         recovery = data['extraScreens'].get('photos-recovery', {})
         require(set(recovery) == {'review-' + s for s in PHOTOS_RECOVERY_SCREENS}, 'Missing Photos recovery images')

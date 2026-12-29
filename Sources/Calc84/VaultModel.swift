@@ -982,6 +982,15 @@ final class VaultModel: ObservableObject {
                 status = "Importing \(importCount)…"
                 var prepared = false
                 do {
+                    #if DEBUG && targetEnvironment(simulator)
+                    // Give XCUITest a deterministic chance to terminate the real
+                    // process after a successful commit, before reading item two.
+                    if selections.isEmpty, remaining.count == 3, attempted == 2, consumed.count == 1,
+                       ProcessInfo.processInfo.environment["CALC84_PAUSE_SECOND_PHOTO"] == "1" {
+                        try await Task.sleep(for: .seconds(90))
+                        guard ticket == generation else { break }
+                    }
+                    #endif
                     let media = try await MediaBridge.prepare(selection, asset: selection.itemIdentifier.flatMap { assets[$0] })
                     prepared = true
                     defer { media.clean() }

@@ -10,7 +10,15 @@ import unittest
 
 from review_gates import (APP, SOURCE_30, UI, ROOT, HEAVY, SEED, PROBE, REVIEW, PHASES, SCREEN_NAMES, SCIENTIFIC_NAMES,
                           check_summary, diagnostics, expected, passed_cases, verify_methods)
-from review_native import PHOTO, MOTION, JOURNEY, REVIEW_WIDE, PALETTE_TEST, export_screens, setup_cases
+from review_native import (PHOTO, PHOTO_COLD, PHOTO_STAGE, PHOTO_PARTIAL, PHOTO_VERIFY, MOTION, JOURNEY, REVIEW_WIDE,
+                           PALETTE_TEST, export_screens, setup_cases)
+
+
+def cold_launch_fixture(data):
+    data['runs'].update({'photos-stage': 1, 'photos-partial': 1, 'photos-verify': 1})
+    data['display'] = {'photos-partial': {'photos-partial': [440, 956, 3]}}
+    data['extraScreens']['photos-partial'] = {'review-photos-partial': 'f' * 64}
+    data['passed'] = sorted(set(data['passed']) | PHOTO_COLD)
 
 
 class ReviewTests(unittest.TestCase):
@@ -45,7 +53,7 @@ class ReviewTests(unittest.TestCase):
                 validate_candidate_phase(dict(review.report, runtime=review.runtime[:-1] + '5'), 'devices')
 
             groups = [setup_cases(phase) for phase in ('journey', 'setup', 'appearance', 'walkthrough', 'multi')]
-            groups += [media_cases(), {m for m in expected(APP) if '/NativeSelectionAccessibilityTests/' in m},
+            groups += [media_cases(), PHOTO_COLD, {m for m in expected(APP) if '/NativeSelectionAccessibilityTests/' in m},
                        {JOURNEY, REVIEW, REVIEW_WIDE, MOTION, PHOTO, PALETTE_TEST, PROBE}, set(review.report['passed'])]
             all_methods = (expected(APP) | expected(UI)) - {SEED}
             self.assertEqual(set.union(*groups), all_methods)
@@ -96,7 +104,13 @@ class ReviewTests(unittest.TestCase):
             media = report('media', {'components': COMPONENTS, 'gallery': GALLERY_SCREENS})
             with self.assertRaisesRegex(ValueError, '4 GiB'):
                 validate_candidate_phase(dict(media, passed=[]), 'media')
-            validate_candidate_phase(dict(media, highBitrate='available', passed=[HEAVY]), 'media')
+            media.update(highBitrate='available', passed=[HEAVY])
+            with self.assertRaisesRegex(ValueError, 'cold launch results'):
+                validate_candidate_phase(media, 'media')
+            cold_launch_fixture(media)
+            validate_candidate_phase(media, 'media')
+            with self.assertRaisesRegex(ValueError, 'partial progress image'):
+                validate_candidate_phase(dict(media, display={}), 'media')
 
     def test_icon_catalog_contains_all_exports(self):
         from home_icons import catalog, SOURCES, PRIMARY, ALTERNATES, validate
@@ -273,7 +287,7 @@ class ReviewTests(unittest.TestCase):
         from review_native import DIRECTORY_SCREENS, Review, validate_candidate_phase
         with patch.dict(os.environ, CALC84_SPLIT_QA='1'):
             groups = [setup_cases(phase) for phase in ('journey', 'setup', 'appearance', 'walkthrough', 'multi')]
-            groups.append({JOURNEY, REVIEW, REVIEW_WIDE, MOTION, PHOTO, PALETTE_TEST})
+            groups.append({JOURNEY, REVIEW, REVIEW_WIDE, MOTION, PHOTO, PHOTO_PARTIAL, PALETTE_TEST})
             self.assertEqual(set.union(*groups), expected(UI))
             focused = setup_cases('files')
             self.assertEqual(focused, {f'{UI}/{UI}/{method}' for method in (
@@ -376,11 +390,13 @@ class ReviewTests(unittest.TestCase):
         data = dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-2', defaultDevice='iPhone 17 Pro Max',
                     activityExtension=True, runs={'photo-access': 1}, extraScreens={'photos-recovery': screens},
                     passed=sorted({PHOTO} | PHOTOS_UI | app))
+        cold_launch_fixture(data)
         stub = Mock(phase='photos', report=data)
         stub.independent_ui.return_value = []
         with patch('review_native.simctl'), patch('review_native.verify_screens') as verify:
             Review.photos(stub)
             stub.xcode.assert_any_call('photo-access', {PHOTO})
+            stub.cold_photos.assert_called_once_with()
             stub.xcode.assert_any_call('photo-interruption', app)
             stub.independent_ui.assert_called_once_with(PHOTOS_UI)
             verify.assert_called_once()
@@ -389,7 +405,24 @@ class ReviewTests(unittest.TestCase):
                 validate_candidate_phase(dict(data, passed=set(data['passed']) - {method}), 'photos')
         for bad in ({}, {k: 'a' * 64 for k in screens}, dict(screens, extra='a' * 64)):
             with self.assertRaises(ValueError):
-                validate_candidate_phase(dict(data, extraScreens={'photos-recovery': bad}), 'photos')
+                validate_candidate_phase(dict(data, extraScreens={**data['extraScreens'], 'photos-recovery': bad}), 'photos')
+
+    def test_cold_launch_requires_one_ordered_simulator_and_verified_bytes(self):
+        from unittest.mock import Mock, call
+        from review_native import Review
+        stub = Mock()
+        stub.xcode.side_effect = ['stage', 'screenshot', 'verification']
+        Review.cold_photos(stub)
+        self.assertEqual(stub.method_calls, [
+            call.xcode('photos-stage', {PHOTO_STAGE}), call.xcode('photos-partial', {PHOTO_PARTIAL}),
+            call.record_extra('photos-partial', 'screenshot', ['photos-partial']),
+            call.xcode('photos-verify', {PHOTO_VERIFY})])
+        # A resumed screen alone cannot pass the test if the byte check fails.
+        stub.xcode.side_effect = ['stage', 'screenshot', ValueError('verification failed')]
+        with self.assertRaisesRegex(ValueError, 'verification failed'):
+            Review.cold_photos(stub)
+        for phase in ('setup', 'journey', 'multi', 'appearance', 'walkthrough', 'devices'):
+            self.assertTrue(PHOTO_COLD.isdisjoint(setup_cases(phase)))
 
     def test_journey_filters_and_details_evidence(self):
         from review_native import FILTER_SCREENS, HIDDEN_SCREENS
