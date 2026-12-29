@@ -22,14 +22,15 @@ public struct BackupOrganizationPreview: Equatable, Sendable {
 }
 
 extension ImportReview {
-    private struct Placements {
+    struct Placements {
         var added = [UUID: Set<String>]()
         var merged = [UUID: Set<String>]()
 
-        mutating func include(_ copy: ReviewCopy, merging: Bool) {
+        mutating func include(_ copy: ReviewCopy, merging: Bool, excluding: Set<String> = []) {
             guard let source = copy.id.source, !copy.item.albumNames.isEmpty else { return }
-            if merging { merged[source, default: []].formUnion(copy.item.albumNames) }
-            else { added[source, default: []].formUnion(copy.item.albumNames) }
+            let names = copy.item.albumNames.filter { !excluding.contains($0) }
+            if merging { merged[source, default: []].formUnion(names) }
+            else { added[source, default: []].formUnion(names) }
         }
 
         func folders(in plan: ImportReview) throws -> [String: String] {
@@ -100,7 +101,7 @@ extension ImportReview {
                                          hasCaseVariants: lowercased.count < tags.count)
     }
 
-    private static func isImage(_ type: String) -> Bool {
+    static func isImage(_ type: String) -> Bool {
         #if canImport(UniformTypeIdentifiers)
         UTType(type)?.conforms(to: .image) == true
         #else

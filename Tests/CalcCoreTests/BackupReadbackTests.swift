@@ -157,4 +157,30 @@ final class BackupReadbackTests: XCTestCase {
         let added = try XCTUnwrap(result.items.first { $0.id != local.id })
         XCTAssertEqual(try destination.contents(of: added.id), Data([2]))
     }
+
+    func testAStaleOpenDestinationCannotOverwriteAChangeMadeBeforeReview() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let local = VaultRepository(root: root.appendingPathComponent("local"))
+        try local.create(password: VaultCode.generateRecovery())
+        let first = try local.add(data: Data([4]), name: "photo", contentType: "public.jpeg")
+        let source = VaultRepository(root: root.appendingPathComponent("source"))
+        try source.create(password: VaultCode.generateRecovery())
+        _ = try source.add(data: Data([4]), name: "photo", contentType: "public.jpeg")
+        let input = ReviewSource(id: UUID(), root: source.root, credential: try source.credential())
+
+        let writer = VaultRepository(root: local.root)
+        let key = try local.credential()
+        try writer.unlock(credential: key)
+        try writer.setPreviewHidden(ids: [first.id], enabled: true)
+        writer.lock()
+
+        XCTAssertThrowsError(try local.review([input])) { XCTAssertEqual($0 as? VaultError, .changed) }
+        local.lock()
+        try local.unlock(credential: key)
+        XCTAssertTrue(try XCTUnwrap(local.items.first).isPreviewHidden)
+        let fresh = try local.review([input])
+        XCTAssertTrue(try XCTUnwrap(fresh.matches.first).concealedInOverview)
+        XCTAssertNil(fresh.missingDetails)
+    }
 }

@@ -787,16 +787,25 @@ public final class VaultRepository {
         self.header = updated
     }
 
-    public func exportBackup(to url: URL, progress: @Sendable (BackupProgress) -> Void = { _ in }) throws {
+    /// Compare the authenticated index on disk to the unlocked library. A
+    /// stale reader must never authenticate a different snapshot for review.
+    private func committedIndex() throws -> Data {
         guard let header, let key, let manifest else { throw VaultError.locked }
-        // Authenticate the committed index before blessing a new backup. Media
-        // can remain readable in memory even if its on-disk index was damaged.
+        let persisted = try readHeader()
+        guard persisted.version == header.version, persisted.id == header.id, persisted.salt == header.salt,
+              persisted.wrappedKey == header.wrappedKey else { throw VaultError.changed }
         let index = try Self.read(root.appendingPathComponent("index.enc"), limit: VaultLimits.manifestBytes)
         let committed = try Self.decodeManifest(index, header: header, key: key)
         guard committed.version == manifest.version, committed.items == manifest.items,
               committed.cloudPreferences == manifest.cloudPreferences,
               committed.albumDirectory == manifest.albumDirectory,
               committed.albumPreferences == manifest.albumPreferences else { throw VaultError.changed }
+        return index
+    }
+
+    public func exportBackup(to url: URL, progress: @Sendable (BackupProgress) -> Void = { _ in }) throws {
+        guard let header, let key, manifest != nil else { throw VaultError.locked }
+        let index = try committedIndex()
         var resources: [UUID: URL] = [:]
         progress(.init(stage: .checkingItems, completed: 0, total: Int64(items.count)))
         for (offset, item) in items.enumerated() {
@@ -816,12 +825,7 @@ public final class VaultRepository {
         guard let header, let key, let manifest else { throw VaultError.locked }
         try Task.checkCancellation()
         if let password, !VaultCode.validBackupPassword(password) { throw VaultError.invalidPassword }
-        let index = try Self.read(root.appendingPathComponent("index.enc"), limit: VaultLimits.manifestBytes)
-        let committed = try Self.decodeManifest(index, header: header, key: key)
-        guard committed.version == manifest.version, committed.items == manifest.items,
-              committed.cloudPreferences == manifest.cloudPreferences,
-              committed.albumDirectory == manifest.albumDirectory,
-              committed.albumPreferences == manifest.albumPreferences else { throw VaultError.changed }
+        let index = try committedIndex()
         let resources = Dictionary(uniqueKeysWithValues: manifest.items.map { ($0.id, assetURL($0.id)) })
         let wrapper = try password.map { password in
             let salt = VaultCrypto.random(32)
@@ -858,10 +862,14 @@ public final class VaultRepository {
 
     /// All authentication completes in staging, then one rename commits. Existing libraries are never replaced.
     public func restore(from backup: URL, password: String) throws {
+        try restore(from: .single(backup), password: password)
+    }
+
+    public func restore(from source: BackupArchiveSource, password: String) throws {
         guard !exists else { throw VaultError.exists }
         restorationRecoveredMetadata = false
-        if try Calc84BackupArchive.hasSignature(backup) {
-            _ = try restoreIndexedBackup(from: backup, password: password, allowDamagedResources: false)
+        guard case .single(let backup) = source, try !Calc84BackupArchive.hasSignature(backup) else {
+            _ = try restoreIndexedBackup(from: source, password: password, allowDamagedResources: false)
             return
         }
         let size = try backup.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max
@@ -911,15 +919,21 @@ public final class VaultRepository {
     public func restoreRecoverable(from backup: URL, password: String) throws -> BackupRecoveryReport {
         guard !exists else { throw VaultError.exists }
         restorationRecoveredMetadata = false
-        return try restoreIndexedBackup(from: backup, password: password, allowDamagedResources: true)
+        return try restoreIndexedBackup(from: .single(backup), password: password, allowDamagedResources: true)
     }
 
-    private func restoreIndexedBackup(from backup: URL, password: String,
+    private func restoreIndexedBackup(from backup: BackupArchiveSource, password: String,
                                       allowDamagedResources: Bool) throws -> BackupRecoveryReport {
         let opened = try Calc84BackupArchive.read(backup, allowIncompletePayload: allowDamagedResources) { bytes in
             let candidate = try JSONDecoder().decode(VaultHeader.self, from: bytes)
             try candidate.validate()
             return try Self.recoveryKey(password, header: candidate)
+        }
+        if case .parts(let set) = backup {
+            // Validate a set as a single unit before any staging. A wrong
+            // password fails above without reading gigabytes of media.
+            try set.verify()
+            guard !opened.metadataRecovered else { throw VaultError.invalidBackup }
         }
         let candidate = try JSONDecoder().decode(VaultHeader.self, from: opened.header)
         var index = try Self.decodeManifest(opened.index, header: candidate, key: opened.key)
@@ -1020,7 +1034,7 @@ public final class VaultRepository {
             try Task.checkCancellation()
             let source = VaultRepository(root: transaction.appendingPathComponent("source-\(index)"))
             defer { source.lock(); try? fm.removeItem(at: source.root) }
-            try source.restore(from: input.url, password: input.recovery)
+            try source.restore(from: input.archive, password: input.recovery)
             let eligible = source.items.filter { $0.pendingImport != true }
             let roots = eligible.filter(\.visible)
             let covered = try Set(roots.flatMap { try source.importResources(for: $0).map(\.id) })
@@ -1066,8 +1080,9 @@ public final class VaultRepository {
     }
 
 
-    private func reviewRevision() throws -> Data {
-        let bytes = try Self.read(root.appendingPathComponent("index.enc"), limit: VaultLimits.manifestBytes)
+    private func reviewRevision(validatingIndex: Bool = false) throws -> Data {
+        let bytes = try validatingIndex ? committedIndex()
+            : Self.read(root.appendingPathComponent("index.enc"), limit: VaultLimits.manifestBytes)
         return Data(SHA256.hash(data: bytes))
     }
 
@@ -1099,7 +1114,7 @@ public final class VaultRepository {
         guard !sources.isEmpty, sources.count <= 32, Set(sources.map(\.id)).count == sources.count else {
             throw VaultError.invalidBackup
         }
-        let revision = try reviewRevision()
+        let revision = try reviewRevision(validatingIndex: true)
         var matches: [String: [ReviewCopy]] = [:]
         var sourceRevisions: [UUID: Data] = [:]
         var sourceDirectories: [UUID: AlbumDirectory] = [:]
@@ -1143,10 +1158,13 @@ public final class VaultRepository {
         }
         let sorted = matches.map { ReviewMatch(id: $0.key, copies: $0.value) }
             .sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }
-        return ImportReview(matches: sorted, sources: sources, sourceRevisions: sourceRevisions,
-                            sourceDirectories: sourceDirectories, localDirectory: manifest.albumDirectory ?? .init(),
-                            localAlbums: manifest.albumNames,
-                            destination: header.id, revision: revision)
+        var plan = ImportReview(matches: sorted, sources: sources, sourceRevisions: sourceRevisions,
+                                sourceDirectories: sourceDirectories, localDirectory: manifest.albumDirectory ?? .init(),
+                                localAlbums: manifest.albumNames, destination: header.id, revision: revision)
+        if sorted.first?.hasLocal == true {
+            plan.missingDetails = try BackupMissingDetails.changes(in: plan, manifest: manifest, positions: positions)
+        }
+        return plan
     }
 
     private struct ImportPart {
@@ -1158,9 +1176,27 @@ public final class VaultRepository {
     }
 
     func applyReview(_ review: ImportReview, selected: Set<ReviewItemID>, skipDuplicates: Bool) throws -> BackupImportResult {
+        let (total, skipped) = try review.importSelection(selected, skipDuplicates: skipDuplicates)
+        return try applyReviewedParts(review, selected: selected, skipped: skipped, total: total,
+                                      explicitCopies: !skipDuplicates, detailsOnly: false)
+    }
+
+    /// An explicit confirmation can restore missing details when every active
+    /// original already exists. Ordinary imports still require a selection.
+    func applyMissingDetails(_ review: ImportReview) throws -> BackupImportResult {
+        try Task.checkCancellation()
+        guard let manifest, let details = review.missingDetails,
+              try BackupMissingDetails.changes(in: review, manifest: manifest, positions: positions) == details
+        else { throw VaultError.changed }
+        let incoming = review.incoming
+        return try applyReviewedParts(review, selected: [], skipped: incoming, total: incoming.count,
+                                      explicitCopies: false, detailsOnly: true)
+    }
+
+    private func applyReviewedParts(_ review: ImportReview, selected: Set<ReviewItemID>, skipped: Set<ReviewItemID>,
+                                    total: Int, explicitCopies: Bool, detailsOnly: Bool) throws -> BackupImportResult {
         guard let header, key != nil, header.id == review.destination,
               try reviewRevision() == review.revision else { throw VaultError.changed }
-        let (total, skipped) = try review.importSelection(selected, skipDuplicates: skipDuplicates)
         var additions = [ImportPart](), merges = [ImportPart]()
         defer { for part in additions + merges { part.repository.lock() } }
         for input in review.sources {
@@ -1175,10 +1211,10 @@ public final class VaultRepository {
                 source.lock()
                 throw VaultError.changed
             }
-            if !ids.isEmpty { additions.append(ImportPart(repository: source, selection: ids, reviewID: input.id, explicitCopies: !skipDuplicates)) }
+            if !ids.isEmpty { additions.append(ImportPart(repository: source, selection: ids, reviewID: input.id, explicitCopies: explicitCopies)) }
             if !merge.isEmpty { merges.append(ImportPart(repository: source, selection: merge, reviewID: input.id, mergeOnly: true)) }
         }
-        let applied = try importParts(additions + merges, includingDeleted: false, review: review)
+        let applied = try importParts(additions + merges, includingDeleted: false, review: review, detailsOnly: detailsOnly)
         return BackupImportResult(items: applied.items, added: applied.added, skipped: total - applied.added)
     }
 
@@ -1191,12 +1227,20 @@ public final class VaultRepository {
         try importParts([ImportPart(repository: source, selection: selected)], includingDeleted: includingDeleted)
     }
     private func importParts(_ parts: [ImportPart], includingDeleted: Bool,
-                             review: ImportReview? = nil) throws -> BackupImportResult {
+                             review: ImportReview? = nil, detailsOnly: Bool = false) throws -> BackupImportResult {
         guard let key, let header, var next = manifest else { throw VaultError.locked }
         guard !parts.isEmpty else { throw VaultError.invalidBackup }
         let expected = Dictionary(uniqueKeysWithValues: (review?.matches ?? []).flatMap { group in
             group.copies.filter { !$0.local }.map { ($0.id, group.id) }
         })
+        var targets = [String: UUID]()
+        if detailsOnly {
+            guard let review, parts.allSatisfy(\.mergeOnly) else { throw VaultError.invalidBackup }
+            for match in review.matches {
+                guard let first = match.copies.first, first.local, first.item.deletedAt == nil else { throw VaultError.changed }
+                targets[match.id] = first.item.id
+            }
+        }
         let stage = try stagingDirectory()
         defer { try? fm.removeItem(at: stage) }
         var moved: [URL] = []
@@ -1279,6 +1323,7 @@ public final class VaultRepository {
                     }
                 }
                 if part.mergeOnly && known[signature] == nil { throw VaultError.changed }
+                if detailsOnly && targets[signature] != known[signature] { throw VaultError.changed }
                 if !part.explicitCopies, let existing = known[signature] {
                     // Merges have no destination readback. Recheck this source
                     // before any memberships or protections can be combined.
@@ -1288,19 +1333,21 @@ public final class VaultRepository {
                         let names = LibraryOrganization.names(next.items[index].albumNames + item.albumNames)
                         let tags = LibraryOrganization.names((next.items[index].tags ?? []) + (item.tags ?? []), limit: 64)
                         guard names.count <= 24, tags.count <= 32 else { throw VaultError.limit }
-                        next.items[index].setAlbums(names) { importedOrder(item, $0) }
-                        next.items[index].tags = tags
+                        if names != next.items[index].albumNames {
+                            next.items[index].setAlbums(names) { importedOrder(item, $0) }
+                        }
+                        if tags != (next.items[index].tags ?? []) { next.items[index].tags = tags }
                         if index >= localItemCount, item.favorite == true { next.items[index].favorite = true }
                         // The signature covers the original and any paired motion.
                         // Fill missing capture dates only. Keep local adjustments,
                         // import times and location choices, including removed GPS.
-                        if next.items[index].captured == nil { next.items[index].captured = item.captured }
-                        if next.items[index].isScreenshot == nil { next.items[index].isScreenshot = item.isScreenshot }
+                        if !detailsOnly && next.items[index].captured == nil { next.items[index].captured = item.captured }
+                        if !detailsOnly && next.items[index].isScreenshot == nil { next.items[index].isScreenshot = item.isScreenshot }
                         if item.isDeletionProtected { next.items[index].deletionProtected = true }
                         if item.isPreviewHidden { next.items[index].previewHidden = true }
                         restrictions[signature]?.apply(to: &next.items[index])
                         restrictions[signature]?.recordExclusions(for: existing, in: &exclusions)
-                        if let sourceID = item.companionID,
+                        if !detailsOnly, let sourceID = item.companionID,
                            let date = resources.first(where: { $0.id == sourceID })?.captured,
                            let localID = next.items[index].companionID,
                            let motion = destinationSlots[localID],
@@ -1310,6 +1357,7 @@ public final class VaultRepository {
                     }
                     continue
                 }
+                guard !detailsOnly else { throw VaultError.changed }
                 totalBytes += resources.reduce(0) { $0 + $1.byteCount }
                 guard next.items.count + resources.count <= VaultLimits.itemCount,
                       totalBytes < VaultLimits.libraryBytes else { throw VaultError.limit }
@@ -1365,12 +1413,16 @@ public final class VaultRepository {
                 let blocked = originalPolicies[provider].blocked
                 var ids = exclusions[provider] ?? []
                 for (old, new) in mapping where blocked.contains(old) { ids.insert(new) }
+                // Cloud Lock retains a previous manual selection while it
+                // blocks uploads. A repeat merge must respect that choice.
+                ids.subtract(policies[provider].blocked)
                 guard !ids.isEmpty else { continue }
                 policies[provider].blocked.formUnion(ids)
                 policies[provider].selected.subtract(ids)
             }
             next.cloudPreferences = policies
-            let selectedNames = Set(roots.flatMap(\.albumNames))
+            var selectedNames = Set(roots.flatMap(\.albumNames))
+            if detailsOnly, let review { selectedNames.subtract(review.localAlbums) }
             importedIDs[origin, default: [:]].merge(mapping) { existing, _ in existing }
             for (name, preference) in source.manifest?.albumPreferences ?? [:] where selectedNames.contains(name) {
                 if next.albumPreferences?[name] == nil, incomingPreferences[name] == nil {
@@ -1396,6 +1448,16 @@ public final class VaultRepository {
             try Task.checkCancellation()
             let destination = root.appendingPathComponent(url.lastPathComponent)
             try fm.moveItem(at: url, to: destination); moved.append(destination)
+        }
+        try Task.checkCancellation()
+        if let review {
+            guard try reviewRevision() == review.revision else { throw VaultError.changed }
+            var checked = Set<UUID>()
+            for part in parts {
+                guard let id = part.reviewID else { throw VaultError.changed }
+                guard checked.insert(id).inserted else { continue }
+                guard try part.repository.reviewRevision() == review.sourceRevisions[id] else { throw VaultError.changed }
+            }
         }
         try Task.checkCancellation()
         try persist(next, key: key, header: header)

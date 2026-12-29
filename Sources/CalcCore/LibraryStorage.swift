@@ -20,6 +20,23 @@ public struct LibraryStorageReport: Sendable {
 
 public enum StorageBudget {
     public static let reserve: Int64 = 64 * 1024 * 1024
+
+    /// Snapshot files are consumed as the archive grows. The only resource
+    /// present twice is the one currently being copied. Destination provider
+    /// space is separate and is needed after the snapshot has been released.
+    public static func archivePreparation(_ items: [VaultItem]) throws -> Int64 {
+        guard items.count <= VaultLimits.itemCount else { throw VaultError.limit }
+        var largest: Int64 = 0, total: Int64 = 0
+        for item in items {
+            guard (0...VaultLimits.fileBytes).contains(item.byteCount) else { throw VaultError.limit }
+            let bytes = Int64(VaultStream.encryptedSize(item.byteCount))
+            total += bytes
+            largest = max(largest, bytes)
+        }
+        guard total <= VaultLimits.backupBytes else { throw VaultError.limit }
+        return total + largest + Int64(Calc84BackupArchive.envelopeLimit * 2 + 32)
+    }
+
     public static func required(sourceBytes: Int64, copies: Int64) -> Int64 {
         let (total, overflow) = max(0, sourceBytes).multipliedReportingOverflow(by: max(0, copies))
         let (result, reserveOverflow) = total.addingReportingOverflow(reserve)

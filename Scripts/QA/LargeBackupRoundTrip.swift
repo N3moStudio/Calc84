@@ -1,0 +1,231 @@
+// Copy into Tests/CalcCoreTests for an isolated run with --filter LargeBackupRoundTrip.
+// C84_LARGE_BYTES=25000000000 exercises production sizes. 32000000 is a dry run.
+import Foundation
+import XCTest
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
+@testable import CalcCore
+
+final class LargeBackupRoundTrip: XCTestCase {
+    private let fm = FileManager.default
+    private let fullSize = 25_000_000_000
+
+    func testFilesRoundTrip() throws {
+        guard let raw = ProcessInfo.processInfo.environment["C84_LARGE_BYTES"] else {
+            throw XCTSkip("Set C84_LARGE_BYTES to opt in.")
+        }
+        let bytes = try XCTUnwrap(Int(raw))
+        try check([fullSize, 32_000_000].contains(bytes), "unsupportedSize")
+        let root = fm.temporaryDirectory.appendingPathComponent("Calc84-QA-" + UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        do {
+            try run(in: root, bytes: bytes)
+        } catch {
+            try fm.removeItem(at: root)
+            throw error
+        }
+        try fm.removeItem(at: root)
+        print("CALC84_LARGE PASS originalBytes=\(bytes) parts=13 repeatSuggested=0 cleanup=true")
+    }
+
+    private func run(in root: URL, bytes: Int) throws {
+        let reserve = 4 * 1024 * 1024 * 1024
+        func space(_ stage: String, _ needed: Int) throws {
+            try Task.checkCancellation()
+            let attributes = try fm.attributesOfFileSystem(forPath: root.path)
+            let free = try XCTUnwrap(attributes[.systemFreeSize] as? NSNumber).intValue
+            print("CALC84_LARGE stage=\(stage) free=\(free) required=\(needed)")
+            if stage == "initial", free < needed { throw XCTSkip("Insufficient free space for this fixture.") }
+            try check(free >= needed, "insufficientSpace")
+        }
+        try space("initial", 2 * bytes + reserve)
+        let file = root.appendingPathComponent("library.calc84backup")
+        let folder = root.appendingPathComponent("parts")
+        let password = VaultCode.generateRecovery()
+        let source = VaultRepository(root: root.appendingPathComponent("source"))
+        try source.create(password: password)
+        let expected = try measured("seed") { try seed(source, bytes: bytes, in: root) }
+        try space("export", bytes + reserve / 2)
+        let archiveDigest = try measured("export") {
+            let snapshot = try source.backupExport()
+            source.lock()
+            let digest = try snapshot.writeWithDigest(to: file)
+            try BackupCopy.verify(file, expected: digest)
+            return digest
+        }
+        let archiveSize = try BackupArchiveSource.single(file).size()
+        try check(archiveSize > Int64(bytes), "archiveSize")
+        try measured("sourceReadback") {
+            try source.unlock(password: password)
+            try verify(source, expected)
+            source.lock()
+        }
+        // Only the disposable, authenticated source can be released at this point.
+        try fm.removeItem(at: source.root)
+        try space("split", Int(archiveSize) + reserve / 2)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        let saved = try measured("splitAndReadback") {
+            if bytes == fullSize {
+                return try BackupPartSet.split(file, into: folder, expectedDigest: archiveDigest)
+            }
+            return try BackupPartSet.split(file, into: folder, partBytes: 2_500_000, expectedDigest: archiveDigest)
+        }
+        let grouped = try BackupPartSet.group(Array(saved.urls.reversed()))
+        guard grouped.count == 1, case .parts(let set) = grouped[0],
+              set.urls.count == 13, set.urls == saved.urls, set.byteCount == archiveSize else {
+            throw Failure(reason: "invalidPartSet")
+        }
+        print("CALC84_LARGE archiveBytes=\(archiveSize) logicalBackups=1 parts=\(set.urls.count)")
+        try fm.removeItem(at: file)
+        try space("restore", Int(archiveSize) + reserve / 2)
+        let restoredURL = root.appendingPathComponent("restored")
+        try measured("restore") {
+            let repository = VaultRepository(root: restoredURL)
+            try repository.restore(from: .parts(set), password: password)
+            try check(!repository.restorationRecoveredMetadata, "degradedRestore")
+            repository.lock()
+        }
+        let input = try measured("reopenAndVerify") {
+            let reopened = VaultRepository(root: restoredURL)
+            try reopened.unlock(password: password)
+            defer { reopened.lock() }
+            try verify(reopened, expected)
+            return ReviewSource(id: UUID(), root: restoredURL, credential: try reopened.credential())
+        }
+        try fm.removeItem(at: folder)
+        try space("import", Int(archiveSize) + reserve / 2)
+        let destination = VaultRepository(root: root.appendingPathComponent("destination"))
+        defer { destination.lock() }
+        let destinationPassword = VaultCode.generateRecovery()
+        try destination.create(password: destinationPassword)
+        let control = Data("Unrelated synthetic original".utf8)
+        let prior = try destination.add(data: control, name: "Control", contentType: "public.data")
+        let count = expected.items.count
+        let plan = try measured("review") { try destination.review([input]) }
+        try check(plan.suggested.count == count && plan.incoming == plan.suggested, "review")
+        let result = try measured("import") {
+            try destination.applyReview(plan, selected: plan.suggested, skipDuplicates: true)
+        }
+        try check(result.added == count && result.skipped == 0, "importCounts")
+        destination.lock()
+        try destination.unlock(password: destinationPassword)
+        try measured("verifyImport") {
+            try check(try destination.contents(of: prior.id) == control, "control")
+            try verify(destination, expected, control: prior.id)
+        }
+        let repeatPlan = try measured("repeatReview") { try destination.review([input]) }
+        try check(repeatPlan.incoming.count == count && repeatPlan.suggested.isEmpty &&
+                  repeatPlan.matches.allSatisfy(\.hasLocal), "duplicates")
+        print("CALC84_LARGE imported=\(count) control=ok metadata=ok hashes=ok")
+    }
+
+    private struct Expected {
+        let items: [VaultItem]
+        let hashes: [String: Data]
+        let albums: [String: AlbumPreference]
+        let directory: AlbumDirectory
+        let policies: CloudPreferences
+    }
+
+    private func seed(_ source: VaultRepository, bytes: Int, in root: URL) throws -> Expected {
+        let count = bytes == fullSize ? 50 : 8
+        let size = bytes / count
+        var ids = [UUID](), hashes = [String: Data]()
+        for index in 0..<count {
+            let name = "Original-\(index).bin"
+            let file = root.appendingPathComponent(name)
+            let output = try VaultStream.newFile(file)
+            var hash = SHA256()
+            var block = Data(repeating: UInt8(index + 1), count: VaultLimits.chunkBytes)
+            for offset in stride(from: 0, to: size, by: block.count) {
+                try Task.checkCancellation()
+                try VaultStream.withChunkPool {
+                    let mark = Data("\(index):\(offset) ".utf8)
+                    block.replaceSubrange(0..<mark.count, with: mark)
+                    let chunk = block.prefix(min(block.count, size - offset))
+                    try output.write(contentsOf: chunk)
+                    hash.update(data: chunk)
+                }
+            }
+            try output.close()
+            hashes[name] = Data(hash.finalize())
+            let item = try source.add(file: file, name: name, contentType: "public.data",
+                                      details: .init(captured: Date(timeIntervalSince1970: Double(1_700_000_000 + index))))
+            ids.append(item.id)
+            try fm.removeItem(at: file)
+        }
+        try check(source.items.reduce(0) { $0 + $1.byteCount } == bytes && Set(hashes.values).count == count, "originals")
+        try source.organize(ids: Set(ids), albums: ["Garden", "Coast"], tags: ["beach", "Beach"], mode: .add)
+        try source.setAlbumPreference(.init(pinned: true, coverID: ids[0]), name: "Garden")
+        try source.setAlbumPreference(.init(collageIDs: Array(ids[1...4])), name: "Coast")
+        try source.changeFolder(.create("Personal"))
+        let folder = try XCTUnwrap(source.albumDirectory().folders.first)
+        try source.changeFolder(.move(["Garden", "Coast"], to: folder.id))
+        try source.update(id: ids[0], favorite: true)
+        try source.setPreviewHidden(ids: [ids[0], ids[1]], enabled: true)
+        try source.setDeletionProtection(ids: [ids[0], ids[2]], enabled: true)
+        try source.setCloudLock(ids: [ids[0], ids[3]], enabled: true)
+        var mega = try source.cloudPreferences().mega
+        mega.blocked.insert(ids[4])
+        mega.selected.insert(ids[5])
+        try source.setCloudPolicy(mega, provider: .mega)
+        return try Expected(items: source.items, hashes: hashes, albums: source.albumPreferences(),
+                            directory: source.albumDirectory(), policies: source.cloudPreferences())
+    }
+
+    private func verify(_ vault: VaultRepository, _ expected: Expected, control: UUID? = nil) throws {
+        let directory = try vault.albumDirectory(), policies = try vault.cloudPreferences()
+        let albums = try vault.albumPreferences()
+        if control == nil {
+            try check(vault.items == expected.items && directory == expected.directory &&
+                      policies == expected.policies && albums == expected.albums, "restoredMetadata")
+        }
+        // Authenticate and hash plaintext one chunk at a time without another 25 GB export.
+        let header = try JSONDecoder().decode(VaultHeader.self, from: Data(contentsOf: vault.root.appendingPathComponent("header.json")))
+        let key = try SymmetricKey(data: vault.credential().key)
+        let copies = vault.items.filter { $0.id != control }
+        try check(copies.count == expected.items.count, "resourceCount")
+        var mapped = [UUID: UUID]()
+        for item in expected.items {
+            try Task.checkCancellation()
+            let copy = try XCTUnwrap(copies.first { $0.name == item.name })
+            let path = vault.root.appendingPathComponent(copy.id.uuidString + ".enc")
+            let hash = try VaultStream.digest(path, size: copy.byteCount, key: key,
+                                              context: VaultRepository.context(header, copy.id.uuidString))
+            try check(hash == expected.hashes[item.name], "payload")
+            guard control != nil else { continue }
+            try check(copy.visible && copy.id != item.id && copy.byteCount == item.byteCount &&
+                      copy.contentType == item.contentType && copy.captured == item.captured &&
+                      copy.tags == item.tags && copy.albumNames == item.albumNames && copy.favorite == item.favorite &&
+                      copy.isPreviewHidden == item.isPreviewHidden && copy.isDeletionProtected == item.isDeletionProtected,
+                      "importedMetadata")
+            mapped[item.id] = copy.id
+        }
+        guard control != nil else { return }
+        try check(directory.folders.map(\.name) == ["Personal"] && albums.count == 2, "folder")
+        for (name, preference) in expected.albums {
+            try check(directory.folderID(for: name) == directory.folders.first?.id &&
+                      albums[name] == preference.remappingCovers { mapped[$0] }, "cover")
+        }
+        for provider in CloudProvider.backupProviders {
+            let exclusions = Set(expected.policies[provider].blocked.compactMap { mapped[$0] })
+            try check(policies[provider] == CloudBackupPolicy(blocked: exclusions), "providerPolicy")
+        }
+    }
+
+    private struct Failure: Error { let reason: String }
+    private func check(_ passed: Bool, _ reason: String) throws {
+        guard passed else { throw Failure(reason: reason) }
+    }
+    private func measured<T>(_ stage: String, _ work: () throws -> T) throws -> T {
+        try Task.checkCancellation()
+        let start = ProcessInfo.processInfo.systemUptime
+        let result = try work()
+        let elapsed = ProcessInfo.processInfo.systemUptime - start
+        print("CALC84_LARGE done=\(stage) milliseconds=\(Int(elapsed * 1000))")
+        return result
+    }
+}

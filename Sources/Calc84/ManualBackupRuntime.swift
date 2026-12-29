@@ -113,8 +113,8 @@ final class OwnedBackupArchive: Sendable {
             var succeeded = false
             defer { if !succeeded { try? FileManager.default.removeItem(at: directory) } }
             let url = directory.appendingPathComponent(BackupFolder.filename())
-            try authority.write(to: url, progress: progress)
-            let digest = try BackupCopy.digest(url) { completed, total in
+            let digest = try authority.writeWithDigest(to: url, progress: progress)
+            try BackupCopy.verify(url, expected: digest) { completed, total in
                 progress(.init(stage: .checkingArchive, completed: completed, total: total))
             }
             try Task.checkCancellation()

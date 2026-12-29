@@ -1069,8 +1069,7 @@ final class VaultModel: ObservableObject {
     private func createManualArchive(_ run: ManualBackupRun, password: String? = nil) async throws -> OwnedBackupArchive {
         try requireCurrent(run)
         guard unlocked, !interrupted else { throw CancellationError() }
-        // Snapshot + archive + a possible provider copy, plus fixed metadata room.
-        try StoragePreflight.require(bytes: items.reduce(Int64(0)) { $0 + Int64($1.byteCount) } * 3)
+        try StoragePreflight.require(bytes: StorageBudget.archivePreparation(items))
         let report = manualProgress(run)
         let work = Task { try await OwnedBackupArchive.create(engine: engine, password: password, progress: report) }
         run.cancelWork = { work.cancel() }

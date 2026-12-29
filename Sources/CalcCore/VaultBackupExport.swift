@@ -44,6 +44,19 @@ public struct VaultBackupExport: Sendable {
     /// and assembling it. Source removal or damage fails closed; originals are
     /// never changed. Callers retain their mutation gate through this operation.
     public func write(to destination: URL, progress: @Sendable (BackupProgress) -> Void = { _ in }) throws {
+        try writeSnapshot(to: destination, progress: progress, written: { _ in })
+    }
+
+    /// Return the fingerprint of the emitted bytes for comparison with a
+    /// separately reopened file. Do not derive the expected value from disk.
+    public func writeWithDigest(to destination: URL, progress: @Sendable (BackupProgress) -> Void = { _ in }) throws -> Data {
+        var hash = SHA256()
+        try writeSnapshot(to: destination, progress: progress) { hash.update(data: $0) }
+        return Data(hash.finalize())
+    }
+
+    private func writeSnapshot(to destination: URL, progress: @Sendable (BackupProgress) -> Void,
+                               written: (Data) -> Void) throws {
         try Task.checkCancellation()
         let archive = try archiveIdentity()
         let fm = FileManager.default
@@ -111,7 +124,12 @@ public struct VaultBackupExport: Sendable {
         }
         let prepared = try Calc84BackupArchive.prepare(header: headerBytes, index: archive.index,
             records: records, key: archive.key)
-        try Calc84BackupArchive.write(prepared, sources: snapshot, to: destination, progress: progress)
+        try Calc84BackupArchive.assemble(prepared, sources: snapshot, to: destination,
+                                         progress: progress, written: written) { id in
+            // Only files created in this operation's private staging directory
+            // are disposable. The live library never supplies these paths.
+            try fm.removeItem(at: stage.appendingPathComponent(id.uuidString))
+        }
     }
 
     private func reencrypt(_ item: VaultItem, source: URL, to destination: URL,

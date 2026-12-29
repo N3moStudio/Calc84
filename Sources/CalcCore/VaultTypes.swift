@@ -112,9 +112,12 @@ public struct BackupVerification: Sendable {
 
 /// In-memory setup input only. Never persist or log source recovery secrets.
 public struct SetupBackupSource: Sendable {
-    public let url: URL
+    public let archive: BackupArchiveSource
     public let recovery: String
-    public init(url: URL, recovery: String) { self.url = url; self.recovery = recovery }
+    /// Compatibility for existing single-file callers. Consume archive when reading.
+    public var url: URL { archive.urls[0] }
+    public init(url: URL, recovery: String) { self.init(archive: .single(url), recovery: recovery) }
+    public init(archive: BackupArchiveSource, recovery: String) { self.archive = archive; self.recovery = recovery }
 }
 
 public enum VaultCode {

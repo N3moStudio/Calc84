@@ -62,6 +62,52 @@ final class VaultBackupExportTests: XCTestCase {
         }
     }
 
+    func testAssemblyReleasesOnlyVerifiedSnapshotFilesAndReturnsEmittedDigest() throws {
+        let repository = try source()
+        for i in 1...4 {
+            _ = try repository.add(data: Data(repeating: UInt8(i), count: 8192),
+                                   name: "Clip \(i)", contentType: "public.data")
+        }
+        let originals = try repository.items.map { try repository.contents(of: $0.id) }
+        let folder = try XCTUnwrap(root)
+        let encrypted = try repository.items.map {
+            try Data(contentsOf: repository.root.appendingPathComponent($0.id.uuidString + ".enc"))
+        }
+        for key in [nil, UUID().uuidString] as [String?] {
+            let destination = root.appendingPathComponent(UUID().uuidString)
+            let digest = try repository.backupExport(password: key).writeWithDigest(to: destination) { event in
+                guard event.stage == .writingArchive, event.completed == event.total else { return }
+                // At the last completed write only the current resource should
+                // still be present. Its digest has yet to be checked.
+                let fm = FileManager.default
+                let all = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                let snapshot = all?.first { $0.lastPathComponent.hasPrefix("snapshot-") }
+                let remaining = snapshot.flatMap { try? fm.contentsOfDirectory(atPath: $0.path) }
+                XCTAssertEqual(remaining?.count, 1)
+            }
+            try BackupCopy.verify(destination, expected: digest)
+            let restored = VaultRepository(root: root.appendingPathComponent(UUID().uuidString))
+            try restored.restore(from: destination, password: key ?? password)
+            XCTAssertEqual(try restored.items.map { try restored.contents(of: $0.id) }, originals)
+            XCTAssertEqual(try repository.items.map {
+                try Data(contentsOf: repository.root.appendingPathComponent($0.id.uuidString + ".enc"))
+            }, encrypted)
+            try assertNoSnapshots()
+        }
+    }
+
+    func testPreparationSpaceUsesLargestResourceInsteadOfAnExtraLibrary() throws {
+        let samples = (0..<50).map { i in
+            VaultItem(id: UUID(), name: String(i), contentType: "public.movie", byteCount: 500_000_000, added: Date())
+        }
+        let estimate = try StorageBudget.archivePreparation(samples)
+        XCTAssertGreaterThan(estimate, 25_500_000_000)
+        XCTAssertLessThan(estimate, 25_600_000_000)
+        let singleMovie = VaultItem(id: UUID(), name: "Single", contentType: "public.movie",
+                                    byteCount: 25_000_000_000, added: Date())
+        XCTAssertGreaterThan(try StorageBudget.archivePreparation([singleMovie]), 50_000_000_000)
+    }
+
     func testDamagedResourceCannotProduceAReadyArchive() throws {
         let repository = try source(), item = try XCTUnwrap(repository.items.first)
         let authority = try repository.backupExport()

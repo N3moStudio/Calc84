@@ -123,6 +123,15 @@ public enum Calc84BackupArchive {
 
     public static func write(_ prepared: Prepared, sources: [UUID: URL], to destination: URL,
                              progress: @Sendable (BackupProgress) -> Void = { _ in }) throws {
+        try assemble(prepared, sources: sources, to: destination, progress: progress,
+                     written: { _ in }, consumed: { _ in })
+    }
+
+    /// The ordinary writer leaves every source untouched. A private snapshot
+    /// owner can release each temporary file once its digest is verified.
+    static func assemble(_ prepared: Prepared, sources: [UUID: URL], to destination: URL,
+                         progress: @Sendable (BackupProgress) -> Void, written didWrite: (Data) -> Void,
+                         consumed: (UUID) throws -> Void) throws {
         try Task.checkCancellation()
         _ = try decodeEnvelope(prepared.envelope)
         try validate(prepared.records)
@@ -131,9 +140,13 @@ public enum Calc84BackupArchive {
         let output = try createExclusive(destination)
         var finished = false
         defer { try? output.close(); if !finished { try? FileManager.default.removeItem(at: destination) } }
-        try output.write(contentsOf: magic)
-        try VaultStream.number(UInt64(prepared.envelope.count), to: output)
-        try output.write(contentsOf: prepared.envelope)
+        func emit(_ data: Data) throws {
+            try output.write(contentsOf: data)
+            didWrite(data)
+        }
+        try emit(magic)
+        try VaultStream.number(UInt64(prepared.envelope.count), to: output, didWrite: didWrite)
+        try emit(prepared.envelope)
         let total = prepared.records.reduce(Int64(0)) { $0 + Int64($1.bytes) }
         var written: Int64 = 0
         progress(.init(stage: .writingArchive, completed: 0, total: total))
@@ -141,16 +154,18 @@ public enum Calc84BackupArchive {
             guard let url = sources[record.id], try fileSize(url) == UInt64(record.bytes) else { throw VaultError.invalidBackup }
             let input = try FileHandle(forReadingFrom: url)
             defer { try? input.close() }
-            try copy(input, count: record.bytes, to: output, expectedDigest: record.sha256) { copied in
+            try copy(read: { try VaultStream.exact($0, from: input) }, count: record.bytes,
+                     to: output, expectedDigest: record.sha256, didWrite: didWrite) { copied in
                 progress(.init(stage: .writingArchive, completed: written + Int64(copied), total: total))
             }
             written += Int64(record.bytes)
             guard (try input.read(upToCount: 1) ?? Data()).isEmpty else { throw VaultError.changed }
+            try consumed(record.id)
         }
         try Task.checkCancellation()
-        try output.write(contentsOf: prepared.envelope)
-        try VaultStream.number(UInt64(prepared.envelope.count), to: output)
-        try output.write(contentsOf: footerMagic)
+        try emit(prepared.envelope)
+        try VaultStream.number(UInt64(prepared.envelope.count), to: output, didWrite: didWrite)
+        try emit(footerMagic)
         try output.synchronize()
         finished = true
     }
@@ -173,10 +188,15 @@ public enum Calc84BackupArchive {
     }
 
     public static func read(_ url: URL, allowIncompletePayload: Bool = false, unlock: (Data) throws -> SymmetricKey) throws -> Opened {
+        try read(.single(url), allowIncompletePayload: allowIncompletePayload, unlock: unlock)
+    }
+
+    static func read(_ source: BackupArchiveSource, allowIncompletePayload: Bool = false,
+                     unlock: (Data) throws -> SymmetricKey) throws -> Opened {
         try Task.checkCancellation()
-        let size = try fileSize(url)
+        let size = UInt64(try source.size())
         guard size >= 32, size <= UInt64(VaultLimits.backupBytes) else { throw VaultError.invalidBackup }
-        let input = try FileHandle(forReadingFrom: url)
+        let input = try source.reader()
         defer { try? input.close() }
         // Reuse only exact-header keys: the two catalogs normally share a header,
         // so expensive password derivation occurs once without trusting a digest.
@@ -186,7 +206,7 @@ public enum Calc84BackupArchive {
             do {
                 try Task.checkCancellation()
                 try input.seek(toOffset: offset)
-                let raw = try VaultStream.exact(Int(length), from: input)
+                let raw = try input.exact(Int(length))
                 return try authenticate(raw) { header in
                     if let existing = keys[header] { return existing }
                     let key = try unlock(header); keys[header] = key; return key
@@ -196,16 +216,16 @@ public enum Calc84BackupArchive {
         }
         var front: Candidate?
         try input.seek(toOffset: 0)
-        if try VaultStream.exact(8, from: input) == magic {
-            let length = try VaultStream.number(from: input)
+        if try input.exact(8) == magic {
+            let length = try input.exact(8).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
             front = try candidate(at: 16, length: length)
         }
         var back: Candidate?
         var footerOffset: UInt64?
         try input.seek(toOffset: size - 8)
-        if try VaultStream.exact(8, from: input) == footerMagic {
+        if try input.exact(8) == footerMagic {
             try input.seek(toOffset: size - 16)
-            let length = try VaultStream.number(from: input)
+            let length = try input.exact(8).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
             if length <= size - 16 {
                 let offset = size - 16 - length
                 back = try candidate(at: offset, length: length)
@@ -225,17 +245,21 @@ public enum Calc84BackupArchive {
     /// removes that file; no other archive resource is affected. The repository
     /// must additionally authenticate each resource's existing AEAD before import.
     public static func copyResource(from source: URL, opened: Opened, record: Record, to destination: URL) throws {
+        try copyResource(from: .single(source), opened: opened, record: record, to: destination)
+    }
+
+    static func copyResource(from source: BackupArchiveSource, opened: Opened, record: Record, to destination: URL) throws {
         try Task.checkCancellation()
-        guard try fileSize(source) == opened.archiveSize,
+        guard try source.size() == opened.archiveSize,
               let location = opened.locations[record.id],
               opened.records[location.index] == record else { throw VaultError.invalidBackup }
-        let input = try FileHandle(forReadingFrom: source)
+        let input = try source.reader()
         defer { try? input.close() }
         try input.seek(toOffset: location.offset)
         let output = try createExclusive(destination)
         var finished = false
         defer { try? output.close(); if !finished { try? FileManager.default.removeItem(at: destination) } }
-        try copy(input, count: record.bytes, to: output, expectedDigest: record.sha256)
+        try copy(read: input.exact, count: record.bytes, to: output, expectedDigest: record.sha256)
         try output.synchronize(); finished = true
     }
 
@@ -290,15 +314,18 @@ public enum Calc84BackupArchive {
         guard (try input.read(upToCount: 1) ?? Data()).isEmpty else { throw VaultError.changed }
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
-    private static func copy(_ input: FileHandle, count: Int, to output: FileHandle, expectedDigest: String,
-                             progress: (Int) -> Void = { _ in }) throws {
+    private static func copy(read: (Int) throws -> Data, count: Int, to output: FileHandle, expectedDigest: String,
+                             didWrite: (Data) -> Void = { _ in }, progress: (Int) -> Void = { _ in }) throws {
         var hash = SHA256(), remaining = count
         var lastReport = ProcessInfo.processInfo.systemUptime
         while remaining > 0 {
             try Task.checkCancellation()
             try VaultStream.withChunkPool {
-                let data = try VaultStream.exact(min(VaultLimits.chunkBytes, remaining), from: input)
-                hash.update(data: data); try output.write(contentsOf: data); remaining -= data.count
+                let data = try read(min(VaultLimits.chunkBytes, remaining))
+                hash.update(data: data)
+                try output.write(contentsOf: data)
+                didWrite(data)
+                remaining -= data.count
             }
             let now = ProcessInfo.processInfo.systemUptime
             if remaining == 0 || now - lastReport >= 0.1 {

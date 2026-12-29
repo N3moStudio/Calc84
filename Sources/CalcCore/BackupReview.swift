@@ -50,6 +50,9 @@ public struct ReviewMatch: Identifiable, Sendable {
 
 public struct ImportReview: Sendable {
     public let matches: [ReviewMatch]
+    /// Available only when every original already has an active local match.
+    /// Deselecting new items never enables a metadata-only action.
+    public internal(set) var missingDetails: BackupMissingDetails? = nil
     let sources: [ReviewSource]
     let sourceRevisions: [UUID: Data]
     let sourceDirectories: [UUID: AlbumDirectory]

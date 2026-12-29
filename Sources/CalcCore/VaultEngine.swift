@@ -101,6 +101,9 @@ public actor VaultEngine {
     public func importReview(_ review: ImportReview, selected: Set<ReviewItemID>, skipDuplicates: Bool) throws -> BackupImportResult {
         try repository.applyReview(review, selected: selected, skipDuplicates: skipDuplicates)
     }
+    public func restoreMissingDetails(_ review: ImportReview) throws -> BackupImportResult {
+        try repository.applyMissingDetails(review)
+    }
     public func export(to: URL, progress: @Sendable (BackupProgress) -> Void = { _ in }) throws {
         try repository.exportBackup(to: to, progress: progress)
     }
@@ -119,6 +122,9 @@ public actor VaultEngine {
         try repository.automaticCloudPlan(provider: provider, receipt: receipt)
     }
     public func restore(from: URL, password: String) throws -> [VaultItem] {
+        try restore(from: .single(from), password: password)
+    }
+    public func restore(from: BackupArchiveSource, password: String) throws -> [VaultItem] {
         try repository.restore(from: from, password: password)
         return repository.items
     }
@@ -141,6 +147,9 @@ public actor VaultEngine {
         try verifyBackupDetails(from: from, password: password).itemCount
     }
     public func verifyBackupDetails(from: URL, password: String) throws -> BackupVerification {
+        try verifyBackupDetails(from: .single(from), password: password)
+    }
+    public func verifyBackupDetails(from: BackupArchiveSource, password: String) throws -> BackupVerification {
         let temporary = repository.root.deletingLastPathComponent().appendingPathComponent("verify-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: temporary) }
         let verifier = VaultRepository(root: temporary)
