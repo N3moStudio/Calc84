@@ -24,7 +24,7 @@ final class BackupSelection: Identifiable, Sendable {
         source = .single(url)
         access = url.startAccessingSecurityScopedResource()
         // An asCopy callback alone doesn't authorize deletion of a provider URL.
-        ownedFile = owned ? OwnedFile(url, staged: false) : nil
+        ownedFile = owned ? Self.leases.acquire(url, staged: false) : nil
         retained = []
     }
 
@@ -40,12 +40,38 @@ final class BackupSelection: Identifiable, Sendable {
     }
 
     deinit {
-        if let ownedFile, ownedFile.matches(url) { try? FileManager.default.removeItem(at: url) }
+        if let ownedFile { Self.leases.release(ownedFile, at: url) }
         if access { url.stopAccessingSecurityScopedResource() }
     }
 
+    // Two picker callbacks can describe the same temporary file. A rejected
+    // duplicate must not remove a part retained for a later retry. Keep only
+    // identity counts in memory, and recheck the path at the last release.
+    private static let leases = CopyLeases()
+    private final class CopyLeases: @unchecked Sendable {
+        private let lock = NSLock()
+        private var counts: [OwnedFile: Int] = [:]
+
+        func acquire(_ url: URL, staged: Bool) -> OwnedFile? {
+            lock.withLock {
+                guard let file = OwnedFile(url, staged: staged) else { return nil }
+                counts[file, default: 0] += 1
+                return file
+            }
+        }
+
+        func release(_ file: OwnedFile, at url: URL) {
+            lock.withLock {
+                guard let count = counts[file] else { return }
+                if count > 1 { counts[file] = count - 1; return }
+                counts.removeValue(forKey: file)
+                if file.matches(url) { try? FileManager.default.removeItem(at: url) }
+            }
+        }
+    }
+
     /// A path can be reused by the picker. Never protect or unlink its replacement.
-    private struct OwnedFile: Equatable, Sendable {
+    private struct OwnedFile: Hashable, Sendable {
         let staged: Bool
         let device: UInt64
         let inode: UInt64
@@ -80,6 +106,10 @@ final class BackupSelection: Identifiable, Sendable {
         fileprivate let id: UUID
         let numbers: [Int]
         let total: Int
+
+        // Grouping already rejected duplicate part numbers. Any additional
+        // files must belong to another logical backup.
+        var hasOtherBackups: Bool { files.count > total - numbers.count }
 
         var message: String {
             let list = numbers.prefix(8).map(String.init).formatted(.list(type: .and))
@@ -174,7 +204,7 @@ final class BackupSelection: Identifiable, Sendable {
                 let copy = try TemporaryFiles.fresh(extension: isPart ? BackupPartSet.filenameExtension : "calc84backup")
                 // Exclusive creation applies complete protection before the first byte.
                 try BackupCopy.copyCancellable(coordinated, to: copy, expected: BackupCopy.digest(coordinated))
-                guard let local = OwnedFile(copy, staged: true) else {
+                guard let local = Self.leases.acquire(copy, staged: true) else {
                     try? FileManager.default.removeItem(at: copy)
                     throw VaultError.changed
                 }

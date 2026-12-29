@@ -266,7 +266,7 @@ struct BackupImportView: View {
         .onChange(of: input.backup?.id) { _, id in
             key = ""; selectedKeyID = id; review.clear()
         }
-        .onChange(of: input.readyGroupID) { _, id in
+        .onChange(of: input.automaticGroupID) { _, id in
             if id != nil { openSelection() }
         }
         .sheet(isPresented: $openingGroup) {
@@ -301,7 +301,7 @@ struct BackupImportView: View {
         } message: { Text(importError ?? "") }
     }
     private func openSelection() {
-        guard input.readyGroupID != nil, !openingGroup else { return }
+        guard !openingGroup, input.beginOpeningGroup() else { return }
         guard input.selections.count + batch.files.count <= 32 else {
             importError = BackupPartError.tooManyBackups.localizedDescription
             return

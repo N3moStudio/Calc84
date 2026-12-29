@@ -104,6 +104,7 @@ private struct AccessView: View {
                 if backupInput.selections.count > 1 {
                     Section {
                         Button("Open Backups") {
+                            guard backupInput.beginOpeningGroup() else { return }
                             focusedField = nil
                             openingGroup = true
                         }.buttonStyle(ImportButtonStyle())

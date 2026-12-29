@@ -38,15 +38,27 @@ final class BackupInputModel: ObservableObject {
     private var preparation: Task<Void, Never>?
     private var generation = UUID()
     @Published private var fileSheetActive = false
+    private var autoPresentGroup = false
     // File coordination may finish either before or after UIKit's dismissal.
     // Never present a password sheet until the actual picker has left.
     var readyGroupID: UUID? {
         !working && !isChoosing && !fileSheetActive && !remaining.isEmpty ? backup?.id : nil
     }
 
+    // Dismissing a new picker can make an earlier group ready again.
+    // Show its password sheet only if the user explicitly opens that group.
+    var automaticGroupID: UUID? { autoPresentGroup ? readyGroupID : nil }
+    func beginOpeningGroup() -> Bool {
+        guard readyGroupID != nil else { return false }
+        request = nil // A late replacement must not switch the files under this sheet.
+        autoPresentGroup = false
+        return true
+    }
+
     func choose(_ kind: Kind) {
         guard !isChoosing, !working else { return }
         error = nil; notice = nil
+        autoPresentGroup = false
         fileSheetActive = kind == .file
         request = Request(kind: kind)
         isChoosing = true
@@ -135,6 +147,7 @@ final class BackupInputModel: ObservableObject {
     }
     func usePrepared(_ selections: [BackupSelection]) {
         request = nil; missing = nil
+        autoPresentGroup = selections.count > 1
         remaining = Array(selections.dropFirst())
         backup = selections.first; entries = []; folder = nil; error = nil; notice = nil
     }
@@ -146,6 +159,7 @@ final class BackupInputModel: ObservableObject {
         // Invalidate the old selection before the worker can fail or be cancelled.
         backup = nil; remaining = []; working = true; error = nil; notice = nil
         let parent = folder, previous = missing, ticket = generation
+        let chooseOne = "Choose one backup or all the parts of one backup."
         preparation = Task {
             defer { if ticket == generation { working = false; preparation = nil } }
             let worker = Task.detached(priority: .userInitiated) {
@@ -160,12 +174,17 @@ final class BackupInputModel: ObservableObject {
                 try Task.checkCancellation()
                 guard !groups.isEmpty else { throw VaultError.invalidBackup }
                 guard multiple || groups.count == 1 else {
-                    throw MediaBridge.failure("Choose one backup or all the parts of one backup.")
+                    throw MediaBridge.failure(chooseOne)
                 }
                 // Publish the queue in one step, only after every selected set is complete.
                 usePrepared(groups)
             } catch let incomplete as BackupSelection.MissingParts {
                 guard !Task.isCancelled else { return }
+                guard multiple || !incomplete.hasOtherBackups else {
+                    missing = nil
+                    error = chooseOne
+                    return
+                }
                 missing = incomplete
                 error = incomplete.message
             } catch {

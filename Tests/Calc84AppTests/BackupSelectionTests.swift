@@ -293,5 +293,140 @@ final class BackupSelectionTests: XCTestCase {
         XCTAssertFalse(input.working)
         try BackupFileProbe.validate(file)
     }
+
+    func testReplacementPickerDismissalDoesNotAutoOpenPreviousMultipleSelection() async throws {
+        let (file, parts) = try sample()
+        let input = BackupInputModel()
+        for cancelled in [false, true] {
+            for early in [true, false] {
+                input.invalidate()
+                input.choose(.file)
+                input.pickedCopies(([file] + parts.urls).map { BackupSelection($0) }, for: try XCTUnwrap(input.request))
+                input.fileSheetClosed()
+                try await settle(input)
+                let initial = try XCTUnwrap(input.automaticGroupID)
+                XCTAssertTrue(input.beginOpeningGroup())
+                let initialOrder = input.selections.map(\.id)
+                // User closes Open Backups and chooses a replacement.
+                input.choose(.file)
+                let request = try XCTUnwrap(input.request)
+                XCTAssertNil(input.automaticGroupID)
+                if early {
+                    input.isChoosing = false; input.fileSheetClosed()
+                    XCTAssertNil(input.automaticGroupID, "Picker dismissed before callback, previous selection must not auto-present")
+                }
+                let replacement = cancelled ? [] : (parts.urls + [file]).map { BackupSelection($0) }
+                input.pickedCopies(replacement, for: request)
+                if !early { input.fileSheetClosed() }
+                try await settle(input)
+                if cancelled {
+                    XCTAssertEqual(input.selections.map(\.id), initialOrder)
+                    XCTAssertNil(input.automaticGroupID, "Cancelling a replacement must not auto-reopen a previously closed group")
+                    XCTAssertTrue(input.beginOpeningGroup(), "An explicit Open Backups can resume these files")
+                } else {
+                    XCTAssertNotEqual(try XCTUnwrap(input.automaticGroupID), initial)
+                    XCTAssertEqual(input.selections.map(\.source.urls.count), [parts.urls.count, 1])
+                }
+            }
+        }
+    }
+
+    func testCheckRejectsAnExtraBackupBeforeAskingForMissingParts() async throws {
+        let (file, parts) = try sample()
+        let input = BackupInputModel()
+        input.choose(.file)
+        let captures = ([file] + Array(parts.urls.dropLast())).map { BackupSelection($0) }
+        input.pickedCopies(captures, for: try XCTUnwrap(input.request), multiple: false)
+        input.fileSheetClosed()
+        try await settle(input)
+        XCTAssertTrue(input.selections.isEmpty)
+        XCTAssertFalse(input.hasMissingParts, "A single check cannot succeed by providing another piece of a second backup")
+        XCTAssertTrue(input.error?.contains("Choose one backup") == true)
+        // Selecting only the incomplete set should still accept just the missing part.
+        input.choose(.file)
+        input.pickedCopies(Array(captures.dropFirst()), for: try XCTUnwrap(input.request), multiple: false)
+        input.fileSheetClosed()
+        try await settle(input)
+        XCTAssertTrue(input.hasMissingParts)
+        input.choose(.file)
+        let last = BackupSelection(try XCTUnwrap(parts.urls.last))
+        input.pickedCopies([last], for: try XCTUnwrap(input.request), multiple: false)
+        input.fileSheetClosed()
+        try await settle(input)
+        XCTAssertNil(input.error)
+        XCTAssertFalse(input.hasMissingParts)
+        XCTAssertEqual(input.selections.map(\.source.urls.count), [parts.urls.count])
+        XCTAssertNil(input.automaticGroupID)
+    }
+
+    func testManualOpenAfterDismissalRetiresAnOutstandingPickerResult() async throws {
+        let (file, parts) = try sample()
+        let input = BackupInputModel()
+        input.choose(.file)
+        let files = ([file] + parts.urls).map { BackupSelection($0) }
+        input.pickedCopies(files, for: try XCTUnwrap(input.request))
+        input.fileSheetClosed()
+        try await settle(input)
+        let original = input.selections.map(\.id)
+        input.choose(.file)
+        let stale = try XCTUnwrap(input.request)
+        input.isChoosing = false
+        input.fileSheetClosed()
+        XCTAssertNil(input.automaticGroupID)
+        XCTAssertTrue(input.beginOpeningGroup())
+        input.pickedCopies(Array(files.reversed()), for: stale)
+        XCTAssertFalse(input.working)
+        XCTAssertEqual(input.selections.map(\.id), original)
+        XCTAssertNil(input.request)
+    }
+
+    func testRepeatedExistingPickerPartCallbackDoesNotInvalidateMissingPartRetry() async throws {
+        let (_, parts) = try sample()
+        let input = BackupInputModel()
+        func select(_ urls: [URL]) async throws {
+            input.choose(.file)
+            let token = try XCTUnwrap(input.request)
+            input.pickedCopies(urls.map { BackupSelection($0, owned: true) }, for: token)
+            input.fileSheetClosed()
+            try await settle(input)
+        }
+        try await select(Array(parts.urls.dropLast()))
+        let missing = try XCTUnwrap(input.missingPartMessage)
+        // As if the user selects a duplicate of the first part a second time
+        // and Files returns a reference to exactly the same temporary file.
+        try await select([parts.urls[0]])
+        XCTAssertEqual(input.missingPartMessage, missing)
+        XCTAssertTrue(fm.fileExists(atPath: parts.urls[0].path))
+        try await select([try XCTUnwrap(parts.urls.last)])
+        XCTAssertNil(input.error)
+        XCTAssertEqual(input.backup?.source.urls, parts.urls)
+        input.clearSelection()
+        XCTAssertTrue(parts.urls.allSatisfy { !fm.fileExists(atPath: $0.path) })
+    }
+
+    func testSubmittingRemainingPartsForTwoSeparateSetsPreservesOrder() async throws {
+        let (file, first) = try sample()
+        let second = try BackupPartSet.split(file, into: root, partBytes: 8192)
+        let input = BackupInputModel()
+        func select(_ urls: [URL]) async throws {
+            input.choose(.file)
+            let token = try XCTUnwrap(input.request)
+            input.pickedCopies(urls.map { BackupSelection($0, owned: true) }, for: token)
+            input.fileSheetClosed()
+            try await settle(input)
+        }
+        try await select([file] + Array(first.urls.dropLast()) + Array(second.urls.dropFirst()))
+        XCTAssertTrue(input.hasMissingParts)
+        let missingLast = try XCTUnwrap(input.missingPartMessage)
+        XCTAssertTrue(missingLast.contains("Missing part \(first.urls.count)"))
+        try await select([try XCTUnwrap(first.urls.last)])
+        XCTAssertTrue(input.hasMissingParts)
+        XCTAssertTrue(try XCTUnwrap(input.missingPartMessage).contains("Missing part 1"))
+        try await select([second.urls[0]])
+        XCTAssertNil(input.error)
+        XCTAssertEqual(input.selections.map(\.source.urls), [[file], first.urls, second.urls])
+        input.clearSelection()
+        XCTAssertTrue(([file] + first.urls + second.urls).allSatisfy { !fm.fileExists(atPath: $0.path) })
+    }
 }
 #endif
