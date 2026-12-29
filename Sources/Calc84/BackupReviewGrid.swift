@@ -54,6 +54,13 @@ final class BackupBatch: ObservableObject {
     private var refresh: Task<Void, Never>?
     private var generation = UUID()
 
+    // The engine only prepares details when every match has an active local original.
+    // An empty selection by itself never authorizes a change.
+    var missingDetails: BackupMissingDetails? {
+        guard skip, selected.isEmpty, !checking, !refreshingOrganization else { return nil }
+        return plan?.missingDetails
+    }
+
     private static func preview(_ plan: ImportReview, selected: Set<ReviewItemID>,
                                 skip: Bool) async -> BackupOrganizationPreview? {
         let work = Task.detached(priority: .userInitiated) {
@@ -142,13 +149,20 @@ struct BackupReviewGrid: View {
     let plan: ImportReview
     let engine: VaultEngine
     let add: () -> Void
-    let apply: () -> Void
+    let apply: (BackupReviewAction) -> Void
     let cancel: () -> Void
     @Environment(\.calc84Theme) private var theme
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.scenePhase) private var phase
     @EnvironmentObject private var vault: VaultModel
-    @State private var organizationSession: UUID?
+    private struct PreviewSession: Identifiable {
+        enum Kind { case organization, details }
+        let id = UUID()
+        let kind: Kind
+        let generation: UUID
+        let sources: [UUID]
+    }
+    @State private var previewSession: PreviewSession?
     private var accent: Color { Calc84Palette.color(.accent, theme: theme) }
     @State private var filter = ""
     @State private var newest = true
@@ -200,17 +214,38 @@ struct BackupReviewGrid: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { sourceMenu }
         }
-        .onReceive(vault.privacyInterruption) { _ in organizationSession = nil }
-        .sheet(isPresented: Binding(get: { organizationSession != nil }, set: {
-            if !$0 { organizationSession = nil }
-        })) {
-            if phase == .active, vault.unlocked, organizationSession == vault.generation,
-               !batch.refreshingOrganization, let preview = batch.organization {
-                BackupOrganizationSheet(preview: preview)
-                    .presentationDetents(type.isAccessibilitySize ? [.large] : [.medium, .large])
-                    .presentationDragIndicator(.visible)
+        .onReceive(vault.privacyInterruption) { _ in previewSession = nil }
+        .sheet(item: $previewSession) { session in
+            if isCurrent(session) {
+                switch session.kind {
+                case .organization:
+                    if !batch.refreshingOrganization, let preview = batch.organization {
+                        BackupOrganizationSheet(preview: preview)
+                            .presentationDetents(type.isAccessibilitySize ? [.large] : [.medium, .large])
+                            .presentationDragIndicator(.visible)
+                    }
+                case .details:
+                    if let details = batch.missingDetails {
+                        BackupRestoreSheet(details: details) {
+                            guard isCurrent(session), !vault.busy, batch.missingDetails == details else { return }
+                            previewSession = nil
+                            apply(.restoreDetails)
+                        }
+                        .disabled(vault.busy)
+                    }
+                }
             }
         }
+    }
+
+    private func present(_ kind: PreviewSession.Kind) {
+        guard phase == .active, vault.unlocked, !vault.busy, previewSession == nil else { return }
+        previewSession = PreviewSession(kind: kind, generation: vault.generation, sources: batch.files.map(\.id))
+    }
+
+    private func isCurrent(_ session: PreviewSession) -> Bool {
+        phase == .active && vault.unlocked && session.generation == vault.generation &&
+            session.id == previewSession?.id && session.sources == batch.files.map(\.id)
     }
 
     private var sourceMenu: some View {
@@ -243,8 +278,7 @@ struct BackupReviewGrid: View {
                     filters
                     if let preview = batch.organization, vault.unlocked, phase == .active {
                         BackupOrganizationRow(preview: preview) {
-                            guard vault.unlocked, phase == .active, !batch.refreshingOrganization else { return }
-                            organizationSession = vault.generation
+                            if !batch.refreshingOrganization { present(.organization) }
                         }
                         .disabled(batch.refreshingOrganization)
                         .accessibilityHidden(batch.refreshingOrganization)
@@ -324,16 +358,23 @@ struct BackupReviewGrid: View {
                     Text("Skip exact duplicates").font(.headline)
                     if !batch.skip {
                         Text("Tap each copy you want to keep.").font(.footnote).foregroundStyle(ink)
-                    } else if existing + repeats > 0 {
+                    } else if batch.missingDetails == nil && existing + repeats > 0 {
                         Text("\(repeats) duplicates · \(existing) already on device")
                             .font(.footnote).foregroundStyle(ink)
                     }
                 }.fixedSize(horizontal: false, vertical: true)
             }.monochromeSwitch().frame(minHeight: 44).padding(.horizontal, 8)
                 .accessibilityIdentifier("backup.skip")
-            Button(batch.selected.count == 1 ? "Import 1 item" : "Import \(batch.selected.count) items", action: apply)
+            if batch.missingDetails != nil {
+                Button("See What’s Missing") { present(.details) }
+                    .buttonStyle(ImportButtonStyle()).accessibilityIdentifier("backup.seeMissing")
+            } else {
+                Button(batch.selected.count == 1 ? "Import 1 item" : "Import \(batch.selected.count) items") {
+                    apply(.items)
+                }
                 .buttonStyle(ImportButtonStyle()).accessibilityIdentifier("backup.apply")
                 .disabled(batch.selected.isEmpty)
+            }
         }.padding(11)
             .modifier(Calc84Glass(tint: .rose, shape: RoundedRectangle(cornerRadius: 30), interactive: false))
             .padding(.horizontal, 12).padding(.vertical, 6)

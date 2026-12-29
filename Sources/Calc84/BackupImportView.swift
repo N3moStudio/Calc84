@@ -120,14 +120,20 @@ struct BackupImportView: View {
     @State private var removeReceived = false
     @State private var importError: String?
     @State private var resultNotice: String?
+    @State private var restoredSummary: String?
     var body: some View {
         Group {
             if let result {
                 ContentUnavailableView {
-                    Label("Added to Your Library", systemImage: "checkmark.circle")
+                    Label(restoredSummary == nil ? "Added to Your Library" : "Details Restored",
+                          systemImage: "checkmark.circle")
                 } description: {
-                    let count = result.added == 1 ? "1 item added" : "\(result.added) items added"
-                    Text("\(count) · \(result.skipped) left out\nYour current recovery key stays the same.")
+                    if let restoredSummary {
+                        Text(restoredSummary)
+                    } else {
+                        let count = result.added == 1 ? "1 item added" : "\(result.added) items added"
+                        Text("\(count) · \(result.skipped) left out\nYour current recovery key stays the same.")
+                    }
                     if let resultNotice { Text(resultNotice) }
                 } actions: {
                     Button("View Library", action: onViewLibrary)
@@ -139,7 +145,8 @@ struct BackupImportView: View {
                 .background(Calc84Palette.color(.canvas, theme: theme).ignoresSafeArea())
             } else if batch.checking || vault.importing {
                 VStack(spacing: 14) {
-                    ProgressView(batch.checking ? "Comparing original files…" : "Importing selected items…")
+                    let work = restoredSummary == nil ? "Importing selected items…" : "Restoring details…"
+                    ProgressView(batch.checking ? "Comparing original files…" : work)
                     if vault.importing { Text("Keep Calc84 open until the import finishes.").font(.footnote) }
                 }
             } else if let plan = batch.plan, input.backup == nil, !input.hasMissingParts, !input.working, input.error == nil {
@@ -333,14 +340,22 @@ struct BackupImportView: View {
         comparison?.cancel(); comparison = nil
         openingGroup = false; key = ""; selectedKeyID = nil
         batch.clear(); review.clear(); input.invalidate()
+        result = nil; resultNotice = nil; restoredSummary = nil
     }
 
-    private func importPreparedBackup() {
-        guard !vault.busy, let plan = batch.plan, !batch.selected.isEmpty else { return }
+    private func importPreparedBackup(_ action: BackupReviewAction) {
+        guard vault.unlocked, !vault.busy, !batch.checking, let plan = batch.plan else { return }
+        switch action {
+        case .items:
+            guard !batch.selected.isEmpty else { return }
+        case .restoreDetails:
+            guard let details = batch.missingDetails else { return }
+            restoredSummary = details.restoredSummary
+        }
         let files = batch.files
         let partial = files.contains(where: \.partial), spareMetadata = files.contains(where: \.spare)
         let all = batch.skip ? batch.selected == plan.suggested : batch.selected == plan.incoming
-        vault.addReviewed(plan, selected: batch.selected, skip: batch.skip) { value in
+        vault.addReviewed(plan, selected: batch.selected, skip: batch.skip, action: action) { value in
             defer { withExtendedLifetime(files) {} }
             switch value {
             case .success(let added):
@@ -352,10 +367,12 @@ struct BackupImportView: View {
                 }
                 // Keep a damaged received backup available for another recovery
                 // attempt. A partial recovery must not silently discard it.
-                if all, !partial, let usedReceipt, shared.entry?.url == usedReceipt,
+                if action == .items, all, !partial, let usedReceipt, shared.entry?.url == usedReceipt,
                    files.contains(where: { $0.original == usedReceipt }) { shared.discard() }
                 batch.clear(); review.clear()
-            case .failure(let error): importError = error.localizedDescription
+            case .failure(let error):
+                restoredSummary = nil
+                importError = error.localizedDescription
             }
         }
     }

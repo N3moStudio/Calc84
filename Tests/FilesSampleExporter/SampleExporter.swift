@@ -74,14 +74,28 @@ private struct SampleView: View {
                                       name: "Meadow.txt", contentType: "public.plain-text")
             try repo.organize(ids: [meadow.id], albums: ["Garden"], tags: [], mode: .add)
             try place("Garden", in: "Personal")
-            try repo.exportBackup(to: downloads.appendingPathComponent("Meadow-sample.calc84backup"))
+            let meadowArchive = downloads.appendingPathComponent("Meadow-sample.calc84backup")
+            try repo.exportBackup(to: meadowArchive)
 
             let harbor = try repo.add(data: Data("Reading at Harbor".utf8),
                                       name: "Harbor.txt", contentType: "public.plain-text")
             try repo.organize(ids: [harbor.id], albums: ["Garden", "Coast"], tags: ["beach", "Beach"], mode: .add)
             try place("Coast", in: "trip")
             try repo.exportBackup(to: downloads.appendingPathComponent("Harbor-sample.calc84backup"))
-            status = "Saved six samples to Downloads"
+
+            if ProcessInfo.processInfo.arguments.contains("--include-vacation") {
+                // Start with the same two originals as Meadow. Only their
+                // memberships, tags and one deletion lock should be missing.
+                let vacation = VaultRepository(root: root.appendingPathComponent("vacation"))
+                try vacation.restore(from: meadowArchive, password: "orchard-rain-test-key")
+                try vacation.organize(ids: Set(vacation.items.map(\.id)), albums: ["Vacation"],
+                                      tags: ["sunset"], mode: .add)
+                try vacation.setDeletionProtection(ids: [meadow.id], enabled: true)
+                try vacation.exportBackup(to: downloads.appendingPathComponent("Vacation-sample.calc84backup"))
+                status = "Saved seven samples to Downloads"
+            } else {
+                status = "Saved six samples to Downloads"
+            }
         } catch { status = error.localizedDescription }
     }
 }

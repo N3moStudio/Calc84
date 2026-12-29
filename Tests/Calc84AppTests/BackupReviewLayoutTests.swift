@@ -105,7 +105,7 @@ final class BackupReviewLayoutTests: XCTestCase {
         vault.items = plan.matches.flatMap(\.copies).filter(\.local).map(\.item)
         vault.unlocked = true
         let content = NavigationStack {
-            BackupReviewGrid(batch: batch, plan: plan, engine: engine, add: {}, apply: {}, cancel: {})
+            BackupReviewGrid(batch: batch, plan: plan, engine: engine, add: {}, apply: { _ in }, cancel: {})
                 .navigationTitle("Review Import").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") {} } }
         }.environmentObject(vault).modifier(AppearanceRoot())

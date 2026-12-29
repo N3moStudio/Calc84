@@ -461,15 +461,24 @@ final class VaultModel: ObservableObject {
         } catch { if ticket == generation { message = error.localizedDescription }; return false }
     }
     func cancelImport() { importTask?.cancel(); status = "Cancelling import…" }
-    func addReviewed(_ plan: ImportReview, selected: Set<ReviewItemID>, skip: Bool,
+    func addReviewed(_ plan: ImportReview, selected: Set<ReviewItemID>, skip: Bool, action: BackupReviewAction,
                      completion: @escaping (Result<BackupImportResult, Error>) -> Void) {
-        guard unlocked, !busy, !selected.isEmpty else { return }
-        let operationToken = beginOperation(); importing = true; progress = 0; status = "Adding encrypted items…"
+        guard unlocked, !busy else { return }
+        switch action {
+        case .items: guard !selected.isEmpty else { return }
+        case .restoreDetails: guard skip, selected.isEmpty, plan.missingDetails != nil else { return }
+        }
+        let operationToken = beginOperation(); importing = true; progress = 0
+        status = action == .restoreDetails ? "Restoring details…" : "Adding encrypted items…"
         let ticket = generation
         importTask = Task {
             defer { endOperation(operationToken); importing = false; importCount = ""; importTask = nil }
             do {
-                let result = try await engine.importReview(plan, selected: selected, skipDuplicates: skip)
+                let result: BackupImportResult
+                switch action {
+                case .items: result = try await engine.importReview(plan, selected: selected, skipDuplicates: skip)
+                case .restoreDetails: result = try await engine.restoreMissingDetails(plan)
+                }
                 guard recordCommittedChange(in: ticket) else { return }
                 let policies = try await engine.cloudPreferences()
                 let preferences = try await engine.albumPreferences()
@@ -478,7 +487,11 @@ final class VaultModel: ObservableObject {
                 items = result.items
                 cloudPreferences = policies
                 albumPreferences = preferences; albumDirectory = directory
-                status = "Added \(result.added) items. Left out \(result.skipped)."
+                if action == .restoreDetails, let details = plan.missingDetails {
+                    status = details.restoredSummary
+                } else {
+                    status = "Added \(result.added) items. Left out \(result.skipped)."
+                }
                 completion(.success(result)); scheduleAutomaticBackup()
             } catch {
                 if ticket == generation {

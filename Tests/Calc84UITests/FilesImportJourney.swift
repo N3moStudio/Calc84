@@ -61,7 +61,7 @@ extension Calc84UITests {
         XCTAssertTrue(title("Downloads").waitForExistence(timeout: 15), host.debugDescription)
     }
 
-    func saveSamples() {
+    func saveSamples(includeVacation: Bool = false) {
         let files = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
         files.activate()
         let browse = files.tabBars["DOC.browsingModeTabBar"].buttons["Browse"]
@@ -69,11 +69,13 @@ extension Calc84UITests {
         XCTAssertTrue(title.waitForExistence(timeout: 30))
 
         let exporter = XCUIApplication(bundleIdentifier: "studio.n3mo.files-sample-exporter")
+        if includeVacation { exporter.launchArguments.append("--include-vacation") }
         exporter.launch()
         let seed = exporter.buttons["Prepare sample files"]
         XCTAssertTrue(seed.waitForExistence(timeout: 15))
         seed.tap()
-        XCTAssertTrue(exporter.staticTexts["Saved six samples to Downloads"].waitForExistence(timeout: 30), exporter.debugDescription)
+        let saved = includeVacation ? "Saved seven samples to Downloads" : "Saved six samples to Downloads"
+        XCTAssertTrue(exporter.staticTexts[saved].waitForExistence(timeout: 30), exporter.debugDescription)
         exporter.terminate()
     }
 
@@ -426,8 +428,110 @@ extension Calc84UITests {
         XCTAssertFalse(app.buttons["View Library"].exists)
     }
 
+    private func reviewSample(_ name: String) {
+        tap("Choose Backup Files")
+        let archive = "\(name)-sample.calc84backup"
+        selectSample(archive, until: app.staticTexts[archive])
+        let key = app.secureTextFields["Backup key or file password"]
+        XCTAssertTrue(key.waitForExistence(timeout: 8))
+        key.tap()
+        key.typeText("orchard-rain-test-key")
+        tap("Review Backup")
+    }
+
+    private func document(_ name: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(
+            format: "label BEGINSWITH %@", "File, \(name),")).firstMatch
+    }
+
+    private func restoreVacationDetails() throws {
+        let meadow = document("Meadow.txt")
+        XCTAssertTrue(meadow.waitForExistence(timeout: 8))
+        XCTAssertFalse(meadow.label.contains("Protected from deletion"))
+        tap("Add to Library")
+        tap("From a Backup")
+        reviewSample("Vacation")
+
+        let see = app.buttons["backup.seeMissing"]
+        let cancel = app.buttons["backup.cancelDetails"]
+        let restore = app.buttons["backup.restoreDetails"]
+        let library = app.buttons["View Library"]
+        func checkReview() {
+            XCTAssertTrue(see.waitForExistence(timeout: 30))
+            XCTAssertEqual(see.label, "See What’s Missing")
+            XCTAssertTrue(see.isEnabled && see.isHittable)
+            let row = app.switches["backup.skip"].firstMatch
+            let skip = row.switches.firstMatch.exists ? row.switches.firstMatch : row
+            XCTAssertEqual(skip.value as? String, "1")
+            XCTAssertFalse(library.exists)
+        }
+        func checkText(_ text: String, line: UInt = #line) {
+            let label = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+            XCTAssertTrue(label.waitForExistence(timeout: 5), "Missing \(text)", line: line)
+        }
+        checkReview()
+        try captureCalculator("overlap-missing")
+        see.tap()
+        XCTAssertTrue(cancel.waitForExistence(timeout: 8))
+        XCTAssertEqual(cancel.label, "Cancel")
+        XCTAssertTrue(cancel.isHittable)
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Review Import"].waitForExistence(timeout: 5))
+        checkReview()
+
+        // Cancel returns to the same verified batch without another picker
+        // or password entry. Only this second confirmation may change it.
+        see.tap()
+        XCTAssertTrue(restore.waitForExistence(timeout: 8))
+        XCTAssertEqual(restore.label, "Restore Details")
+        XCTAssertTrue(restore.isEnabled && restore.isHittable)
+        checkText("Restore from Backup")
+        checkText("No extra copies.")
+        checkText("Create Vacation and add 2 items.")
+        checkText("Tag 2 items with “sunset”.")
+        checkText("Turn on Photo Lock for 1 item.")
+        try captureCalculator("overlap-confirm")
+        restore.tap()
+        XCTAssertTrue(library.waitForExistence(timeout: 30))
+        checkText("Details Restored")
+        checkText("2 items updated. No extra copies.")
+        try captureCalculator("overlap-updated")
+        library.tap()
+        XCTAssertTrue(app.buttons["3 Snaps"].waitForExistence(timeout: 10))
+        XCTAssertTrue(meadow.waitForExistence(timeout: 8))
+        XCTAssertTrue(meadow.label.contains("Protected from deletion"))
+    }
+
+    private func checkReopenedVacation() throws {
+        let orchard = document("Orchard-rain-47.txt"), meadow = document("Meadow.txt")
+        let harbor = document("Harbor.txt")
+        for file in [orchard, meadow, harbor] { XCTAssertTrue(file.waitForExistence(timeout: 8)) }
+        XCTAssertTrue(meadow.label.contains("Protected from deletion"))
+        XCTAssertFalse(orchard.label.contains("Protected from deletion"))
+        XCTAssertFalse(harbor.label.contains("Protected from deletion"))
+        app.buttons["library.select"].firstMatch.tap()
+        orchard.tap()
+        XCTAssertTrue(app.staticTexts["1 Snap Selected"].waitForExistence(timeout: 5))
+        meadow.tap()
+        XCTAssertTrue(app.staticTexts["2 Snaps Selected"].waitForExistence(timeout: 5))
+        app.buttons["library.selection.album"].tap()
+        let editor = app.navigationBars["Albums & Tags"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 8))
+        let album = app.buttons["Vacation"].firstMatch
+        XCTAssertTrue(album.waitForExistence(timeout: 6))
+        XCTAssertEqual(album.value as? String, "2 of 2 already here")
+        XCTAssertEqual(app.buttons["Garden"].firstMatch.value as? String, "1 of 2 already here")
+        try captureCalculator("overlap-restored")
+        app.buttons["album.tags"].tap()
+        let tag = app.buttons["sunset"].firstMatch
+        XCTAssertTrue(tag.waitForExistence(timeout: 6))
+        XCTAssertEqual(tag.value as? String, "2 of 2 tagged")
+        editor.buttons["Cancel"].tap()
+    }
+
     func testBackupQueueAndNestedImportsReturnToLibrary() throws {
-        saveSamples()
+        saveSamples(includeVacation: true)
         app.launch()
         XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 15))
         enter(""); holdEquals()
@@ -487,17 +591,12 @@ extension Calc84UITests {
                 XCTAssertTrue(app.navigationBars["Send via AirDrop"].waitForExistence(timeout: 8))
             }
             tap("Import Backup")
-            tap("Choose Backup Files")
-            let archive = "\(sample)-sample.calc84backup"
-            selectSample(archive, until: app.staticTexts[archive])
-            let key = app.secureTextFields["Backup key or file password"]
-            key.tap()
-            key.typeText("orchard-rain-test-key")
-            tap("Review Backup")
+            reviewSample(sample)
             let apply = app.buttons["backup.apply"]
             XCTAssertTrue(apply.waitForExistence(timeout: 30))
             XCTAssertEqual(apply.label, "Import 1 item")
             XCTAssertTrue(apply.isEnabled && apply.isHittable)
+            XCTAssertFalse(app.buttons["backup.seeMissing"].exists)
             if viaTransfer {
                 try checkHarborOrganization()
                 XCTAssertEqual(apply.label, "Import 1 item")
@@ -523,9 +622,13 @@ extension Calc84UITests {
             XCTAssertTrue(orchard.exists)
             if viaTransfer { try captureCalculator("overlap-library") }
         }
+        try restoreVacationDetails()
         app.terminate(); app.launch()
+        XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 15))
+        XCTAssertFalse(document("Meadow.txt").exists)
         enter("963852"); holdEquals()
         XCTAssertTrue(app.buttons["3 Snaps"].waitForExistence(timeout: 15))
         XCTAssertTrue(orchard.exists)
+        try checkReopenedVacation()
     }
 }
