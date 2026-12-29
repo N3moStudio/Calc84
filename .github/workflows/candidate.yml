@@ -72,11 +72,13 @@ jobs:
           - {phase: designs, second: '', host: macos-26}
           - {phase: appearance, second: devices, host: macos-15}
           - {phase: journey, second: '', host: macos-26}
-          - {phase: media, second: '', host: macos-15}
+          # Keep long Files journeys out of the existing 120-minute journey
+          # step. The second step starts from a fresh 17 Pro Max on this Mac.
+          - {phase: media, second: multi, host: macos-15}
     runs-on: ${{ matrix.host }}
     # Each phase keeps its own time budget. Paired phases reuse the
     # generated project and SDK, never an installed app or a simulator.
-    timeout-minutes: ${{ matrix.second != '' && 235 || 145 }}
+    timeout-minutes: ${{ matrix.second != '' && 235 || matrix.phase == 'walkthrough' && 165 || 145 }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
       CALC84_SIMULATOR_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-2
@@ -99,7 +101,7 @@ jobs:
           python3 Scripts/prepare_mega.py --simulator
           python3 Scripts/prepare_simulator.py
       - name: Run ${{ matrix.phase }} on disposable simulators
-        timeout-minutes: 120
+        timeout-minutes: ${{ matrix.phase == 'walkthrough' && 150 || 120 }}
         run: python3 -u Scripts/review_native.py --phase "$CALC84_PHASE"
       - name: Record only structured QA counts and approved review captures
         if: ${{ !cancelled() && hashFiles('.build/review/*.json') != '' }}
@@ -169,8 +171,12 @@ jobs:
           report = json.loads(Path('.build/review/native-review.json').read_text())
           for group, states in {
               'file-password': {'review-file-protection'},
+              'photos-recovery': {'review-photos-interrupted', 'review-photos-after-retry'},
               'backup-resume': {'review-resume-backup'},
-              'backup-route': {'review-overlap-library', 'review-overlap-complete', 'review-overlap-review', 'review-overlap-organization'},
+              'backup-route': {
+                  'review-overlap-review', 'review-overlap-organization', 'review-overlap-complete', 'review-overlap-library',
+                  'review-overlap-missing', 'review-overlap-confirm', 'review-overlap-updated', 'review-overlap-restored',
+              },
           }.items():
               if set(report['extraScreens'].get(group, {})) != states:
                   raise SystemExit('Missing ' + group + ' screenshots')
