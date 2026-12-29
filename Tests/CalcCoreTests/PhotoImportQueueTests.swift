@@ -190,6 +190,71 @@ final class PhotoImportQueueTests: XCTestCase {
         XCTAssertEqual(pending?.remaining.first?.assetID, "first")
     }
 
+    func testDamagedStagingCopyThatLooksLikeADuplicateKeepsTheNewSlot() async throws {
+        _ = try await engine.create(password: password)
+        let base = try await engine.startPhotoImport([nil, "pending"])
+        _ = try await engine.addPhoto(base.remaining[0], batchID: base.id, file: source, name: "first",
+            contentType: "public.jpeg", companion: source)
+        let expanded = try await engine.extendPhotoImport(base.id, with: ["added"])
+        let slot = try XCTUnwrap(expanded.remaining.last)
+        let digest = try BackupCopy.digest(source)
+        let other = Data(digest.map { $0 ^ 1 })
+        for expected in [PhotoSourceDigests(primary: other, motion: digest),
+                         PhotoSourceDigests(primary: digest, motion: other),
+                         PhotoSourceDigests(primary: digest, motion: nil)] {
+            do {
+                _ = try await engine.addPhoto(slot, batchID: base.id, file: source, name: "second",
+                    contentType: "public.jpeg", companion: source, reselected: true, sourceDigests: expected)
+                XCTFail("Accepted bytes that differ from the Photos delivery")
+            } catch CocoaError.fileReadCorruptFile {}
+            let current = try await engine.pendingPhotoImport()
+            XCTAssertEqual(current, expanded)
+        }
+        do {
+            _ = try await engine.addPhoto(slot, batchID: base.id, file: source, name: "exact duplicate",
+                contentType: "public.jpeg", companion: source, reselected: true,
+                sourceDigests: .init(primary: digest, motion: digest))
+            XCTFail("Repeated photo was added")
+        } catch PhotoReselectionError.alreadySaved {}
+        let remaining = try await engine.pendingPhotoImport()
+        XCTAssertEqual(remaining?.remaining, [base.remaining[1]])
+    }
+
+    func testChangedStagingBytesCannotBecomeACommittedPhotoOrMotion() async throws {
+        _ = try await engine.create(password: password)
+        let motion = folder.appendingPathComponent("motion.mov")
+        let movie = Data(repeating: 37, count: VaultLimits.chunkBytes + 1)
+        try movie.write(to: motion)
+        let expected = PhotoSourceDigests(primary: try BackupCopy.digest(source), motion: try BackupCopy.digest(motion))
+        let queue = try await engine.startPhotoImport(["pair"])
+        let first = queue.remaining[0]
+        func save(_ companion: URL?) async throws -> [VaultItem] {
+            try await engine.addPhoto(first, batchID: queue.id, file: source, name: "test",
+                contentType: "public.jpeg", companion: companion, thumbnail: Data([1]), sourceDigests: expected)
+        }
+        for change in 0..<3 {
+            try (change == 0 ? Data(repeating: 0, count: bytes.count) : bytes).write(to: source)
+            try (change == 1 ? Data(repeating: 1, count: movie.count) : movie).write(to: motion)
+            do {
+                _ = try await save(change == 2 ? nil : motion)
+                XCTFail("Accepted changed or missing media")
+            } catch CocoaError.fileReadCorruptFile {}
+            await engine.lock()
+            engine = VaultEngine(root: vault)
+            let prior = try await engine.unlock(password: password)
+            XCTAssertTrue(prior.isEmpty)
+            let current = try await engine.pendingPhotoImport()
+            XCTAssertEqual(current, queue)
+        }
+        let committed = try await save(motion)
+        XCTAssertEqual(committed.count, 3)
+        try await engine.verifyImportedCopies([first.id])
+        let primary = try await engine.contents(id: first.id)
+        let companion = try await engine.contents(id: XCTUnwrap(committed.first(where: { $0.isCompanion == true })).id)
+        XCTAssertEqual(primary, bytes)
+        XCTAssertEqual(companion, movie)
+    }
+
     func testEmptyStillVideoAndLiveMotionStayPendingAndCanBeRetried() async throws {
         _ = try await engine.create(password: password)
         let empty = folder.appendingPathComponent("empty")

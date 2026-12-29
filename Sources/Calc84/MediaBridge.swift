@@ -26,6 +26,7 @@ struct PreparedMedia {
     let thumbnail: Data?
     let original: PhotoOriginal?
     let retentionReason: PhotoOriginalRetentionReason?
+    let sourceDigests: PhotoSourceDigests?
     func clean() {
         try? FileManager.default.removeItem(at: url)
         if let companion { try? FileManager.default.removeItem(at: companion) }
@@ -58,14 +59,17 @@ enum MediaBridge {
             let original = retentionReason == nil
                 ? PhotoOriginal(identifier: asset.localIdentifier, modified: asset.modificationDate) : nil
             guard let main = resources.first(where: { $0.type == wanted }) else { throw VaultError.missing }
-            let url = try await extract(main)
+            let (url, primaryDigest) = try await extract(main)
             var companion: URL?
+            var motionDigest: Data?
             do {
                 if asset.mediaSubtypes.contains(.photoLive) {
                     guard let paired = resources.first(where: { $0.type == .pairedVideo }) else {
                         throw failure("The Live Photo’s video could not be read. Keep the original and try again.")
                     }
-                    companion = try await extract(paired)
+                    let video = try await extract(paired)
+                    companion = video.url
+                    motionDigest = video.digest
                 }
                 // Keep a date adjusted in Photos. If Photos has none, preserve the
                 // embedded timestamp without restoring a location the user cleared.
@@ -82,7 +86,8 @@ enum MediaBridge {
                     isScreenshot: asset.mediaType == .image ? asset.mediaSubtypes.contains(.photoScreenshot) : nil)
                 return PreparedMedia(url: url, name: main.originalFilename, type: main.uniformTypeIdentifier,
                     details: details, companion: companion, thumbnail: await thumbnail(url, type: main.uniformTypeIdentifier),
-                    original: original, retentionReason: retentionReason)
+                    original: original, retentionReason: retentionReason,
+                    sourceDigests: PhotoSourceDigests(primary: primaryDigest, motion: motionDigest))
             } catch {
                 try? FileManager.default.removeItem(at: url)
                 if let companion { try? FileManager.default.removeItem(at: companion) }
@@ -97,7 +102,8 @@ enum MediaBridge {
         let type = UTType(filenameExtension: media.url.pathExtension)?.identifier
             ?? selection.supportedContentTypes.first?.identifier ?? UTType.data.identifier
         return PreparedMedia(url: media.url, name: media.name, type: type, details: await metadata(media.url, type: type),
-            companion: nil, thumbnail: await thumbnail(media.url, type: type), original: nil, retentionReason: .sourceUnavailable)
+            companion: nil, thumbnail: await thumbnail(media.url, type: type), original: nil, retentionReason: .sourceUnavailable,
+            sourceDigests: nil)
     }
     /// Exact library identifiers only. Never match sources by name, date, or thumbnail.
     static func originalsForDeletion(_ originals: [PhotoOriginal]) throws -> [PHAsset] {
@@ -117,13 +123,13 @@ enum MediaBridge {
         guard !assets.isEmpty else { throw failure("No imported originals are available to delete.") }
         return assets
     }
-    private static func extract(_ resource: PHAssetResource) async throws -> URL {
+    private static func extract(_ resource: PHAssetResource) async throws -> (url: URL, digest: Data) {
         let suffix = UTType(resource.uniformTypeIdentifier)?.preferredFilenameExtension ?? "bin"
         let url = try TemporaryFiles.fresh(extension: suffix)
         do {
             try Task.checkCancellation()
-            try await PhotoResource.write(resource, to: url)
-            return url
+            let digest = try await PhotoResource.write(resource, to: url)
+            return (url, digest)
         } catch { try? FileManager.default.removeItem(at: url); throw error }
     }
     static func metadata(_ url: URL, type: String) async -> MediaDetails {

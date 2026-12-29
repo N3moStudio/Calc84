@@ -1,5 +1,16 @@
 import Foundation
 
+/// Transient fingerprints of the original PhotoKit chunks, before staging.
+/// They are neither saved in the selection journal nor shipped in backups.
+public struct PhotoSourceDigests: Sendable {
+    let primary: Data
+    let motion: Data?
+    public init(primary: Data, motion: Data?) {
+        self.primary = primary
+        self.motion = motion
+    }
+}
+
 /// Only the encrypted, local library knows which Photos assets were selected.
 /// Each slot is also the future primary record ID. If the process stops between
 /// the index commit and the queue update, unlock can identify that exact copy.

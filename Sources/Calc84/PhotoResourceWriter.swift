@@ -1,12 +1,14 @@
 #if os(iOS)
 import Foundation
+import CryptoKit
 import Photos
 import CalcCore
 
 private final class PhotoResourceWriter: @unchecked Sendable {
     private let lock = NSLock()
     private var handle: FileHandle?
-    private var completion: CheckedContinuation<Void, Error>?
+    private var completion: CheckedContinuation<Data, Error>?
+    private var digest = SHA256()
     private var requestID: PHAssetResourceDataRequestID?
     private var finished = false
     private var cancelled = false
@@ -19,7 +21,7 @@ private final class PhotoResourceWriter: @unchecked Sendable {
               FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.protectionKey: FileProtectionType.complete]) else { throw VaultError.exists }
         handle = try FileHandle(forWritingTo: url)
     }
-    func start(_ resource: PHAssetResource, completion: CheckedContinuation<Void, Error>) {
+    func start(_ resource: PHAssetResource, completion: CheckedContinuation<Data, Error>) {
         lock.lock()
         if cancelled { lock.unlock(); completion.resume(throwing: CancellationError()); return }
         self.completion = completion
@@ -36,7 +38,9 @@ private final class PhotoResourceWriter: @unchecked Sendable {
         do {
             guard bytes <= VaultLimits.fileBytes - data.count else { throw VaultError.limit }
             guard let handle else { throw CocoaError(.fileWriteUnknown) }
-            try handle.write(contentsOf: data); bytes += data.count
+            try handle.write(contentsOf: data)
+            digest.update(data: data)
+            bytes += data.count
             lock.unlock()
         } catch {
             // A concurrent PhotoKit success callback cannot undo a write error.
@@ -61,8 +65,9 @@ private final class PhotoResourceWriter: @unchecked Sendable {
             } catch { result = error }
         }
         let pending = completion; completion = nil
+        let fingerprint = Data(digest.finalize())
         lock.unlock()
-        if let result { pending?.resume(throwing: result) } else { pending?.resume() }
+        if let result { pending?.resume(throwing: result) } else { pending?.resume(returning: fingerprint) }
     }
     private func cancelRequest() {
         lock.lock(); let id = requestID; lock.unlock()
@@ -72,19 +77,20 @@ private final class PhotoResourceWriter: @unchecked Sendable {
         lock.lock(); cancelled = true; lock.unlock()
         finish(CancellationError()); cancelRequest()
     }
-    static func write(_ resource: PHAssetResource, to url: URL) async throws {
+    static func write(_ resource: PHAssetResource, to url: URL) async throws -> Data {
         let writer = try PhotoResourceWriter(url: url)
         do {
-            try await withTaskCancellationHandler {
+            let fingerprint = try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { writer.start(resource, completion: $0) }
             } onCancel: { writer.cancel() }
             try Task.checkCancellation()
+            return fingerprint
         } catch { writer.cancel(); try? FileManager.default.removeItem(at: url); throw error }
     }
 }
 
 enum PhotoResource {
-    static func write(_ resource: PHAssetResource, to url: URL) async throws {
+    @discardableResult static func write(_ resource: PHAssetResource, to url: URL) async throws -> Data {
         try await PhotoResourceWriter.write(resource, to: url)
     }
 }

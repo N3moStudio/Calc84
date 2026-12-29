@@ -829,7 +829,7 @@ final class VaultModel: ObservableObject {
                         contentType: media.type, details: media.details, companion: media.companion,
                         companionType: media.companion == nil ? nil : "com.apple.quicktime-movie",
                         thumbnail: media.thumbnail, reselected: previous != nil,
-                        originalPickerToken: boundPick)
+                        originalPickerToken: boundPick, sourceDigests: media.sourceDigests)
                     if consumed.isEmpty { changed() }
                     consumed.insert(slot.id)
                     guard ticket == generation else { return }

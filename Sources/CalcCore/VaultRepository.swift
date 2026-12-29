@@ -154,7 +154,7 @@ public final class VaultRepository {
     // so no Photos identifiers travel in a manual backup or a cloud snapshot.
     private var photoQueueURL: URL { root.appendingPathComponent("photo-import.enc") }
 
-    func matchesSavedPhoto(_ ids: Set<UUID>, file: URL, companion: URL?) throws -> Bool {
+    func matchesSavedPhoto(_ ids: Set<UUID>, file: URL, companion: URL?, sourceDigests: PhotoSourceDigests?) throws -> Bool {
         guard let key, let header else { throw VaultError.locked }
         let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize
         let candidates = ids.compactMap { item(for: $0) }.filter {
@@ -162,6 +162,13 @@ public final class VaultRepository {
         }
         guard !candidates.isEmpty else { return false }
         let digest = try BackupCopy.digest(file)
+        // A damaged staging copy could coincide with an earlier photo. Never
+        // drop its reservation as a repeat unless the delivered bytes agree.
+        if let sourceDigests {
+            guard sourceDigests.primary == digest, (sourceDigests.motion != nil) == (companion != nil)
+            else { throw CocoaError(.fileReadCorruptFile) }
+        }
+        var motionDigest: Data?
         func storedDigest(_ item: VaultItem) throws -> Data {
             try VaultStream.digest(assetURL(item.id), size: item.byteCount, key: key,
                                    context: Self.context(header, item.id.uuidString))
@@ -169,7 +176,11 @@ public final class VaultRepository {
         for copy in candidates where try storedDigest(copy) == digest {
             guard let companion else { return true }
             guard let id = copy.companionID, let motion = item(for: id) else { throw VaultError.missing }
-            if try storedDigest(motion) == BackupCopy.digest(companion) { return true }
+            if motionDigest == nil {
+                motionDigest = try BackupCopy.digest(companion)
+                if let expected = sourceDigests?.motion, motionDigest != expected { throw CocoaError(.fileReadCorruptFile) }
+            }
+            if try storedDigest(motion) == motionDigest { return true }
         }
         return false
     }
@@ -279,7 +290,8 @@ public final class VaultRepository {
     }
 
     func addMedia(file: URL, name: String, contentType: String, details: MediaDetails,
-                  companion: URL?, companionType: String?, thumbnail: Data?, photoID: UUID? = nil) throws {
+                  companion: URL?, companionType: String?, thumbnail: Data?, photoID: UUID? = nil,
+                  sourceDigests: PhotoSourceDigests? = nil) throws {
         if let photoID {
             guard item(for: photoID) == nil else { throw VaultError.changed }
             do {
@@ -288,14 +300,20 @@ public final class VaultRepository {
             } catch CocoaError.fileReadNoSuchFile { }
         }
         try addMedia(file: file, name: name, contentType: contentType, details: details,
-                     companion: companion, companionType: companionType, thumbnail: thumbnail, capture: nil, photoID: photoID)
+                     companion: companion, companionType: companionType, thumbnail: thumbnail, capture: nil, photoID: photoID,
+                     sourceDigests: sourceDigests)
     }
 
     /// Reserve the entire asset in one index update. Unlock cleans these reservations
     /// after interruption. Only the final index update makes the photo visible.
     private func addMedia(file: URL, name: String, contentType: String, details: MediaDetails,
-                          companion: URL?, companionType: String?, thumbnail: Data?, capture: CaptureReceipt?, photoID: UUID? = nil) throws {
+                          companion: URL?, companionType: String?, thumbnail: Data?, capture: CaptureReceipt?, photoID: UUID? = nil,
+                          sourceDigests: PhotoSourceDigests? = nil) throws {
         guard let key, let header, let previous = manifest else { throw VaultError.locked }
+        if let sourceDigests {
+            guard photoID != nil, (sourceDigests.motion != nil) == (companion != nil)
+            else { throw CocoaError(.fileReadCorruptFile) }
+        }
         func record(_ name: String, _ type: String, _ size: Int, id: UUID = UUID()) throws -> VaultItem {
             guard size >= 0, size <= VaultLimits.fileBytes else { throw VaultError.limit }
             var item = VaultItem(id: id, name: String(name.prefix(180)), contentType: String(type.prefix(120)),
@@ -350,9 +368,13 @@ public final class VaultRepository {
             let path = assetURL(item.id)
             let context = Self.context(header, item.id.uuidString)
             try VaultStream.encrypt(url, to: path, size: item.byteCount, key: key, context: context)
-            if let capture {
-                guard try VaultStream.digest(path, size: item.byteCount, key: key, context: context) == capture.digest else {
-                    throw VaultError.changed
+            // Compare against the bytes delivered by Photos in the existing
+            // verification pass. No second provider read or whole-video buffer.
+            let expected = item.isCompanion == true ? sourceDigests?.motion : (sourceDigests?.primary ?? capture?.digest)
+            if let expected {
+                guard try VaultStream.digest(path, size: item.byteCount, key: key, context: context) == expected else {
+                    if capture != nil { throw VaultError.changed }
+                    throw CocoaError(.fileReadCorruptFile)
                 }
             } else {
                 try VaultStream.decrypt(path, to: nil, size: item.byteCount, key: key, context: context)

@@ -262,14 +262,14 @@ extension VaultEngine {
     public func addPhoto(_ slot: PhotoImportQueue.Slot, batchID: UUID, file: URL, name: String,
                          contentType: String, details: MediaDetails = .init(), companion: URL? = nil,
                          companionType: String? = nil, thumbnail: Data? = nil, reselected: Bool = false,
-                         originalPickerToken: Bool = false) throws -> [VaultItem] {
+                         originalPickerToken: Bool = false, sourceDigests: PhotoSourceDigests? = nil) throws -> [VaultItem] {
         try Task.checkCancellation()
         guard var queue = try pendingPhotoImport(), queue.id == batchID,
               queue.remaining.contains(slot) else { throw VaultError.changed }
         if reselected, queue.completed > 0, (slot.assetID == nil || queue.savedWithoutIdentifier) {
             // The picker can omit an identifier. Never match by filename. Compare
             // exact primary and motion bytes, bounded to this batch's completed slots.
-            if try repository.matchesSavedPhoto(queue.saved, file: file, companion: companion) {
+            if try repository.matchesSavedPhoto(queue.saved, file: file, companion: companion, sourceDigests: sourceDigests) {
                 if slot.isAdditional && (slot.assetID != nil || originalPickerToken) {
                     // This new selection did not represent new work. Keep the
                     // original unresolved slots, even if they are anonymous.
@@ -281,7 +281,7 @@ extension VaultEngine {
         }
         try repository.addMedia(file: file, name: name, contentType: contentType, details: details,
                                 companion: companion, companionType: companionType, thumbnail: thumbnail,
-                                photoID: slot.id)
+                                photoID: slot.id, sourceDigests: sourceDigests)
         // The authenticated index is the commit record. Only the next read needs
         // to advance the queue. Never report a committed photo as a failed copy.
         return repository.items
