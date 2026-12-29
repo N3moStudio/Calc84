@@ -66,11 +66,13 @@ jobs:
         # Reuse one simulator build for these checks on a single Mac.
         # Only a full run is eligible for the coverage and acceptance checks.
         include:
-          - {phase: media, second: walkthrough, host: macos-15}
+          # Walkthrough is the longest phase. Don't serialize it behind media.
+          - {phase: walkthrough, second: '', host: macos-15}
           - {phase: setup, second: '', host: macos-15}
           - {phase: designs, second: '', host: macos-26}
           - {phase: appearance, second: devices, host: macos-15}
           - {phase: journey, second: '', host: macos-26}
+          - {phase: media, second: '', host: macos-15}
     runs-on: ${{ matrix.host }}
     # Each phase keeps its own time budget. Paired phases reuse the
     # generated project and SDK, never an installed app or a simulator.
