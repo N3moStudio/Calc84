@@ -54,6 +54,13 @@ public struct PhotoImportQueue: Codable, Equatable, Sendable {
 
     var savedWithoutIdentifier: Bool { slots.contains { saved.contains($0.id) && $0.assetID == nil } }
 
+    /// Distinguish a replay of this selection from an unrelated pick.
+    /// Without an identifier, only a byte comparison can establish a match.
+    public func alreadySaved(assetID: String?) -> Bool {
+        guard let assetID, !assetID.isEmpty else { return false }
+        return slots.contains { $0.assetID == assetID && saved.contains($0.id) }
+    }
+
     /// The picker limits one selection to 250. A second selection from + must
     /// not replace earlier work, including assets with no current permission.
     mutating func reserveAdditional(_ assetIDs: [String?], present: Set<UUID>) throws {

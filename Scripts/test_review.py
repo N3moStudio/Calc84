@@ -367,6 +367,7 @@ class ReviewTests(unittest.TestCase):
         self.assertTrue({
             f'{APP}/PhotoImportInterruptionTests/{name}' for name in (
                 'testPhotoImportRecoversAfterDeactivationAndFreshLibraryUnlock',
+                'testRetryKeepsMissingMiddleItemWhenPicksDoNotMatch',
                 'testStopPhotoImportKeepsCommittedCopiesAndPendingFiles',
                 'testUnreadablePhotoSelectionRequiresFreshConfirmationAfterRelock',
                 'testPhotoImportBannerFitsCompactAndAccessibilityText')

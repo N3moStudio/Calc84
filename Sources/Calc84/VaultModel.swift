@@ -861,6 +861,7 @@ final class VaultModel: ObservableObject {
             var latestItems = items
             var lastPublication = -Double.infinity
             var attempted = 0
+            var unmatched = 0
             var requested = remaining.count
             for (position, selection) in picks.enumerated() {
                 guard ticket == generation, !Task.isCancelled else { break }
@@ -875,7 +876,10 @@ final class VaultModel: ObservableObject {
                     if let id = selection.itemIdentifier, !seen.insert(id).inserted { continue }
                     // Re-evaluate after each result. A duplicate anonymous pick must
                     // not consume the slot needed by a later, genuinely missing item.
-                    guard let match = batch.match([selection.itemIdentifier], excluding: consumed).first ?? nil else { continue }
+                    guard let match = batch.match([selection.itemIdentifier], excluding: consumed).first ?? nil else {
+                        if !batch.alreadySaved(assetID: selection.itemIdentifier) { unmatched += 1 }
+                        continue
+                    }
                     slot = match
                 }
                 // An automatic retry is bound to the token's own slot. A
@@ -970,7 +974,20 @@ final class VaultModel: ObservableObject {
                 errors.append(error.localizedDescription)
             }
             if previous != nil { requested = min(requested, attempted) }
-            guard requested > 0 || !errors.isEmpty else { return }
+            // Returning from a picker with the wrong originals should not
+            // silently drop that choice or assign it to an unrelated slot.
+            guard requested > 0 || !errors.isEmpty else {
+                if !selections.isEmpty, !Task.isCancelled {
+                    message = unmatched > 0
+                        ? "No items matched. Choose the remaining originals, or tap + to add different photos or videos."
+                        : "Those items were already saved. Choose the remaining photos or videos."
+                }
+                return
+            }
+            if unmatched > 0 {
+                requested += unmatched
+                errors.append("Some items didn’t match the unfinished import. Tap + to add them separately.")
+            }
             status = "Imported \(consumed.count) of \(requested). Originals remain in Photos."
             // Deletion approval is never reconstructed for a previous session.
             photoImportReview = PhotoImportReview(imported: consumed.count, requested: requested, originals: originals,

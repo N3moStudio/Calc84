@@ -13,7 +13,7 @@ struct PhotoImportBanner: View {
         if let batch = vault.photoProgress, batch.total > batch.completed {
             let left = batch.total - batch.completed
             let reselect = vault.photoReselectionRequired
-            let hint = left == 1 ? "Select the last item in Photos" : "Select the last \(left) in Photos"
+            let hint = left == 1 ? "Choose the remaining item" : "Choose the \(left) remaining items"
             ImportStatusCard(
                 title: "\(batch.completed) of \(batch.total) saved",
                 detail: reselect ? hint : "\(left) left to import",

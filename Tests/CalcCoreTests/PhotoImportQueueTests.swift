@@ -525,6 +525,10 @@ final class PhotoImportQueueTests: XCTestCase {
         _ = try await engine.addPhoto(first, batchID: queue.id, file: source, name: "same.jpg", contentType: "public.jpeg")
         let current = try await engine.pendingPhotoImport()
         let slots = try XCTUnwrap(current).match(["three", "one", "two", "two", nil])
+        XCTAssertTrue(current?.alreadySaved(assetID: "one") == true)
+        for asset in ["two", "other", "", nil] {
+            XCTAssertFalse(try XCTUnwrap(current).alreadySaved(assetID: asset))
+        }
         XCTAssertEqual(slots.map { $0?.id }, [queue.remaining[2].id, nil, queue.remaining[1].id, nil, queue.remaining[3].id])
         let unknown = queue.remaining[3]
         await expectFailure {

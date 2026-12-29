@@ -164,6 +164,45 @@ final class PhotoImportInterruptionTests: XCTestCase {
         fresh.lock()
     }
 
+    func testRetryKeepsMissingMiddleItemWhenPicksDoNotMatch() async throws {
+        let library = try await disposableLibrary()
+        let ids = (0..<4).map { _ in UUID().uuidString + "/L0/001" }
+        let original = try await library.engine.startPhotoImport(Array(ids.prefix(3)))
+        for index in [0, 2] {
+            let data = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).pngData { context in
+                (index == 0 ? UIColor.systemPink : UIColor.systemTeal).setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+            }
+            try data.write(to: library.original)
+            _ = try await library.engine.addPhoto(original.remaining[index], batchID: original.id,
+                file: library.original, name: "saved-\(index).png", contentType: "public.png")
+        }
+        await library.engine.lock()
+        let model = try await unlockFresh(library)
+        let pending = try XCTUnwrap(model.photoProgress)
+        XCTAssertEqual(pending.completed, 2)
+        XCTAssertEqual(pending.remaining, [original.remaining[1]])
+        let before = Set(model.items.map(\.id))
+        model.importPhotos([]) // The user cancelled the picker.
+        XCTAssertFalse(model.busy)
+        XCTAssertNil(model.message)
+        for (index, note) in [(3, "No items matched"), (0, "already saved")] {
+            model.importPhotos([PhotosPickerItem(itemIdentifier: ids[index])])
+            try await waitUntilIdle(model)
+            XCTAssertTrue(model.message?.contains(note) == true)
+            model.message = nil
+            XCTAssertNil(model.photoImportReview)
+            XCTAssertEqual(model.photoProgress, pending)
+            XCTAssertEqual(Set(model.items.map(\.id)), before)
+        }
+        model.lock()
+        let fresh = try await unlockFresh(library)
+        XCTAssertNil(fresh.message)
+        XCTAssertEqual(fresh.photoProgress, pending)
+        XCTAssertEqual(Set(fresh.items.map(\.id)), before)
+        fresh.lock()
+    }
+
     func testUnreadablePhotoSelectionRequiresFreshConfirmationAfterRelock() async throws {
         let (library, _, photoID) = try await incompleteSelection()
         // Simulate a truncated write to this disposable selection only.
