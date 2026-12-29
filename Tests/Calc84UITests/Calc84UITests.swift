@@ -441,23 +441,43 @@ final class Calc84UITests: XCTestCase {
         XCTFail("Setup control is not reachable: \(element.identifier)")
     }
 
-    // Scrolling a form and presenting a sheet can expose a moving switch
-    // before its final tap location is ready. Never repeat a toggle tap.
-    func waitForStableSwitch(_ toggle: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        // Sample synchronously. A predicate that starts with no frame
-        // always needs a second full XCTest polling cycle on a busy Mac.
-        let deadline = ProcessInfo.processInfo.systemUptime + 5
-        var previous: CGRect?
-        repeat {
-            if toggle.exists && toggle.isEnabled && toggle.isHittable {
-                let frame = toggle.frame
-                if let before = previous, !frame.isEmpty,
-                   abs(frame.midX - before.midX) <= 1, abs(frame.midY - before.midY) <= 1,
-                   abs(frame.width - before.width) <= 1, abs(frame.height - before.height) <= 1 { return }
-                previous = frame.isEmpty ? nil : frame
-            } else { previous = nil }
+    // A remote accessibility query can outlast the XCTest predicate poll
+    // that started it. Finish each observation before checking the deadline.
+    // Only read state here. Never repeat a user action on a timeout.
+    func observeUI(timeout: TimeInterval = 15, minimumSamples: Int = 1, _ ready: () -> Bool) -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        var samples = 0
+        while true {
+            if ready() { return true }
+            samples += 1
+            if samples >= minimumSamples && ProcessInfo.processInfo.systemUptime >= deadline { return false }
             Thread.sleep(forTimeInterval: 0.15)
-        } while ProcessInfo.processInfo.systemUptime < deadline
+        }
+    }
+
+    func waitForInteractive(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        if observeUI({ element.exists && element.isEnabled && element.isHittable }) { return }
+        let exists = element.exists
+        print("QA_TARGET line=\(line) exists=\(exists) enabled=\(exists && element.isEnabled) hit=\(exists && element.isHittable)")
+        XCTFail("Control did not become interactive", file: file, line: line)
+    }
+
+    // A moving form can expose a switch before its final tap location.
+    // Even on a busy host, obtain both samples without tapping twice.
+    func waitForStableSwitch(_ toggle: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        var previous: CGRect?
+        let stable = observeUI(minimumSamples: 2) {
+            guard toggle.exists, toggle.isEnabled, toggle.isHittable else {
+                previous = nil
+                return false
+            }
+            let frame = toggle.frame
+            defer { previous = frame.isEmpty ? nil : frame }
+            guard let before = previous, !frame.isEmpty else { return false }
+            return abs(frame.midX - before.midX) <= 1 && abs(frame.midY - before.midY) <= 1 &&
+                abs(frame.width - before.width) <= 1 && abs(frame.height - before.height) <= 1
+        }
+        guard !stable else { return }
         let exists = toggle.exists
         print("QA_TARGET line=\(line) exists=\(exists) enabled=\(exists && toggle.isEnabled) hit=\(exists && toggle.isHittable)")
         XCTFail("Switch did not settle in a tappable position", file: file, line: line)
@@ -714,8 +734,19 @@ final class Calc84UITests: XCTestCase {
                 // Authenticate, then make a new explicit selection.
                 granted = false
                 print("QA_PICKER_REAUTH")
-                enter("963852"); holdEquals()
-                XCTAssertTrue(app.buttons["Add to Library"].waitForExistence(timeout: 10))
+                // The system prompt can expose the keypad before the app
+                // is active again. Verify one complete entry, never replay it.
+                let display = app.descendants(matching: .any).matching(identifier: "Calculator display").firstMatch
+                XCTAssertTrue(fullAccess.waitForNonExistence(timeout: 10))
+                XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+                waitForInteractive(equals)
+                XCTAssertTrue(display.waitForExistence(timeout: 10))
+                XCTAssertTrue((display.value as? String) == "0", "The locked calculator must be clear")
+                enter("963852")
+                XCTAssertTrue(observeUI { (display.value as? String) == "Number entered" },
+                              "The keypad did not reach a masked entry")
+                holdEquals()
+                waitForInteractive(app.buttons["Add to Library"])
                 openPhotosFromLibrary()
                 try selectSeededPhoto()
             }

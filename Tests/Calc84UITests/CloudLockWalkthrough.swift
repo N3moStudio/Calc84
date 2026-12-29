@@ -10,10 +10,7 @@ extension Calc84UITests {
         let count = app.buttons["1 Snap"].firstMatch
         let photo = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Photo, '")).firstMatch
         func ready(_ element: XCUIElement, line: UInt = #line) {
-            let available = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                element.exists && element.isEnabled && element.isHittable
-            }, object: nil)
-            XCTAssertEqual(XCTWaiter.wait(for: [available], timeout: 10), .completed, line: line)
+            waitForInteractive(element, line: line)
         }
         ready(count)
         ready(photo)

@@ -97,7 +97,7 @@ extension Calc84UITests {
             let value = element.value
             return (value as? String) ?? (value as? NSNumber)?.stringValue
         }
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+        let ready = observeUI {
             guard row.exists, row.isEnabled else { return false }
             let nested = child.exists
             guard !nested || child.isEnabled else { return false }
@@ -108,9 +108,8 @@ extension Calc84UITests {
             let values = [state(row), nested ? state(child) : nil]
                 .compactMap { $0 }.filter { $0 == "0" || $0 == "1" }
             return !values.isEmpty && values.allSatisfy { $0 == expected }
-        }, object: nil)
-        let outcome = XCTWaiter.wait(for: [ready], timeout: 10)
-        if outcome != .completed {
+        }
+        if !ready {
             // Presence, enabled, hittable, expected value. No UI text.
             func flags(_ element: XCUIElement) -> String {
                 guard element.exists else { return "0000" }
@@ -119,7 +118,7 @@ extension Calc84UITests {
             }
             print("QA_PROTECT line=\(line) kind=\(kind) row=\(flags(row)) child=\(flags(child))")
         }
-        XCTAssertEqual(outcome, .completed, "Expected a tappable \(kind) switch in the requested state", line: line)
+        XCTAssertTrue(ready, "Expected a tappable \(kind) switch in the requested state", line: line)
         return child.exists && child.isHittable ? child : row
     }
 
