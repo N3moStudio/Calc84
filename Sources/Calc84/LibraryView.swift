@@ -13,13 +13,24 @@ struct LibraryView: View {
     @EnvironmentObject private var vault: VaultModel
     @State private var navigation = LibraryTabNavigation()
     @State private var selectingTabs = Set<LibraryTab>()
+    @State private var addSession: UUID?
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.calc84Theme) private var theme
 
     static func searchPrompt(scope: String, largeText: Bool, theme: Calc84Theme) -> Text {
         Text(largeText ? "Search" : scope).foregroundColor(Calc84Palette.color(.muted, theme: theme))
     }
 
     var body: some View {
-        destinations
+        GeometryReader { frame in
+            let docked = canDockAdd(in: frame.size)
+            destinations(docked: docked)
+                .overlay {
+                    if docked, navigation.selected == .library, !selectingTabs.contains(.library) {
+                        dockAdd(session: vault.generation)
+                    }
+                }
+        }
             // Each authenticated session owns its picker bindings. A late
             // delivery to an old pane cannot write into a replacement session.
             .id(vault.generation)
@@ -41,7 +52,35 @@ struct LibraryView: View {
             }
     }
 
-    @ViewBuilder private var destinations: some View {
+    // The separated Search control leaves room for Add on the portrait
+    // phone dock. A standard tab bar has no gap, so keep Add in the header.
+    private func canDockAdd(in size: CGSize) -> Bool {
+        guard #available(iOS 26.0, *) else { return false }
+        return UIDevice.current.userInterfaceIdiom == .phone && size.width >= 390 &&
+            size.height > size.width && !textSize.isAccessibilitySize
+    }
+
+    private func dockAdd(session: UUID) -> some View {
+        Button {
+            guard vault.unlocked, vault.generation == session, navigation.selected == .library,
+                  !selectingTabs.contains(.library), !vault.busy else { return }
+            addSession = session
+        } label: {
+            Image(systemName: "plus").font(.title2.weight(.semibold))
+                .foregroundStyle(Calc84Palette.color(vault.busy ? .muted : .text, theme: theme))
+                .frame(width: 56, height: 56).contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .modifier(Calc84Glass(tint: .clear, shape: Circle()))
+        .accessibilityLabel("Add to Library")
+        .disabled(vault.busy)
+        // Keep Search, the main tab group and their native gestures intact.
+        .padding(.trailing, 98).padding(.bottom, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        .ignoresSafeArea(.container, edges: .bottom)
+    }
+
+    @ViewBuilder private func destinations(docked: Bool) -> some View {
         let selected = Binding(get: { navigation.selected }, set: { tab in
             guard vault.unlocked else { return }
             let selecting = selectingTabs.contains(navigation.selected)
@@ -49,7 +88,7 @@ struct LibraryView: View {
         })
         if #available(iOS 18.0, *) {
             TabView(selection: selected) {
-                Tab("Library", systemImage: LibraryTab.library.symbol, value: LibraryTab.library) { pane(.library) }
+                Tab("Library", systemImage: LibraryTab.library.symbol, value: LibraryTab.library) { pane(.library, docked: docked) }
                 Tab("Collections", systemImage: LibraryTab.albums.symbol, value: LibraryTab.albums) { pane(.albums) }
                 Tab(value: LibraryTab.search, role: .search) { pane(.search) } label: {
                     Label("Search", systemImage: navigation.selected == .search ? "magnifyingglass.circle.fill" : LibraryTab.search.symbol)
@@ -64,9 +103,16 @@ struct LibraryView: View {
         }
     }
 
-    private func pane(_ tab: LibraryTab) -> some View {
-        LibraryPane(session: vault.generation, pageTab: tab, navigation: $navigation,
-                    selecting: selectionBinding(for: tab), close: close)
+    private func pane(_ tab: LibraryTab, docked: Bool = false) -> some View {
+        let session = vault.generation
+        let adding = Binding<Bool>(get: {
+            tab == .library && addSession == session
+        }, set: { presented in
+            guard tab == .library, session == vault.generation else { return }
+            addSession = presented ? session : nil
+        })
+        return LibraryPane(session: session, pageTab: tab, navigation: $navigation,
+                           selecting: selectionBinding(for: tab), dockedAdd: docked, adding: adding, close: close)
     }
 
     private func selectionBinding(for tab: LibraryTab) -> Binding<Bool> {
@@ -104,6 +150,8 @@ private struct LibraryPane: View {
     let pageTab: LibraryTab
     @Binding var navigation: LibraryTabNavigation
     @Binding var selecting: Bool
+    let dockedAdd: Bool
+    @Binding var adding: Bool
     @EnvironmentObject private var vault: VaultModel
     @EnvironmentObject private var cloud: CloudBackupModel
     @EnvironmentObject private var shared: SharedBackupModel
@@ -145,7 +193,6 @@ private struct LibraryPane: View {
     }
     private var isActive: Bool { navigation.selected == pageTab }
     private enum AddDestination { case photos, files, backup }
-    @State private var adding = false
     @State private var pendingAdd: AddDestination?
     @State private var photoPicker = false
     @State private var awaitingPhotos = false
@@ -601,12 +648,14 @@ private struct LibraryPane: View {
                     headerTitle
                         .frame(width: pageTab == .library && !selecting ? 140 : nil, alignment: .leading)
                     Spacer(minLength: 0)
-                    headerButtons
+                    if dockedAdd && !selecting {
+                        HStack(spacing: 16) { headerButtons }
+                    } else { headerButtons }
                 }
             }
             VStack(alignment: .leading, spacing: 6) {
                 headerTitle
-                HStack(spacing: 8) {
+                HStack(spacing: dockedAdd && !selecting ? 16 : 8) {
                     headerButtons
                     Spacer(minLength: 0)
                 }
@@ -670,9 +719,11 @@ private struct LibraryPane: View {
     @ViewBuilder private var headerActions: some View {
         switch pageTab {
         case .library:
-            Button { adding = true } label: { addSymbol }
-                .accessibilityLabel("Add to Library").disabled(vault.busy)
-                .modifier(Calc84Glass(tint: glassTint, shape: Circle()))
+            if !dockedAdd {
+                Button { adding = true } label: { addSymbol }
+                    .accessibilityLabel("Add to Library").disabled(vault.busy)
+                    .modifier(Calc84Glass(tint: glassTint, shape: Circle()))
+            }
             sortMenu
             selectButton
         case .albums:
