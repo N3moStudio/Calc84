@@ -442,6 +442,23 @@ final class LibraryToolsTests: XCTestCase {
         XCTAssertEqual(try repo.albumPreferences()["A"], .init(pinned: true, coverID: nil))
         XCTAssertEqual(try restored(repo).albumPreferences()["A"]?.pinned, true)
     }
+    func testStagedPhotoBudgetCountsOnlyPendingWritesIncludingMotionAndPreview() throws {
+        let movie = 4_302_307_451
+        let margin = Int64(2 * VaultLimits.manifestBytes + PhotoImportQueue.maximumBytes)
+        let videoBytes = try StorageBudget.stagedPhoto(primary: movie)
+        XCTAssertEqual(videoBytes, Int64(VaultStream.encryptedSize(movie)) + margin)
+        let live = try StorageBudget.stagedPhoto(primary: 7_213, motion: movie, thumbnail: 18_324)
+        XCTAssertEqual(live - videoBytes, Int64(VaultStream.encryptedSize(7_213) + VaultStream.encryptedSize(18_324)))
+        let required = StorageBudget.required(sourceBytes: live, copies: 1)
+        XCTAssertEqual(required, live + StorageBudget.reserve)
+        XCTAssertLessThan(required, Int64(movie) + 80 * 1024 * 1024)
+        XCTAssertThrowsError(try StorageBudget.stagedPhoto(primary: 0))
+        XCTAssertThrowsError(try StorageBudget.stagedPhoto(primary: Int.max))
+        XCTAssertThrowsError(try StorageBudget.stagedPhoto(primary: 1, motion: 0))
+        XCTAssertThrowsError(try StorageBudget.stagedPhoto(primary: 1, motion: Int.max))
+        XCTAssertThrowsError(try StorageBudget.stagedPhoto(primary: 1, thumbnail: Int.max))
+    }
+
     func testStorageCountsResourcesOnceAndDetectsIndexSize() throws {
         let repo = try library(), photo = try item(repo)
         let motion = try repo.add(data: Data(repeating: 4, count: 250), name: "motion", contentType: "public.movie")

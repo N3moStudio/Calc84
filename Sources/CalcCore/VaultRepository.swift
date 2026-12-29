@@ -188,7 +188,7 @@ public final class VaultRepository {
     func loadPhotoQueue() throws -> PhotoImportQueue? {
         guard let key, let header, manifest != nil else { throw VaultError.locked }
         let encrypted: Data
-        do { encrypted = try Self.read(photoQueueURL, limit: 512 * 1024) }
+        do { encrypted = try Self.read(photoQueueURL, limit: PhotoImportQueue.maximumBytes) }
         catch CocoaError.fileReadNoSuchFile { return nil }
         let data = try VaultCrypto.open(encrypted, key: key, context: Self.context(header, "photo-import-v1"))
         let queue = try JSONDecoder().decode(PhotoImportQueue.self, from: data)
@@ -204,7 +204,7 @@ public final class VaultRepository {
         let encrypted = try VaultCrypto.seal(data, key: key, context: Self.context(header, "photo-import-v1"))
         // Make room now for every outstanding UUID and its JSON punctuation.
         // A successful reservation must still fit when all copies are saved.
-        guard encrypted.count + (queue.total - queue.completed) * 39 <= 512 * 1024
+        guard encrypted.count + (queue.total - queue.completed) * 39 <= PhotoImportQueue.maximumBytes
         else { throw VaultError.limit }
         try Self.write(encrypted, to: photoQueueURL)
         #if os(iOS)

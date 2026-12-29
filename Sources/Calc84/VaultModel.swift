@@ -822,9 +822,14 @@ final class VaultModel: ObservableObject {
                     defer { media.clean() }
                     try Task.checkCancellation()
                     guard ticket == generation else { break }
-                    let bytes = Int64(try media.url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
-                        + Int64(try media.companion?.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
-                    try StoragePreflight.require(bytes: bytes * 2)
+                    func stagedBytes(_ file: URL) throws -> Int {
+                        guard let count = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, count > 0
+                        else { throw CocoaError(.fileReadCorruptFile) }
+                        return count
+                    }
+                    let remainingBytes = try StorageBudget.stagedPhoto(primary: stagedBytes(media.url),
+                        motion: media.companion.map(stagedBytes), thumbnail: media.thumbnail?.count)
+                    try StoragePreflight.require(bytes: remainingBytes)
                     let result = try await engine.addPhoto(slot, batchID: batch.id, file: media.url, name: media.name,
                         contentType: media.type, details: media.details, companion: media.companion,
                         companionType: media.companion == nil ? nil : "com.apple.quicktime-movie",

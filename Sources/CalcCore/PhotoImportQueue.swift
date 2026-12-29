@@ -15,6 +15,7 @@ public struct PhotoSourceDigests: Sendable {
 /// Each slot is also the future primary record ID. If the process stops between
 /// the index commit and the queue update, unlock can identify that exact copy.
 public struct PhotoImportQueue: Codable, Equatable, Sendable {
+    static let maximumBytes = 512 * 1024
     public struct Slot: Codable, Equatable, Sendable, Identifiable {
         public let id: UUID
         public let assetID: String?

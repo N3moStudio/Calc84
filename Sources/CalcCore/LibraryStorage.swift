@@ -21,6 +21,20 @@ public struct LibraryStorageReport: Sendable {
 public enum StorageBudget {
     public static let reserve: Int64 = 64 * 1024 * 1024
 
+    /// Photos has already staged its files on this volume. The remaining
+    /// writes are the encrypted resources, atomic index updates and the
+    /// encrypted selection record. The caller adds the usual free-space reserve.
+    public static func stagedPhoto(primary: Int, motion: Int? = nil, thumbnail: Int? = nil) throws -> Int64 {
+        guard (1...VaultLimits.fileBytes).contains(primary),
+              motion.map({ (1...VaultLimits.fileBytes).contains($0) }) ?? true,
+              thumbnail.map({ (0...VaultLimits.memoryBytes).contains($0) }) ?? true
+        else { throw VaultError.limit }
+        let metadata = 2 * VaultLimits.manifestBytes + PhotoImportQueue.maximumBytes
+        return [primary, motion, thumbnail].compactMap { $0 }.reduce(Int64(metadata)) {
+            $0 + Int64(VaultStream.encryptedSize($1))
+        }
+    }
+
     /// Snapshot files are consumed as the archive grows. The only resource
     /// present twice is the one currently being copied. Destination provider
     /// space is separate and is needed after the snapshot has been released.

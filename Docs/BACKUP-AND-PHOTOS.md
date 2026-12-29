@@ -1,5 +1,15 @@
 # Restoring memories and keeping their dates
 
+## If an import from Photos stops
+
+1. Reopen Calc84 and enter your Library code. If the app lost focus, the calculator protects the Library until you unlock it again.
+2. Tap **Retry** in Library. If the Photos picker opens, select the missing items again. A video that was only partly copied starts from its beginning.
+3. Check the imported copies before you decide what to do with the originals. A retry offers removal only for eligible originals imported during that attempt. Originals stay in Photos unless you request and approve removal there.
+
+For example, if you selected 100 photos and 40 finished, those 40 stay in the Library. The remaining 60 can resume once the selected items are available. You can also tap **+** to bring in other photos while an earlier selection is unfinished.
+
+The app saves progress on this device after Photos returns the selection. Leaving the picker before then can require a new selection. A force quit stops the current transfer. If Apple Photos cannot supply an original or its identifier, Retry may still need your help. Keep originals available until you have checked the copies. The unfinished selection is private to this installation. A backup carries the completed copies only.
+
 ## Choose how to save the photo
 
 | Destination | Choose in Save or Share | What happens to the capture time |

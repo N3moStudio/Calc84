@@ -148,6 +148,17 @@ final class PhotosRestoreTests: XCTestCase {
         XCTAssertNoThrow(try StoragePreflight.require(bytes: size, available: required))
     }
 
+    func testPhotosAlreadyStagedDoNotNeedAnotherTemporaryCopy() throws {
+        let movie = 4_302_307_451
+        let pending = try StorageBudget.stagedPhoto(primary: movie, thumbnail: 12_000)
+        let required = pending + StorageBudget.reserve
+        XCTAssertThrowsError(try StoragePreflight.require(bytes: pending, available: required - 1)) { error in
+            XCTAssertEqual((error as NSError).code, NSFileWriteOutOfSpaceError)
+        }
+        XCTAssertNoThrow(try StoragePreflight.require(bytes: pending, available: required))
+        XCTAssertThrowsError(try StoragePreflight.require(bytes: Int64(movie) * 2, available: required))
+    }
+
     func testLegacyPhotoUsesEmbeddedCaptureDateAfterRestoreAndSaveToPhotos() async throws {
         // Older archives may retain original EXIF bytes without manifest fields.
         try await roundTrip(photo(), type: UTType.jpeg.identifier, details: .init(), importIntoNewVault: false)
