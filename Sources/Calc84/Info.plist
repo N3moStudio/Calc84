@@ -14,6 +14,10 @@
 	<string>41</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Calc84 uses the camera when you take a photo or record a video. Captures stay in Calc84 and are not copied to Photos.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Calc84 uses the microphone to record sound with your videos. You can still take photos and silent videos without it.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Calc84 imports your selected photos and videos with their original dates and Live Photo resources. After verified import, you can choose to delete those originals from Photos with your confirmation.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

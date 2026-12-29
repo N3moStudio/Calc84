@@ -25,6 +25,7 @@ final class PrivacyDelegate: NSObject, UIApplicationDelegate {
     private var shields: [UIWindow] = []
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         TemporaryFiles.clean()
+        CameraInbox.removeAbandonedWorkingCopies()
         for name in [UIScene.willDeactivateNotification, UIApplication.willResignActiveNotification,
                      UIApplication.protectedDataWillBecomeUnavailableNotification,
                      UIScene.didEnterBackgroundNotification, UIApplication.didEnterBackgroundNotification] {

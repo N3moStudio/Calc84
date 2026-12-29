@@ -14,9 +14,10 @@ Keep the same app identity and data container when updating. Do not uninstall Ca
 
 | Task | Where to go |
 | --- | --- |
-| Switch keypads | Tap the calculator icon beside the gear and choose **Basic** or **Scientific**. Calc84 starts in Scientific until you choose a mode, then remembers your choice. |
+| Switch keypads | Tap the calculator icon beside Camera and choose **Basic** or **Scientific**. Calc84 starts in Scientific until you choose a mode, then remembers your choice. |
+| Take a photo or video | After setup, tap **Camera** at the top right. Choose Photo or Video and press the shutter. Stop saves a video and keeps Camera open. Done returns to the calculator. [How private capture works](Docs/QUICK-CAMERA.md) |
 | Correct a calculation | Select digits in the display and enter their replacement. Open History to reuse a result. |
-| Change the look | On the calculator, tap **Settings → Appearance**. Choose one of ten themes. Bloom is the default. |
+| Change the look | Tap the gear beside History and choose **Appearance**. Pick Dark, Light or System. Dark is the default. |
 | Browse photos and videos | Open the three-line menu to filter or sort. Tap the active Library tab to step back one filter. Switching to Search or Albums and back keeps your place. Choose All to reset. |
 | Organize your library | Select items to add albums and tags. Open Albums → Utilities for automatic groups. Drag the handle on the right edge of the Library to browse by month and year. |
 | Manage hidden previews | Open **Settings → Hide Preview → Hidden** in the library. |

@@ -88,6 +88,7 @@ struct CalculatorView: View {
     @State private var copyMessage = ""
     @State private var historyHeight: PresentationDetent = .medium
     @State private var showingSettings = false
+    @State private var quickCamera: QuickCamera?
     // Navigation bar, Appearance card and version. iOS adds the bottom safe area.
     private static let compactSettings = PresentationDetent.height(288)
     @State private var settingsHeight = CalculatorView.compactSettings
@@ -160,7 +161,7 @@ struct CalculatorView: View {
                 }
         }
             .background {
-                if !access && !showingSettings && !showingHistory && !showingMode {
+                if !access && quickCamera == nil && !showingSettings && !showingHistory && !showingMode {
                     Button(action: { press("=") }) { Color.clear }
                         .keyboardShortcut("=", modifiers: [])
                         .frame(width: 0, height: 0).clipped().opacity(0).accessibilityHidden(true)
@@ -187,6 +188,9 @@ struct CalculatorView: View {
                     .presentationDetents([.medium, .large], selection: $historyHeight)
                     .presentationDragIndicator(.visible)
                     .modifier(HistorySurface())
+            }
+            .fullScreenCover(item: $quickCamera) { camera in
+                QuickCameraView(camera: camera)
             }
             .fullScreenCover(isPresented: $access, onDismiss: {
                 // A privacy lock already retired this session. A delayed sheet
@@ -217,6 +221,7 @@ struct CalculatorView: View {
                 withTransaction(hide) {
                     presentedGeneration = nil
                     access = false
+                    if quickCamera?.deactivate(background: background) == true { quickCamera = nil }
                     showingHistory = false
                     showingMode = false
                     if !inPublicSettings { showingSettings = false }
@@ -239,12 +244,12 @@ struct CalculatorView: View {
                     historyHeight = textSize.isAccessibilitySize ? .large : .medium
                     showingHistory = true
                 }
-                Spacer(minLength: 2)
                 toolbarButton("Settings", symbol: "gearshape") {
                     finishPair()
                     settingsHeight = initialSettingsHeight
                     showingSettings = true
                 }
+                Spacer(minLength: 2)
                 Button {
                     unlockRequest = nil
                     finishPair()
@@ -271,6 +276,13 @@ struct CalculatorView: View {
                 .accessibilityValue(scientific ? "Scientific" : "Basic")
                 .accessibilityHidden(showingMode)
                 .anchorPreference(key: ModeAnchor.self, value: .bounds) { $0 }
+                toolbarButton("Camera", symbol: "camera") {
+                    guard scenePhase == .active, !access, !showingSettings, !showingHistory,
+                          !showingMode, quickCamera == nil else { return }
+                    finishPair()
+                    let engine = vault.engine
+                    quickCamera = QuickCamera { try await engine.identifier() }
+                }
             }.font(.system(size: 20, weight: .regular))
         }.frame(width: width)
             .transaction { if reduceMotion { $0.animation = nil } }
@@ -401,8 +413,8 @@ struct CalculatorView: View {
             let top = size.height - 5 * height - 4 * gap - 14
             VStack(spacing: 6) {
                 HStack(spacing: 12) {
-                    calculatorToolbar(width: 158)
-                    calculatorDisplay(width: width - 170, compact: top < 90, landscape: true)
+                    calculatorToolbar(width: 222)
+                    calculatorDisplay(width: width - 234, compact: top < 90, landscape: true)
                 }.frame(height: top)
                 HStack(spacing: gap) {
                     scientificKeys(width: cell * 6 + gap * 5, height: height, spacing: gap)
@@ -776,13 +788,13 @@ struct CalculatorView: View {
     }
 
     private func emergencyAction() {
-        guard EmergencyAccess.enabled, scenePhase == .active, !access, !showingMode else { return }
+        guard EmergencyAccess.enabled, scenePhase == .active, !access, !showingMode, quickCamera == nil else { return }
         finishPair(discard: true)
         vault.toggleEmergencyBlock()
     }
 
     private func unlockLibrary() {
-        guard !showingMode else { return }
+        guard !showingMode, quickCamera == nil else { return }
         finishPair()
         guard directCodeEntry, !didEvaluate, expression.isEmpty || VaultCode.isDirectEntry(expression, evaluated: didEvaluate),
               scenePhase == .active, !access else { return }
@@ -799,7 +811,7 @@ struct CalculatorView: View {
             defer { if unlockRequest == request { unlockRequest = nil } }
             let stillCurrent: @MainActor () -> Bool = { [self] in
                 unlockRequest == request && ticket == vault.generation && scenePhase == .active &&
-                    !showingHistory && !showingSettings && !showingMode && !access &&
+                    !showingHistory && !showingSettings && !showingMode && quickCamera == nil && !access &&
                     expression == code && directCodeEntry && !didEvaluate && !EmergencyAccess.blocked
             }
             guard stillCurrent() else { return }
@@ -874,7 +886,7 @@ struct CalculatorView: View {
     }
 
     private func press(_ value: String) {
-        guard scenePhase == .active, !access, !showingMode else { return }
+        guard scenePhase == .active, !access, !showingMode, quickCamera == nil else { return }
         // An edit followed by AC must not revive an earlier in-flight hold.
         unlockRequest = nil
         if value == "=", EmergencyAccess.enabled {

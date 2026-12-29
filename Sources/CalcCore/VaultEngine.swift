@@ -76,6 +76,10 @@ public actor VaultEngine {
     public func acceptCapture(_ receipt: CaptureReceipt, file: URL) throws -> CaptureAcceptance {
         try repository.acceptCapture(receipt, file: file)
     }
+    public func currentItems() throws -> [VaultItem] {
+        guard repository.isUnlocked else { throw VaultError.locked }
+        return repository.items
+    }
     public func contents(id: UUID) throws -> Data { try repository.contents(of: id) }
     public func albumPreferences() throws -> [String: AlbumPreference] { try repository.albumPreferences() }
     public func organize(ids: Set<UUID>, albums: [String], tags: [String], mode: OrganizationMode) throws -> [VaultItem] {

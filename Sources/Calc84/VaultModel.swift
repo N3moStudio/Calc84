@@ -35,6 +35,8 @@ final class VaultModel: ObservableObject {
     @Published private(set) var importCount = ""
     @Published var failedImportCount = 0
     private var importTask: Task<Void, Never>?
+    private var cameraTask: Task<Void, Never>?
+    private var pendingCameraLibrary: UUID?
     private var replacementTask: Task<URL, Error>?
     private var setupTask: Task<Void, Never>?
     private var automaticBackupTask: Task<Void, Never>?
@@ -123,6 +125,7 @@ final class VaultModel: ObservableObject {
         Publishers.CombineLatest3($busy, $photoImportReview, $fileImportReview)
             .receive(on: RunLoop.main).sink { [weak self] _ in
                 guard let self else { return }
+                self.receiveCameraIfReady()
                 if self.busy { self.textSearch.pause() }
                 else { self.textSearch.resumeWhenIdle(vault: self) }
                 self.resumeAutomaticBackup()
@@ -183,7 +186,15 @@ final class VaultModel: ObservableObject {
         let operationToken = beginOperation()
         defer {
             endOperation(operationToken)
-            if let authenticatedLibrary { offerRetainedBackup(for: authenticatedLibrary) }
+            if let authenticatedLibrary {
+                // Save a retained archive first. It predates any camera captures
+                // taken while locked, so its receipt must not cover those captures.
+                offerRetainedBackup(for: authenticatedLibrary)
+                if CameraInbox.hasPending(libraryID: authenticatedLibrary) {
+                    pendingCameraLibrary = authenticatedLibrary
+                    receiveCameraIfReady()
+                }
+            }
         }
         await lockTask?.value
         guard current() else { return false }
@@ -351,6 +362,8 @@ final class VaultModel: ObservableObject {
         lastFilesExportDigest = nil
         automaticBackupPending = false
         replacementTask?.cancel()
+        pendingCameraLibrary = nil
+        cameraTask?.cancel()
         setupTask?.cancel(); importTask?.cancel(); automaticBackupTask?.cancel(); automaticFolderWakeTask?.cancel()
         folderBackupWork?.cancel(); folderBackupWork = nil; fileDeletionTask?.cancel()
         fileImportReview = nil; failedFileAccess = nil
@@ -380,6 +393,8 @@ final class VaultModel: ObservableObject {
                         "lastEncryptedExport", "backupReminderSnoozedUntil", "libraryNeedsBackup", RecoveryEvidenceStore.key] {
                 UserDefaults.standard.removeObject(forKey: key)
             }
+            do { try await CameraInbox.shared.discard(libraryID: id) }
+            catch { message = "The library was erased, but pending camera files couldn’t be removed." }
             do { try await deviceAccess.forget(for: id) }
             catch { message = "The library was erased, but secure-code cleanup failed. " + error.localizedDescription }
             return true
@@ -589,6 +604,43 @@ final class VaultModel: ObservableObject {
             }
         }
     }
+    /// Only a fresh code entry creates this request. A setup or recovery
+    /// session cannot drain the capture inbox or authorize its contents.
+    private func receiveCameraIfReady() {
+        guard let id = pendingCameraLibrary, unlocked, !busy, !interrupted,
+              !EmergencyAccess.blocked, cameraTask == nil else { return }
+        pendingCameraLibrary = nil
+        let ticket = generation, token = beginOperation()
+        status = "Saving camera captures…"
+        cameraTask = Task {
+            defer {
+                cameraTask = nil
+                endOperation(token)
+            }
+            var incomplete = false
+            do {
+                _ = try await CameraInbox.shared.importPending(into: engine, libraryID: id)
+            } catch { incomplete = true }
+            // A previous capture may already have committed when a later one
+            // failed. Refresh the checked items and both providers' exclusions.
+            guard ticket == generation, unlocked, !Task.isCancelled else { return }
+            do {
+                let saved = try await engine.currentItems()
+                let preferences = try await engine.cloudPreferences()
+                guard ticket == generation, unlocked, !Task.isCancelled else { return }
+                if items != saved || cloudPreferences != preferences {
+                    changed()
+                    cloudPreferences = preferences
+                    items = saved
+                    scheduleAutomaticBackup()
+                }
+            } catch { incomplete = true }
+            guard ticket == generation, unlocked, !Task.isCancelled else { return }
+            status = ""
+            if incomplete { message = "Some camera captures couldn’t be added. Free up space if needed, then unlock again." }
+        }
+    }
+
     /// Read this after authentication, never from the calculator or app launch.
     /// A lock revokes all in-memory picker and deletion permissions.
     private func loadPhotoProgress() async -> PhotoImportQueue? {
