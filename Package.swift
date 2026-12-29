@@ -70,24 +70,24 @@ let package = Package(
         // Compile their real implementations in both builds.
         ], sources: ["src", "third_party/utf8proc/utf8proc.cpp", "third_party/ccronexpr/ccronexpr.cpp",
                      "third_party/http_parser/http_parser.cpp", "third_party/zxcvbn-c/zxcvbn.cpp"], publicHeadersPath: "include",
-        cSettings: [.unsafeFlags(["-I" + megaHeaders])],
+        cSettings: [.unsafeFlags(["-I\(megaHeaders)"])],
         cxxSettings: [.headerSearchPath("bindings/ios"), .headerSearchPath("include/mega/osx"),
             .headerSearchPath("include/mega/posix"), .headerSearchPath("src/common/platform/posix"),
             .headerSearchPath("src/file_service"), .headerSearchPath("src/fuse/unsupported"),
             .headerSearchPath("third_party"), .define("HAVE_LIBUV"), .define("ENABLE_CHAT"), .define("NDEBUG", .when(configuration: .release)),
-            .unsafeFlags(["-I" + megaHeaders])],
-        linkerSettings: [.unsafeFlags(["-L" + megaLibraries, "-lmega"]), .linkedLibrary("c++"),
+            .unsafeFlags(["-I\(megaHeaders)"])],
+        linkerSettings: [.unsafeFlags(["-L\(megaLibraries)", "-lmega"]), .linkedLibrary("c++"),
             .linkedLibrary("z"), .linkedLibrary("sqlite3"), .linkedLibrary("resolv"), .linkedLibrary("icucore"),
             .linkedFramework("QuickLookThumbnailing"), .linkedFramework("AVFoundation"),
             .linkedFramework("CFNetwork"), .linkedFramework("Security"), .linkedFramework("CoreGraphics"),
             .linkedFramework("ImageIO"), .linkedFramework("UIKit"), .linkedFramework("UniformTypeIdentifiers")]),
         .target(name: "CalcMega", dependencies: ["MEGACore"], publicHeadersPath: "include",
-            cxxSettings: [.unsafeFlags(["-I" + sdkSources + "/include", "-I" + sdkSources + "/bindings/ios", "-I" + megaHeaders])]),
+            cxxSettings: [.unsafeFlags(["-I\(sdkSources)/include", "-I\(sdkSources)/bindings/ios", "-I\(megaHeaders)"])]),
         .systemLibrary(name: "CalcMath"),
         .target(name: "CalcCore", dependencies: cryptoTargets + ["CalcMath"],
             linkerSettings: [
-                .unsafeFlags(["-L" + mathPath + "/host"], .when(platforms: [.macOS, .linux])),
-                .unsafeFlags(["-L" + mathPath + "/ios"], .when(platforms: [.iOS]))
+                .unsafeFlags(["-L\(mathPath)/host"], .when(platforms: [.macOS, .linux])),
+                .unsafeFlags(["-L\(mathPath)/ios"], .when(platforms: [.iOS]))
             ]),
         .testTarget(name: "CalcCoreTests", dependencies: ["CalcCore"])
     ].filter { !coreOnly || !["MEGACore", "CalcMega"].contains($0.name) },
