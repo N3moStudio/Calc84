@@ -170,7 +170,7 @@ jobs:
           for group, states in {
               'file-password': {'review-file-protection'},
               'backup-resume': {'review-resume-backup'},
-              'backup-route': {'review-overlap-library', 'review-overlap-complete', 'review-overlap-review'},
+              'backup-route': {'review-overlap-library', 'review-overlap-complete', 'review-overlap-review', 'review-overlap-organization'},
           }.items():
               if set(report['extraScreens'].get(group, {})) != states:
                   raise SystemExit('Missing ' + group + ' screenshots')
