@@ -20,13 +20,26 @@ final class UtilityOrderEditorTests: XCTestCase {
         let photo = try item()
         let video = try item(movie: true)
         var draft = UtilityOrderEditor.Draft(collection: .hidden, items: [photo, video])
-        draft.order.move(fromOffsets: IndexSet(integer: 1), toOffset: 0)
+        draft.move(from: 1, to: 0)
         XCTAssertEqual(draft.ids, [video.id, photo.id])
         XCTAssertEqual(draft.order.compactMap { draft.placeholder(at: $0) }, ["Hidden video 2", "Hidden photo 1"])
         XCTAssertTrue(draft.matches([video, try item(hidden: false), photo]))
         XCTAssertFalse(draft.matches([photo, video, try item()]))
         XCTAssertFalse(draft.matches([photo, photo]))
         XCTAssertFalse(draft.matches([photo, try item(id: video.id, movie: true, deleted: true)]))
+    }
+
+    func testHandleUsesFinalDestinationBothWaysAndRejectsStaleRows() throws {
+        let photos = try (0..<4).map { _ in try item() }
+        var draft = UtilityOrderEditor.Draft(collection: .hidden, items: photos)
+        draft.move(from: 0, to: 3)
+        XCTAssertEqual(draft.order, [1, 2, 3, 0])
+        draft.move(from: 3, to: 1)
+        draft.move(from: 4, to: 0)
+        draft.move(from: 1, to: -1)
+        draft.move(from: 0, to: 4)
+        XCTAssertEqual(draft.order, [1, 0, 2, 3])
+        XCTAssertEqual(draft.ids, [photos[1].id, photos[0].id, photos[2].id, photos[3].id])
     }
 
     func testDeletedItemsRejectStaleVisibilityAndMembership() throws {

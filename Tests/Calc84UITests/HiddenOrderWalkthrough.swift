@@ -19,7 +19,7 @@ extension Calc84UITests {
         openOrderMenu("Hidden", menu: menu)
         try captureCalculator("walk-hidden-menu")
         let editor = openOrderEditor()
-        moveSecondHiddenRowAboveFirst()
+        try moveSecondHiddenRowAboveFirst()
         XCTAssertFalse(app.staticTexts["Classic.png"].exists)
         try captureCalculator("walk-hidden-order")
         saveOrderAndRelaunch(editor, menu: menu)
@@ -28,7 +28,7 @@ extension Calc84UITests {
     }
 
 
-    private func moveSecondHiddenRowAboveFirst() {
+    private func moveSecondHiddenRowAboveFirst() throws {
         func hiddenRow(_ position: Int) -> XCUIElement {
             let label = "Hidden photo " + String(position)
             return app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
@@ -37,10 +37,16 @@ extension Calc84UITests {
         XCTAssertTrue(first.waitForExistence(timeout: 5))
         XCTAssertTrue(second.waitForExistence(timeout: 5))
         XCTAssertLessThan(first.frame.midY, second.frame.midY)
-        // The native edit-mode grip is centered 50 pt from the trailing
+        // The native grip is centered 50 pt from the trailing
         // edge on this reference phone. Derive the row centers from AX.
         let origin = app.coordinate(withNormalizedOffset: .zero)
         let x = app.frame.width - 50
+        let grip = try calculatorPixels(at: CGPoint(x: app.frame.maxX - 50, y: second.frame.midY))
+        let brightest = try XCTUnwrap(grip.max())
+        let darkest = try XCTUnwrap(grip.min())
+        // On the black reference appearance the old gray-on-gray grip had
+        // a range of only 60 levels. Leave room for antialiasing at 3x.
+        XCTAssertGreaterThan(Int(brightest) - Int(darkest), 90)
         let start = origin.withOffset(CGVector(dx: x, dy: second.frame.midY))
         let end = origin.withOffset(CGVector(dx: x, dy: first.frame.midY - 5))
         start.press(forDuration: 0.5, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.35)
