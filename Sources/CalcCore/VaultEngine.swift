@@ -66,10 +66,7 @@ public actor VaultEngine {
     }
     public func add(file: URL, name: String, contentType: String, details: MediaDetails = .init(),
                     companion: URL? = nil, companionType: String? = nil, thumbnail: Data? = nil) throws -> [VaultItem] {
-        if companion == nil && thumbnail == nil {
-            try repository.add(file: file, name: name, contentType: contentType, details: details)
-            return repository.items
-        }
+        // Even videos without a thumbnail need a reservation for crash cleanup.
         try repository.addMedia(file: file, name: name, contentType: contentType, details: details,
                                 companion: companion, companionType: companionType, thumbnail: thumbnail)
         return repository.items
@@ -212,5 +209,49 @@ public actor VaultEngine {
         try verifier.restore(from: from, password: password)
         return BackupVerification(itemCount: verifier.items.filter(\.visible).count,
                                   metadataRecovered: verifier.restorationRecoveredMetadata)
+    }
+}
+
+extension VaultEngine {
+    public func startPhotoImport(_ assetIDs: [String?]) throws -> PhotoImportQueue {
+        try Task.checkCancellation()
+        let queue = try PhotoImportQueue(assetIDs: assetIDs)
+        guard try pendingPhotoImport() == nil else { throw VaultError.exists }
+        try repository.savePhotoQueue(queue)
+        return queue
+    }
+
+    /// Read only after authentication. A finished queue may remain if termination
+    /// happened immediately after the last commit. Acknowledge it like any other.
+    public func pendingPhotoImport() throws -> PhotoImportQueue? {
+        guard var queue = try repository.loadPhotoQueue() else { return nil }
+        if queue.reconcile(with: repository.items) { try repository.savePhotoQueue(queue) }
+        return queue
+    }
+
+    public func finishPhotoImport(_ id: UUID) throws {
+        guard try repository.loadPhotoQueue()?.id == id else { throw VaultError.changed }
+        try repository.savePhotoQueue(nil)
+    }
+
+    public func addPhoto(_ slot: PhotoImportQueue.Slot, batchID: UUID, file: URL, name: String,
+                         contentType: String, details: MediaDetails = .init(), companion: URL? = nil,
+                         companionType: String? = nil, thumbnail: Data? = nil, reselected: Bool = false) throws -> [VaultItem] {
+        try Task.checkCancellation()
+        guard let queue = try pendingPhotoImport(), queue.id == batchID,
+              queue.remaining.contains(slot) else { throw VaultError.changed }
+        if reselected, queue.completed > 0, (slot.assetID == nil || queue.savedWithoutIdentifier) {
+            // The picker can omit an identifier. Never match by filename. Compare
+            // exact primary and motion bytes, bounded to this batch's completed slots.
+            if try repository.matchesSavedPhoto(queue.saved, file: file, companion: companion) {
+                throw PhotoReselectionError.alreadySaved
+            }
+        }
+        try repository.addMedia(file: file, name: name, contentType: contentType, details: details,
+                                companion: companion, companionType: companionType, thumbnail: thumbnail,
+                                photoID: slot.id)
+        // The authenticated index is the commit record. Only the next read needs
+        // to advance the queue. Never report a committed photo as a failed copy.
+        return repository.items
     }
 }

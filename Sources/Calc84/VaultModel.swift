@@ -57,10 +57,12 @@ final class VaultModel: ObservableObject {
         unlocked && generation == ticket && !interrupted &&
             items.contains { $0.id == id && $0.visible && !$0.isPreviewHidden }
     }
-    // Memory only. Never retain PhotoKit identifiers, selections or a deletion
-    // capability across a lock. Consume only after authenticating this library.
+    // A deletion review is memory-only. Resumption never carries permission
+    // to remove a source from a prior session.
     private var interruptedDeletion: UUID?
-    private var failedPhotos: [PhotosPickerItem] = []
+    private var failedPhotos: [UUID: PhotosPickerItem] = [:]
+    @Published private(set) var photoProgress: PhotoImportQueue?
+    @Published private(set) var photoReselectionRequired = false
     private var failedFiles: [URL] = []
     @Published var photoImportReview: PhotoImportReview?
     @Published var fileImportReview: FileImportReview?
@@ -204,7 +206,10 @@ final class VaultModel: ObservableObject {
             guard current() else { await engine.lock(); return false }
             let libraryIdentifier = try await engine.identifier()
             guard libraryIdentifier == id, current() else { await engine.lock(); return false }
+            let pending = await loadPhotoProgress()
+            guard current() else { await engine.lock(); return false }
             authenticatedLibrary = libraryIdentifier
+            showPhotoProgress(pending)
             cloudPreferences = preferences; items = result; cloud.setLibrary(libraryIdentifier)
             if interruptedDeletion == libraryIdentifier {
                 photoImportReview = .init(imported: 0, requested: 0, originals: [], retainedReasons: [],
@@ -254,7 +259,10 @@ final class VaultModel: ObservableObject {
                 let preferences = try await engine.cloudPreferences()
                 let libraryIdentifier = try await engine.identifier()
                 guard ticket == generation else { await engine.lock(); return }
+                let pending = await loadPhotoProgress()
+                guard ticket == generation else { await engine.lock(); return }
                 authenticatedLibrary = libraryIdentifier
+                showPhotoProgress(pending)
                 cloudPreferences = preferences; items = result; cloud.setLibrary(libraryIdentifier); unlocked = true; changed()
             } catch {
                 await engine.lock()
@@ -346,7 +354,8 @@ final class VaultModel: ObservableObject {
         setupTask?.cancel(); importTask?.cancel(); automaticBackupTask?.cancel(); automaticFolderWakeTask?.cancel()
         folderBackupWork?.cancel(); folderBackupWork = nil; fileDeletionTask?.cancel()
         fileImportReview = nil; failedFileAccess = nil
-        failedPhotos = []; failedFiles = []; failedImportCount = 0
+        failedPhotos = [:]; failedFiles = []; failedImportCount = 0
+        photoProgress = nil; photoReselectionRequired = false
         cloud.lock(); cloud.setLibrary(nil); textSearch.lock(); cloudPreferences = .init(); albumPreferences = [:]; albumDirectory = .init()
         generation = UUID(); unlocked = false; items = []; status = ""; message = nil; photoImportReview = nil
         if let pendingBackup { finishBackupExport(pendingBackup, destination: nil) }
@@ -466,8 +475,8 @@ final class VaultModel: ObservableObject {
     }
     func retryImports() {
         guard unlocked, !busy else { return }
-        if !failedPhotos.isEmpty { let values = failedPhotos; importPhotos(values) }
-        else if !failedFiles.isEmpty { let values = failedFiles; importFiles(values) }
+        if !failedFiles.isEmpty { let values = failedFiles; importFiles(values) }
+        else if let batch = photoProgress { continuePhotoImport(id: batch.id) }
     }
     private func importStopped(_ error: Error) -> Bool {
         Task.isCancelled || (error as NSError).domain == NSCocoaErrorDomain && (error as NSError).code == NSFileWriteOutOfSpaceError
@@ -477,7 +486,7 @@ final class VaultModel: ObservableObject {
         let access = ImportAccess(selections, parent: failedFileAccess)
         fileImportReview = nil; failedFileAccess = nil
         let operationToken = beginOperation(); importing = true; progress = 0; let ticket = generation
-        failedFiles = []; failedPhotos = []; failedImportCount = 0
+        failedFiles = []; failedImportCount = 0
         importTask = Task {
             var committed = Set<URL>()
             defer { completion?(committed) }
@@ -580,28 +589,116 @@ final class VaultModel: ObservableObject {
             }
         }
     }
-    func importPhotos(_ selections: [PhotosPickerItem]) {
-        guard unlocked, !busy, !selections.isEmpty else { return }
-        photoImportReview = nil; failedPhotos = []; failedFiles = []; failedImportCount = 0
-        let operationToken = beginOperation(); importing = true; progress = 0; let ticket = generation
+    /// Read this after authentication, never from the calculator or app launch.
+    /// A lock revokes all in-memory picker and deletion permissions.
+    private func loadPhotoProgress() async -> PhotoImportQueue? {
+        guard let batch = try? await engine.pendingPhotoImport() else { return nil }
+        if batch.remaining.isEmpty {
+            // The app exited between the final commit and closing the review.
+            changed()
+            try? await engine.finishPhotoImport(batch.id)
+            return nil
+        }
+        return batch
+    }
+
+    private func showPhotoProgress(_ batch: PhotoImportQueue?, needsPicker: Bool = false) {
+        photoProgress = batch
+        photoReselectionRequired = needsPicker
+        if failedFiles.isEmpty { failedImportCount = batch?.remaining.count ?? 0 }
+    }
+
+    func stopPhotoImport(id: UUID) {
+        guard unlocked, !busy, photoProgress?.id == id else { return }
+        let token = beginOperation(), ticket = generation
         importTask = Task {
-            var completed = 0
-            var originals: [ImportedOriginal] = []
-            var retainedReasons: [PhotoOriginalRetentionReason] = []
-            var failures: [PhotosPickerItem] = []
-            var errors: [String] = []
-            var latestItems = items
-            var knownIDs = Set(items.map(\.id))
-            var lastPublication = -Double.infinity
-            await requestPhotoAccessIfNeeded(.readWrite)
-            guard ticket == generation, unlocked, !Task.isCancelled else {
-                endOperation(operationToken); importing = false; importCount = ""; importTask = nil
+            defer { endOperation(token); importTask = nil }
+            guard ticket == generation, !Task.isCancelled else { return }
+            do {
+                try await engine.finishPhotoImport(id)
+                guard ticket == generation else { return }
+                failedPhotos = [:]
+                showPhotoProgress(nil)
+            } catch {
+                if ticket == generation { message = error.localizedDescription }
+            }
+        }
+    }
+
+    func importPhotos(_ selections: [PhotosPickerItem]) {
+        guard !selections.isEmpty else { return }
+        runPhotoImport(selections, resuming: photoProgress)
+    }
+
+    func continuePhotoImport(id: UUID) {
+        guard let batch = photoProgress, batch.id == id else { return }
+        runPhotoImport([], resuming: batch)
+    }
+
+    private func runPhotoImport(_ selections: [PhotosPickerItem], resuming previous: PhotoImportQueue?) {
+        guard unlocked, !busy, !interrupted, !selections.isEmpty || previous != nil else { return }
+        let token = beginOperation(), ticket = generation
+        importing = true; progress = 0; photoImportReview = nil
+        failedFiles = []; failedImportCount = 0
+        importTask = Task {
+            defer { endOperation(token); importing = false; importCount = ""; importTask = nil }
+            let batch: PhotoImportQueue
+            do {
+                guard ticket == generation, unlocked, !Task.isCancelled else { return }
+                if let previous {
+                    guard let current = try await engine.pendingPhotoImport(), current.id == previous.id
+                    else { throw VaultError.changed }
+                    batch = current
+                } else {
+                    // Save the selection before even the first permission prompt.
+                    batch = try await engine.startPhotoImport(selections.map(\.itemIdentifier))
+                }
+            } catch {
+                if ticket == generation {
+                    showPhotoProgress(previous)
+                    if !Task.isCancelled { message = error.localizedDescription }
+                }
                 return
             }
-            let assets = MediaBridge.selectedAssets(selections.compactMap(\.itemIdentifier))
-            for (position, selection) in selections.enumerated() {
-                guard ticket == generation, !Task.isCancelled else { failures += selections.dropFirst(position); break }
-                importCount = "\(position + 1) of \(selections.count)"
+            guard ticket == generation, unlocked else { return }
+            if previous == nil { await requestPhotoAccessIfNeeded(.readWrite) }
+            guard ticket == generation, unlocked else { return }
+            let remaining = batch.remaining
+            let ids = Array(Set(remaining.compactMap(\.assetID) + selections.compactMap(\.itemIdentifier)))
+            let permission = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+            let assets = permission == .authorized || permission == .limited ? MediaBridge.selectedAssets(ids) : [:]
+            let reselecting = previous != nil && !selections.isEmpty
+            let picks: [PhotosPickerItem]
+            if selections.isEmpty {
+                // Never turn an identifier alone into a new picker permission.
+                picks = remaining.compactMap { slot -> PhotosPickerItem? in
+                    if let value = failedPhotos[slot.id] { return value }
+                    guard let id = slot.assetID, assets[id] != nil else { return nil }
+                    return PhotosPickerItem(itemIdentifier: id)
+                }
+            } else { picks = selections }
+            var consumed = Set<UUID>()
+            var seen = Set<String>()
+            var originals: [ImportedOriginal] = []
+            var retainedReasons: [PhotoOriginalRetentionReason] = []
+            var errors: [String] = []
+            var latestItems = items
+            var lastPublication = -Double.infinity
+            var attempted = 0
+            var requested = remaining.count
+            for (position, selection) in picks.enumerated() {
+                guard ticket == generation, !Task.isCancelled else { break }
+                let slot: PhotoImportQueue.Slot
+                if previous == nil { slot = remaining[position] }
+                else {
+                    if let id = selection.itemIdentifier, !seen.insert(id).inserted { continue }
+                    // Re-evaluate after each result. A duplicate anonymous pick must
+                    // not consume the slot needed by a later, genuinely missing item.
+                    guard let match = batch.match([selection.itemIdentifier], excluding: consumed).first ?? nil else { continue }
+                    slot = match
+                }
+                attempted += 1
+                importCount = "\(min(batch.total, batch.completed + attempted)) of \(batch.total)"
                 status = "Importing \(importCount)…"
                 do {
                     let media = try await MediaBridge.prepare(selection, asset: selection.itemIdentifier.flatMap { assets[$0] })
@@ -611,45 +708,71 @@ final class VaultModel: ObservableObject {
                     let bytes = Int64(try media.url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
                         + Int64(try media.companion?.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
                     try StoragePreflight.require(bytes: bytes * 2)
-                    let result = try await engine.add(file: media.url, name: media.name, contentType: media.type,
-                        details: media.details, companion: media.companion,
-                        companionType: media.companion == nil ? nil : "com.apple.quicktime-movie", thumbnail: media.thumbnail)
-                    if completed == 0 { changed() }
-                    completed += 1
-                    guard ticket == generation else { break }
-                    if let added = result.first(where: { $0.visible && !knownIDs.contains($0.id) }) {
-                        if let source = media.original {
-                            originals.append(ImportedOriginal(vaultID: added.id, source: source))
-                        } else {
-                            retainedReasons.append(media.retentionReason ?? .sourceUnavailable)
-                        }
-                        knownIDs.insert(added.id)
-                    } else {
-                        retainedReasons.append(.copyUnavailable)
-                    }
+                    let result = try await engine.addPhoto(slot, batchID: batch.id, file: media.url, name: media.name,
+                        contentType: media.type, details: media.details, companion: media.companion,
+                        companionType: media.companion == nil ? nil : "com.apple.quicktime-movie",
+                        thumbnail: media.thumbnail, reselected: reselecting)
+                    if consumed.isEmpty { changed() }
+                    consumed.insert(slot.id)
+                    guard ticket == generation else { return }
+                    failedPhotos[slot.id] = nil
+                    if let original = media.original {
+                        originals.append(ImportedOriginal(vaultID: slot.id, source: original))
+                    } else { retainedReasons.append(media.retentionReason ?? .sourceUnavailable) }
                     latestItems = result
                     let now = ProcessInfo.processInfo.systemUptime
                     if now - lastPublication >= 0.25 {
                         items = result; lastPublication = now
                     }
+                } catch PhotoReselectionError.alreadySaved {
+                    attempted -= 1
+                    continue
                 } catch {
-                    failures.append(selection); errors.append("Item \(position + 1): " + error.localizedDescription)
-                    if importStopped(error) { failures += selections.dropFirst(position + 1); break }
+                    guard ticket == generation else { return }
+                    failedPhotos[slot.id] = selection
+                    if !Task.isCancelled { errors.append("Item \(position + 1): " + error.localizedDescription) }
+                    if importStopped(error) { break }
                 }
-                progress = Double(position + 1) / Double(selections.count)
+                progress = Double(batch.completed + consumed.count) / Double(batch.total)
             }
-            endOperation(operationToken); importing = false; importCount = ""; importTask = nil
             guard ticket == generation, unlocked else { return }
             items = latestItems
-            failedPhotos = failures; failedImportCount = failures.count
-            status = "Imported \(completed) of \(selections.count). Originals remain in Photos."
-            photoImportReview = PhotoImportReview(imported: completed, requested: selections.count, originals: originals,
+            // Preserve short-lived picker access only while this session is valid.
+            if previous == nil {
+                for (slot, selection) in zip(remaining, selections) where !consumed.contains(slot.id) {
+                    failedPhotos[slot.id] = selection
+                }
+            }
+            do {
+                if consumed.count == remaining.count {
+                    try await engine.finishPhotoImport(batch.id)
+                    guard ticket == generation else { return }
+                    failedPhotos = [:]
+                    showPhotoProgress(nil)
+                } else {
+                    let current = try await engine.pendingPhotoImport()
+                    guard ticket == generation, let current, current.id == batch.id else { return }
+                    let needsPicker = current.remaining.allSatisfy { slot in
+                        failedPhotos[slot.id] == nil && slot.assetID.flatMap { assets[$0] } == nil
+                    }
+                    showPhotoProgress(current, needsPicker: needsPicker)
+                }
+            } catch {
+                guard ticket == generation else { return }
+                showPhotoProgress(batch)
+                errors.append(error.localizedDescription)
+            }
+            if previous != nil { requested = min(requested, attempted) }
+            guard requested > 0 || !errors.isEmpty else { return }
+            status = "Imported \(consumed.count) of \(requested). Originals remain in Photos."
+            // Deletion approval is never reconstructed for a previous session.
+            photoImportReview = PhotoImportReview(imported: consumed.count, requested: requested, originals: originals,
                 retainedReasons: retainedReasons,
                 importError: errors.isEmpty ? nil : errors.prefix(3).joined(separator: "\n"))
-            // Show review immediately. Automatic backups wait until it is dismissed.
-            if completed > 0 { scheduleAutomaticBackup() }
+            if !consumed.isEmpty { scheduleAutomaticBackup() }
         }
     }
+
     /// Recheck the committed vault copies and exact source assets only after the
     /// user's explicit choice. PhotoKit supplies the final system confirmation.
     func deleteImportedOriginals(_ review: PhotoImportReview) async -> String? {
