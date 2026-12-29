@@ -464,6 +464,31 @@ class ReviewTests(unittest.TestCase):
             review.xcode.assert_any_call(method, {f'{UI}/{UI}/{method}'})
             review.record_extra.assert_any_call(group, method, states)
 
+    def test_focused_multiple_backups_only_accepts_the_three_routes_and_six_safe_states(self):
+        from unittest.mock import Mock
+        from review_native import MULTI_BACKUPS, MULTI_METHODS, Review, validate_candidate_phase
+        data = dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-2', defaultDevice='iPhone 17 Pro Max',
+                    activityExtension=True, runs={}, extraScreens={}, display={}, passed=sorted(MULTI_METHODS))
+        for method, (group, states) in MULTI_BACKUPS.items():
+            data['runs'][method] = 1
+            data['display'][method] = {state: [440, 956, 3] for state in states}
+            data['extraScreens'][group] = {'review-' + state: 'b' * 64 for state in states}
+        stub = Mock(phase='multi', report=data)
+        stub.independent_ui.return_value = []
+        with patch.dict(os.environ, CALC84_SPLIT_QA='1'), patch('review_native.verify_screens') as verify:
+            Review.multi(stub)
+            stub.independent_ui.assert_called_once_with(MULTI_METHODS)
+            verify.assert_called_once()
+        validate_candidate_phase(data, 'files')
+        for phase in ('files', 'multi'):
+            for field in ('passed', 'extraScreens', 'display'):
+                with self.assertRaises(ValueError):
+                    validate_candidate_phase(dict(data, **{field: {}}), phase)
+        with self.assertRaisesRegex(ValueError, 'focused multiple backup images'):
+            validate_candidate_phase(dict(data, extraScreens=dict(data['extraScreens'], unapproved={})), 'multi')
+        with self.assertRaisesRegex(ValueError, 'focused multiple backup results'):
+            validate_candidate_phase(dict(data, passed=data['passed'] + ['other']), 'multi')
+
     def test_resume_and_overlap_are_discovered_and_run_separately(self):
         from unittest.mock import Mock, patch
         from review_native import BACKUP_ROUTE, BACKUP_ROUTE_SCREENS, Review

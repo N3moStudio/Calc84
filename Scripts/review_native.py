@@ -570,12 +570,21 @@ class Review:
                     failed.append(name)
         require(not failed, 'Failed palette checks ' + ', '.join(failed))
 
+    def multi(self):
+        """Only the three independent multi-backup routes and their public evidence."""
+        require(os.getenv('CALC84_SPLIT_QA') == '1', 'Multiple backups requires isolated simulator checks')
+        failed = self.independent_ui(MULTI_METHODS)
+        require(not failed, 'Failed multiple backup checks ' + ', '.join(failed))
+        validate_candidate_phase(self.report, self.phase)
+        verify_screens(OUT / 'screens', self.report)
+
     def files(self):
         require(os.getenv('CALC84_SPLIT_QA') == '1', 'Files requires isolated simulator checks')
         self.journey()
         methods = {JOURNEY} | setup_cases('files')
         require(set(self.report['passed']) == methods and self.report.get('installed'),
                 'Missing Files checks or installed identity')
+        validate_candidate_phase(self.report, 'files')
         verify_screens(OUT / 'screens', self.report)
 
     def journey(self):
@@ -1156,7 +1165,7 @@ class Review:
             self.xcode('build')
             # A compilation failure would recur on a new simulator in the paired job.
             marker.write_text(self.report['source'])
-            if self.phase in ('devices', 'designs', 'details', 'appearance', 'setup', 'walkthrough', 'sizing', 'studio', 'preferences'):
+            if self.phase in ('devices', 'designs', 'details', 'appearance', 'setup', 'walkthrough', 'sizing', 'studio', 'preferences', 'multi'):
                 simctl('shutdown', self.device)
             getattr(self, self.phase)()
             require(self.report['source'] == source_digest(), 'Source changed during native QA')
@@ -1214,7 +1223,11 @@ def validate_candidate_phase(data, phase):
         group, states = ('filters', LIBRARY_FILTERS) if phase == 'setup' else ('journey-filters', FILTER_SCREENS)
         require(set(data['extraScreens'].get(group, {})) == {'review-' + s for s in states},
                 'Missing ' + phase + ' filter images')
-    if single and phase == 'journey':
+    if phase == 'multi':
+        require(set(data.get('passed', [])) == MULTI_METHODS, 'Wrong focused multiple backup results')
+        require(set(data.get('extraScreens', {})) == {group for group, _ in MULTI_BACKUPS.values()},
+                'Unexpected focused multiple backup images')
+    if (single and phase == 'journey') or phase in ('files', 'multi'):
         require(MULTI_METHODS <= set(data.get('passed', [])), 'Missing multiple backup results')
         for method, (group, states) in MULTI_BACKUPS.items():
             require(data['runs'].get(method) == 1, 'Missing multiple backup journey')
@@ -1311,7 +1324,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'details', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'orders', 'organize', 'coverage', 'filepass', 'essentials', 'tags', 'albums', 'locksettings', 'cloudmanager', 'sizeinput', 'filecheck', 'lockalbums', 'imports'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'details', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'multi', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'orders', 'organize', 'coverage', 'filepass', 'essentials', 'tags', 'albums', 'locksettings', 'cloudmanager', 'sizeinput', 'filecheck', 'lockalbums', 'imports'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()

@@ -161,22 +161,47 @@ extension Calc84UITests {
         openSampleDownloads(app)
         let picker = filesNavigation(app)
         let label = NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Open", "Open (")
-        for (index, name) in ["Family.calc84backup", "School.calc84backup"].enumerated() {
-            let cell = fileCell(name, in: app)
-            XCTAssertTrue(cell.waitForExistence(timeout: 15))
+        let samples = ["Family.calc84backup", "School.calc84backup"].map { fileCell($0, in: app) }
+        // Some versions expose a count, some expose selected cells, others
+        // only expose an enabled Open. Never toggle a selection on a guess.
+        func selectedCount() -> Int? {
+            guard let open = openFilesButton(in: picker, matching: label) else { return nil }
+            if open.label.hasPrefix("Open (") {
+                return Int(open.label.dropFirst(6).prefix(while: { $0.isNumber }))
+            }
+            let selected = samples.filter { $0.exists && $0.isSelected }.count
+            return selected == 0 ? nil : selected
+        }
+        func ready(_ count: Int) -> Bool {
+            guard picker.exists, !app.alerts.firstMatch.exists,
+                  !picker.progressIndicators.firstMatch.exists,
+                  openFilesButton(in: picker, matching: label) != nil else { return false }
+            return selectedCount().map { $0 == count } ?? true
+        }
+        for (index, cell) in samples.enumerated() {
+            guard cell.waitForExistence(timeout: 15) else { return XCTFail("Sample missing in Files") }
             tapSettledSample(cell, in: picker)
-            XCTAssertTrue(observeUI {
-                guard picker.exists, let open = self.openFilesButton(in: picker, matching: label) else { return false }
-                // Some Files layouts include the count in the action title.
-                return open.label == "Open" || open.label.hasPrefix("Open (\(index + 1)")
-            })
+            let count = index + 1
+            if !observeUI(timeout: 5, { ready(count) }) {
+                // A missed first tap can leave Open disabled. Retry the second
+                // only when Files still confirms one selected item by name.
+                let missed = index == 0 ? openFilesButton(in: picker, matching: label) == nil
+                    : samples[0].exists && samples[0].isSelected && selectedCount() == 1
+                if picker.exists, missed, cell.exists, !cell.isSelected,
+                   !app.alerts.firstMatch.exists, !picker.progressIndicators.firstMatch.exists {
+                    tapSettledSample(cell, in: picker)
+                }
+                guard observeUI({ ready(count) }) else {
+                    return XCTFail("Files did not confirm the selected sample count: \(count)")
+                }
+            }
         }
-        guard let button = openFilesButton(in: picker, matching: label) else {
-            XCTFail("Files did not offer Open for the selected backups")
-            return
+        for _ in 0..<2 {
+            guard ready(2), let button = openFilesButton(in: picker, matching: label) else { break }
+            button.tap()
+            if picker.waitForNonExistence(timeout: 8) { return }
         }
-        button.tap()
-        XCTAssertTrue(picker.waitForNonExistence(timeout: 60))
+        XCTAssertTrue(picker.waitForNonExistence(timeout: 45), "Files did not return the two selected samples")
     }
 
     func verifyNativeFilesImport() throws {
