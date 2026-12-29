@@ -107,7 +107,10 @@ struct CalculatorView: View {
     private var concealReadout: Bool {
         // A standalone entry stays private after tapping Equals, including repeated
         // Equals. A recalled answer or a genuine equation can still be spoken.
-        didEvaluate ? concealedResult : CalculatorReadoutPrivacy.concealsEntry(expression)
+        // An edit can collapse an empty sign group. Never announce a previous
+        // answer just because the new entry no longer has any characters.
+        if !didEvaluate, expression.isEmpty, result != "0" { return true }
+        return didEvaluate ? concealedResult : CalculatorReadoutPrivacy.concealsEntry(expression)
     }
     private var isEditingEntry: Bool { !didEvaluate && calculationError == nil && !expression.isEmpty }
     private var selection: NSRange {
@@ -822,7 +825,9 @@ struct CalculatorView: View {
 
     private func storeInMemory(subtract: Bool) {
         do {
-            let value = try Calculator.evaluate(Calculator.closingGroups(displayValue), degrees: degrees)
+            // Empty input contributes zero, even if the last answer is retained.
+            let operand = !didEvaluate && expression.isEmpty ? "0" : displayValue
+            let value = try Calculator.evaluate(Calculator.closingGroups(operand), degrees: degrees)
             let total = (memory ?? 0) + (subtract ? -value : value)
             guard total.isFinite else { throw CalculationError.nonFinite }
             memory = total

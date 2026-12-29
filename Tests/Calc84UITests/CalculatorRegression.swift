@@ -59,6 +59,24 @@ extension Calc84UITests {
         XCTAssertTrue(app.buttons["Add to Library"].waitForExistence(timeout: 15))
     }
 
+    func testCalculatorEmptySignGroupKeepsPreviousAnswerPrivate() {
+        app.launch()
+        tap("Calculator mode"); tap("Scientific Calculator")
+        enter("123456")
+        tap("Equals")
+        assertMasked()
+        // Start fresh, turn 3 into -(3), then remove the digit and toggle -() off.
+        tap("3"); tap("Change sign")
+        tap("Delete last character"); tap("Delete last character")
+        app.buttons[")"].tap(); tap("Change sign")
+        assertMasked()
+        app.buttons["m+"].tap()
+        enter(""); app.buttons["mr"].tap()
+        XCTAssertEqual(calculatorReadout.value as? String, "0")
+        tap("Add"); tap("1"); tap("Equals")
+        XCTAssertEqual(calculatorReadout.value as? String, "1")
+    }
+
     func testCalculatorRepeatedEqualsChainsFromTheResultAndDigitsStartFresh() {
         app.launch()
         enter("2"); tap("Add"); tap("3"); tap("Equals")
