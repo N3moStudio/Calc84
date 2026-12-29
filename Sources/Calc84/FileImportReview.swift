@@ -97,7 +97,7 @@ struct FileImportReviewView: View {
                     }
                 }
                 Section {
-                    if vault.failedImportCount > 0 {
+                    if vault.hasFailedFileImports {
                         Button("Retry Unimported Items") { vault.retryImports() }
                     }
                     Button("Keep Originals") { dismiss() }

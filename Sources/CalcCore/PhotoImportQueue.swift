@@ -1,5 +1,14 @@
 import Foundation
 
+/// Confirmation applies to just this encrypted record, in this unlocked session.
+/// No Photos identifiers or decryption material leave the repository.
+public struct PhotoImportRecovery: Equatable, Sendable {
+    let libraryID: UUID
+    let sessionID: UUID
+    let fileID: UInt64
+    let fingerprint: Data
+}
+
 /// Transient fingerprints of the original PhotoKit chunks, before staging.
 /// They are neither saved in the selection journal nor shipped in backups.
 public struct PhotoSourceDigests: Sendable {
@@ -24,6 +33,9 @@ public struct PhotoImportQueue: Codable, Equatable, Sendable {
         public var isAdditional: Bool { appended == true }
     }
 
+    // Missing in the original format. Reject future records before reconciling
+    // a single slot, even when their other fields still decode.
+    private let version: Int?
     public let id: UUID
     private(set) var slots: [Slot]
     private(set) var saved: Set<UUID>
@@ -33,6 +45,7 @@ public struct PhotoImportQueue: Codable, Equatable, Sendable {
 
     init(assetIDs: [String?]) throws {
         guard (1...250).contains(assetIDs.count) else { throw VaultError.limit }
+        version = 1
         id = UUID()
         slots = assetIDs.map { Slot(id: UUID(), assetID: $0?.isEmpty == false ? $0 : nil, appended: nil) }
         saved = []
@@ -83,6 +96,7 @@ public struct PhotoImportQueue: Codable, Equatable, Sendable {
     }
 
     func validate() throws {
+        guard version == nil || version == 1 else { throw VaultError.invalidBackup }
         let ids = Set(slots.map(\.id))
         guard (1...VaultLimits.itemCount).contains(total), ids.count == total, saved.isSubset(of: ids),
               slots.allSatisfy({ ($0.assetID?.utf8.count ?? 0) <= 1024 }) else { throw VaultError.limit }

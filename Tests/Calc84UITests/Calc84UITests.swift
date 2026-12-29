@@ -790,14 +790,15 @@ final class Calc84UITests: XCTestCase {
                               "The keypad did not reach a masked entry")
                 holdEquals()
                 waitForInteractive(app.buttons["Add to Library"])
-                let retry = app.buttons["Retry 1 Unimported Items"].firstMatch
-                waitForInteractive(retry)
-                retry.tap()
-                let picker = XCUIApplication(bundleIdentifier: "com.apple.mobileslideshow.photospicker")
-                let tiles = picker.descendants(matching: .any).matching(identifier: "PXGGridLayout-Info")
-                if tiles.firstMatch.waitForExistence(timeout: 5) {
-                    try selectSeededPhoto()
-                }
+                let resume = app.buttons["photos.resumeImport"].firstMatch
+                waitForInteractive(resume)
+                XCTAssertTrue(app.staticTexts["0 of 1 saved"].firstMatch.waitForExistence(timeout: 5))
+                // Full access can resume an identified asset. An anonymous
+                // selection still needs a fresh grant from the system picker.
+                let action = resume.label
+                XCTAssertTrue(action == "Continue" || action == "Select Photos")
+                resume.tap()
+                if action == "Select Photos" { try selectSeededPhoto() }
             }
         }
         XCTAssertTrue(imported.exists, "Photo import must commit: \(app.debugDescription)\nSystem: \(springboard.debugDescription)")

@@ -222,6 +222,18 @@ public actor VaultEngine {
 }
 
 extension VaultEngine {
+    /// Probe after authentication. This never acknowledges or changes progress.
+    public func unreadablePhotoImport() throws -> PhotoImportRecovery? {
+        try Task.checkCancellation()
+        return try repository.unreadablePhotoImport()
+    }
+
+    /// Only after explicit confirmation for the exact selection shown to the user.
+    public func setAsidePhotoImport(_ recovery: PhotoImportRecovery) throws {
+        try Task.checkCancellation()
+        try repository.setAsidePhotoImport(recovery)
+    }
+
     public func startPhotoImport(_ assetIDs: [String?]) throws -> PhotoImportQueue {
         try Task.checkCancellation()
         let queue = try PhotoImportQueue(assetIDs: assetIDs)

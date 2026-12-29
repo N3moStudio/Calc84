@@ -416,8 +416,24 @@ private struct LibraryPane: View {
     private func screen(albumDetail: Bool) -> some View {
         VStack(spacing: 0) {
             if !albumDetail && !(showingAlbums && navigation.allAlbums) { header }
-            if pageTab == .library && !selecting {
-                BackupReminderView { backupCenter = true }
+            if pageTab == .library && !selecting && !vault.busy {
+                if vault.photoProgress != nil || vault.photoImportIssue != nil {
+                    PhotoImportBanner(resume: resumePhotos)
+                        .id(vault.photoProgress?.id)
+                } else if !vault.hasFailedFileImports {
+                    BackupReminderView { backupCenter = true }
+                }
+                if vault.hasFailedFileImports {
+                    let count = vault.failedImportCount
+                    Button {
+                        guard isActive, vault.unlocked, vault.generation == session,
+                              vault.hasFailedFileImports else { return }
+                        vault.retryImports()
+                    } label: {
+                        Text(count == 1 ? "Retry 1 File" : "Retry \(count) Files")
+                            .frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                }
             }
             if shared.entry != nil || shared.working || shared.error != nil { receivedBackup }
             if sharedFiles.hasPending { receivedFiles }
@@ -450,15 +466,6 @@ private struct LibraryPane: View {
                     OperationProgressView(title: "Working", detail: vault.status, progress: nil)
                         .padding(12).background(Calc84Palette.color(.surface, theme: theme))
                 }
-            }
-            if vault.failedImportCount > 0 && !vault.busy {
-                Button("Retry \(vault.failedImportCount) Unimported Items") {
-                    if let id = vault.photoPickerForRetry() {
-                        retryPhotoBatch = id
-                        awaitingPhotos = true
-                        photoPicker = true
-                    } else { vault.retryImports() }
-                }.frame(minHeight: 44)
             }
             if showingAlbums && !albumDetail {
                 AlbumLibraryView(items: content.albumItems, engine: vault.engine, smartCounts: content.smartCounts,
@@ -938,6 +945,17 @@ private struct LibraryPane: View {
     private func resetFilter() {
         setFilter("All")
     }
+    private func resumePhotos(id: UUID) {
+        guard isActive, vault.unlocked, vault.generation == session, !vault.busy,
+              vault.photoProgress?.id == id else { return }
+        if let batch = vault.photoPickerForRetry(id) {
+            retryPhotoBatch = batch
+            awaitingPhotos = true
+            photoPicker = true
+        } else {
+            vault.continuePhotoImport(id: id)
+        }
+    }
     private func cancelAdd() {
         awaitingPhotos = false
         retryPhotoBatch = nil
@@ -975,7 +993,12 @@ private struct LibraryPane: View {
         defer { pendingAdd = nil }
         guard session == vault.generation, vault.unlocked, let destination = pendingAdd else { return }
         switch destination {
-        case .photos: retryPhotoBatch = nil; awaitingPhotos = true; photoPicker = true
+        case .photos:
+            guard vault.photoImportIssue == nil else {
+                vault.message = "Check the unfinished import in Library before selecting more photos."
+                return
+            }
+            retryPhotoBatch = nil; awaitingPhotos = true; photoPicker = true
         case .files: files = true
         case .backup: addingBackup = true
         }

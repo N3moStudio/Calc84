@@ -4,6 +4,11 @@ import CryptoKit
 #else
 import Crypto
 #endif
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 
 /// Access only through the serial VaultEngine actor.
 public final class VaultRepository {
@@ -11,6 +16,7 @@ public final class VaultRepository {
     private let fm = FileManager.default
     private var key: SymmetricKey?
     private var header: VaultHeader?
+    private var photoImportSession = UUID()
     private var manifest: VaultManifest? {
         didSet { cachedPositions = nil }
     }
@@ -108,7 +114,10 @@ public final class VaultRepository {
         guard bytes.count == 32 else { throw VaultError.invalidBackup }
         return SymmetricKey(data: bytes)
     }
-    public func lock() { key = nil; header = nil; manifest = nil }
+    public func lock() {
+        key = nil; header = nil; manifest = nil
+        photoImportSession = UUID()
+    }
 
     @discardableResult
     public func add(data: Data, name: String, contentType: String, details: MediaDetails = .init(), pending: Bool = false) throws -> VaultItem {
@@ -185,15 +194,78 @@ public final class VaultRepository {
         return false
     }
 
+    // Read one bounded, private regular file. A dangling link is not an empty
+    // selection, and a transient file protection error is not a damaged record.
+    private func photoRecord() throws -> (bytes: Data, fileID: UInt64)? {
+        let descriptor = photoQueueURL.path.withCString { open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) }
+        guard descriptor >= 0 else {
+            let code = errno
+            if code == ENOENT { return nil }
+            if code == ELOOP { throw VaultError.limit }
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+        }
+        let input = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? input.close() }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        guard info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG), info.st_nlink == 1,
+              info.st_size >= 0, info.st_size <= PhotoImportQueue.maximumBytes else { throw VaultError.limit }
+        let data = try VaultStream.exact(Int(info.st_size), from: input)
+        guard (try input.read(upToCount: 1) ?? Data()).isEmpty else { throw VaultError.changed }
+        return (data, UInt64(info.st_ino))
+    }
+
     func loadPhotoQueue() throws -> PhotoImportQueue? {
         guard let key, let header, manifest != nil else { throw VaultError.locked }
-        let encrypted: Data
-        do { encrypted = try Self.read(photoQueueURL, limit: PhotoImportQueue.maximumBytes) }
-        catch CocoaError.fileReadNoSuchFile { return nil }
-        let data = try VaultCrypto.open(encrypted, key: key, context: Self.context(header, "photo-import-v1"))
+        guard let record = try photoRecord() else { return nil }
+        let data = try VaultCrypto.open(record.bytes, key: key, context: Self.context(header, "photo-import-v1"))
         let queue = try JSONDecoder().decode(PhotoImportQueue.self, from: data)
         try queue.validate()
         return queue
+    }
+
+    func unreadablePhotoImport() throws -> PhotoImportRecovery? {
+        guard let key, let header, manifest != nil else { throw VaultError.locked }
+        let directory = try root.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard directory.isDirectory == true, directory.isSymbolicLink != true else { return nil }
+        let current = try readHeader()
+        guard current.id == header.id, current.salt == header.salt, current.wrappedKey == header.wrappedKey
+        else { throw VaultError.changed }
+        let record: (bytes: Data, fileID: UInt64)
+        do {
+            guard let file = try photoRecord() else { return nil }
+            record = file
+        } catch VaultError.limit { return nil }
+        // If authentication succeeds, leave even an unrecognized schema alone.
+        // A future app may understand data that this build cannot decode.
+        do {
+            _ = try VaultCrypto.open(record.bytes, key: key, context: Self.context(header, "photo-import-v1"))
+            return nil
+        } catch VaultError.wrongPasswordOrDamaged {
+            return PhotoImportRecovery(libraryID: header.id, sessionID: photoImportSession,
+                                       fileID: record.fileID, fingerprint: Data(SHA256.hash(data: record.bytes)))
+        }
+    }
+
+    func setAsidePhotoImport(_ recovery: PhotoImportRecovery) throws {
+        guard try unreadablePhotoImport() == recovery else { throw VaultError.changed }
+        try Task.checkCancellation()
+        // Rename within the library so the original bytes survive even a crash.
+        // Local records never enter the manifest, backup list or cloud catalog.
+        var source = photoQueueURL
+        let destination = root.appendingPathComponent("photo-import-" + UUID().uuidString + ".saved")
+        #if os(iOS)
+        try fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: source.path)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try source.setResourceValues(values)
+        #else
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: source.path)
+        #endif
+        guard try unreadablePhotoImport() == recovery else { throw VaultError.changed }
+        try Task.checkCancellation()
+        try fm.moveItem(at: source, to: destination)
+        photoImportSession = UUID()
     }
 
     func savePhotoQueue(_ queue: PhotoImportQueue?) throws {

@@ -103,7 +103,9 @@ BACKUP_ROUTE = 'testBackupQueueAndNestedImportsReturnToLibrary'
 PASSWORD_ROUTE = 'testFilePasswordExportCheckAndImport'
 PASSWORD_SCREENS = ['file-protection']
 PHOTOS_RECOVERY = 'testPhotosImportSurvivesTerminationAtAccessPrompt'
-PHOTOS_RECOVERY_SCREENS = ['photos-interrupted', 'photos-after-retry']
+PHOTOS_RECOVERY_SCREENS = ['photos-interrupted', 'photos-stop-confirm', 'photos-after-retry']
+PHOTOS_UI = {f'{UI}/{UI}/{name}' for name in (
+    PHOTOS_RECOVERY, 'testPhotosStopInterruptedImportPreservesOriginal', 'testOriginalDeletionDenial')}
 BACKUP_ROUTE_SCREENS = ['overlap-review', 'overlap-organization', 'overlap-complete', 'overlap-library',
                         'overlap-missing', 'overlap-confirm', 'overlap-updated', 'overlap-restored']
 PRIVACY = {UI + '/' + UI + '/' + name for name in (
@@ -252,6 +254,14 @@ def setup_cases(phase):
         require(WALK_METHODS <= remaining, 'Undiscovered walkthrough test')
         return WALK_METHODS
     return remaining - studio - PRIVACY - {PALETTE_TEST} - WALK_METHODS - MULTI_METHODS
+
+
+def photo_cases():
+    selected = {m for m in expected(APP) if '/PhotoImportInterruptionTests/' in m}
+    selected.add(APP + '/PhotosRestoreTests/testPhotosAlreadyStagedDoNotNeedAnotherTemporaryCopy')
+    require(len(selected) >= 4 and selected <= expected(APP) and PHOTOS_UI <= expected(UI),
+            'Missing Photos interruption tests')
+    return selected
 
 
 def media_cases():
@@ -728,6 +738,21 @@ class Review:
                                 display=self.report.get('display', {}).get('motion', {}))
         require('review-collections' in hashes, 'Missing Collections review')
         self.report.setdefault('extraScreens', {})['navigation'] = hashes
+
+    def photos(self):
+        """Exercise a granted library and independent fresh permission prompts."""
+        failed = []
+        try:
+            simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
+            self.xcode('photo-access', {PHOTO})
+            self.xcode('photo-interruption', photo_cases())
+        except GROUP_ERRORS:
+            failed.append('photo-interruption')
+        simctl('shutdown', self.device)
+        failed.extend(self.independent_ui(PHOTOS_UI))
+        require(not failed, 'Failed Photos checks ' + ', '.join(failed))
+        validate_candidate_phase(self.report, self.phase)
+        verify_screens(OUT / 'screens', self.report)
 
     def media(self):
         simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
@@ -1236,9 +1261,13 @@ def validate_candidate_phase(data, phase):
         group, states = ('filters', LIBRARY_FILTERS) if phase == 'setup' else ('journey-filters', FILTER_SCREENS)
         require(set(data['extraScreens'].get(group, {})) == {'review-' + s for s in states},
                 'Missing ' + phase + ' filter images')
-    if single and phase == 'setup':
-        require(set(data['extraScreens'].get('photos-recovery', {})) ==
-                {'review-' + s for s in PHOTOS_RECOVERY_SCREENS}, 'Missing Photos recovery images')
+    if phase == 'photos':
+        require(set(data['passed']) == {PHOTO} | PHOTOS_UI | photo_cases(), 'Wrong Photos results')
+        require(set(data.get('extraScreens', {})) == {'photos-recovery'}, 'Unexpected Photos images')
+    if (single and phase == 'setup') or phase == 'photos':
+        recovery = data['extraScreens'].get('photos-recovery', {})
+        require(set(recovery) == {'review-' + s for s in PHOTOS_RECOVERY_SCREENS}, 'Missing Photos recovery images')
+        require(len(set(recovery.values())) == len(recovery), 'Repeated Photos recovery image')
     if phase == 'multi':
         require(set(data.get('passed', [])) == MULTI_METHODS, 'Wrong focused multiple backup results')
         require(set(data.get('extraScreens', {})) == {group for group, _ in MULTI_BACKUPS.values()},
@@ -1340,7 +1369,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'details', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'multi', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'orders', 'organize', 'coverage', 'filepass', 'essentials', 'tags', 'albums', 'locksettings', 'cloudmanager', 'sizeinput', 'filecheck', 'lockalbums', 'imports'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'details', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'multi', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'orders', 'organize', 'coverage', 'filepass', 'essentials', 'tags', 'albums', 'locksettings', 'cloudmanager', 'sizeinput', 'filecheck', 'lockalbums', 'imports', 'photos'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()

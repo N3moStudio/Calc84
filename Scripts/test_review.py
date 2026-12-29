@@ -345,12 +345,50 @@ class ReviewTests(unittest.TestCase):
 
     def test_interrupted_photos_keeps_both_sides_of_the_relaunch(self):
         from review_native import PHOTOS_RECOVERY, PHOTOS_RECOVERY_SCREENS, setup_cases
-        self.assertEqual(PHOTOS_RECOVERY_SCREENS, ['photos-interrupted', 'photos-after-retry'])
+        self.assertEqual(PHOTOS_RECOVERY_SCREENS, ['photos-interrupted', 'photos-stop-confirm', 'photos-after-retry'])
         self.assertIn(f'{UI}/{UI}/{PHOTOS_RECOVERY}', setup_cases('setup'))
+        self.assertIn(f'{UI}/{UI}/testPhotosStopInterruptedImportPreservesOriginal', setup_cases('setup'))
         swift = (ROOT / 'Tests' / UI / 'PhotosRecoveryJourney.swift').read_text()
         self.assertEqual(swift.count('app.terminate()'), 2)
         for state in PHOTOS_RECOVERY_SCREENS:
-            self.assertIn('try captureCalculator("' + state + '")', swift)
+            if state == 'photos-stop-confirm':
+                self.assertIn('capture("review-photos-stop-confirm")', swift)
+                self.assertIn('app.alerts["Stop Import?"]', swift)
+            else:
+                self.assertIn('try captureCalculator("' + state + '")', swift)
+
+    def test_photos_run_requires_independent_stop_retry_and_saved_originals(self):
+        from unittest.mock import Mock
+        from review_native import PHOTOS_UI, PHOTOS_RECOVERY_SCREENS, Review, media_cases, photo_cases, validate_candidate_phase
+        app = photo_cases()
+        self.assertEqual(len(PHOTOS_UI), 3)
+        self.assertIn(f'{UI}/{UI}/testOriginalDeletionDenial', PHOTOS_UI)
+        self.assertLessEqual(app, media_cases())
+        self.assertTrue({
+            f'{APP}/PhotoImportInterruptionTests/{name}' for name in (
+                'testPhotoImportRecoversAfterDeactivationAndFreshLibraryUnlock',
+                'testStopPhotoImportKeepsCommittedCopiesAndPendingFiles',
+                'testUnreadablePhotoSelectionRequiresFreshConfirmationAfterRelock',
+                'testPhotoImportBannerFitsCompactAndAccessibilityText')
+        } <= app)
+        screens = {'review-' + state: f'{i:064x}' for i, state in enumerate(PHOTOS_RECOVERY_SCREENS)}
+        data = dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-2', defaultDevice='iPhone 17 Pro Max',
+                    activityExtension=True, runs={'photo-access': 1}, extraScreens={'photos-recovery': screens},
+                    passed=sorted({PHOTO} | PHOTOS_UI | app))
+        stub = Mock(phase='photos', report=data)
+        stub.independent_ui.return_value = []
+        with patch('review_native.simctl'), patch('review_native.verify_screens') as verify:
+            Review.photos(stub)
+            stub.xcode.assert_any_call('photo-access', {PHOTO})
+            stub.xcode.assert_any_call('photo-interruption', app)
+            stub.independent_ui.assert_called_once_with(PHOTOS_UI)
+            verify.assert_called_once()
+        for method in data['passed']:
+            with self.assertRaisesRegex(ValueError, 'Wrong Photos results'):
+                validate_candidate_phase(dict(data, passed=set(data['passed']) - {method}), 'photos')
+        for bad in ({}, {k: 'a' * 64 for k in screens}, dict(screens, extra='a' * 64)):
+            with self.assertRaises(ValueError):
+                validate_candidate_phase(dict(data, extraScreens={'photos-recovery': bad}), 'photos')
 
     def test_journey_filters_and_details_evidence(self):
         from review_native import FILTER_SCREENS, HIDDEN_SCREENS

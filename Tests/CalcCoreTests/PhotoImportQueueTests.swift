@@ -1,5 +1,10 @@
 import XCTest
 @testable import CalcCore
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
 
 final class PhotoImportQueueTests: XCTestCase {
     private var folder: URL!
@@ -188,6 +193,189 @@ final class PhotoImportQueueTests: XCTestCase {
         try good.write(to: journal, options: .atomic)
         let pending = try await engine.pendingPhotoImport()
         XCTAssertEqual(pending?.remaining.first?.assetID, "first")
+    }
+
+    private func setAsideFiles(in root: URL) throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "saved" }
+    }
+
+    private func recoveryForTruncatedRecord() async throws -> PhotoImportRecovery {
+        let original = try Data(contentsOf: journal)
+        try Data(original.dropLast()).write(to: journal, options: .atomic)
+        let candidate = try await engine.unreadablePhotoImport()
+        return try XCTUnwrap(candidate)
+    }
+
+    func testSettingAsideAConfirmedSelectionKeepsUnacknowledgedCopiesAndRemainsLocal() async throws {
+        _ = try await engine.create(password: password)
+        let library = try await engine.identifier()
+        let missing = try await engine.unreadablePhotoImport()
+        XCTAssertNil(missing)
+        let queue = try await engine.startPhotoImport(["first", "second"])
+        let slot = queue.remaining[0]
+        _ = try await engine.addPhoto(slot, batchID: queue.id, file: source, name: "A.jpg", contentType: "public.jpeg")
+        let pendingBytes = try Data(contentsOf: journal)
+        let readable = try await engine.unreadablePhotoImport()
+        XCTAssertNil(readable)
+        XCTAssertEqual(try Data(contentsOf: journal), pendingBytes)
+
+        let damaged = Data(pendingBytes.dropLast())
+        try damaged.write(to: journal, options: .atomic)
+        let index = vault.appendingPathComponent("index.enc")
+        let before = try Data(contentsOf: index)
+        await engine.lock()
+        _ = try await engine.unlock(password: password)
+        let candidate = try await engine.unreadablePhotoImport()
+        let recovery = try XCTUnwrap(candidate)
+        XCTAssertEqual(try Data(contentsOf: journal), damaged)
+        XCTAssertTrue(try setAsideFiles(in: vault).isEmpty)
+        try await engine.setAsidePhotoImport(recovery)
+        await expectFailure { try await self.engine.setAsidePhotoImport(recovery) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path))
+        let copy = try XCTUnwrap(setAsideFiles(in: vault).first)
+        XCTAssertEqual(try Data(contentsOf: copy), damaged)
+        XCTAssertEqual(try Data(contentsOf: index), before)
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+        #if os(iOS)
+        XCTAssertEqual(try copy.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        let attributes = try FileManager.default.attributesOfItem(atPath: copy.path)
+        XCTAssertEqual(attributes[.protectionKey] as? FileProtectionType, .complete)
+        #else
+        let attributes = try FileManager.default.attributesOfItem(atPath: copy.path)
+        XCTAssertEqual(attributes[.posixPermissions] as? Int, 0o600)
+        #endif
+
+        _ = try await engine.startPhotoImport(["unrelated"])
+        let second = try await recoveryForTruncatedRecord()
+        try await engine.setAsidePhotoImport(second)
+        XCTAssertEqual(try setAsideFiles(in: vault).count, 2)
+        XCTAssertEqual(try Data(contentsOf: copy), damaged)
+        try await engine.setCloudPolicy(.init(mode: .automatic), provider: .koofr)
+        let plan = try await engine.cloudPlan(provider: .koofr)
+        XCTAssertEqual(Set(plan.sources.keys), [slot.id])
+        let backup = folder.appendingPathComponent("local-only.calc84backup")
+        try await engine.export(to: backup)
+        try await engine.erase(expectedID: library)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: vault.path))
+        let restored = try await engine.restore(from: backup, password: password)
+        XCTAssertEqual(restored.map(\.id), [slot.id])
+        let restoredBytes = try await engine.contents(id: slot.id)
+        XCTAssertEqual(restoredBytes, bytes)
+        XCTAssertTrue(try setAsideFiles(in: vault).isEmpty)
+        let restoredQueue = try await engine.pendingPhotoImport()
+        XCTAssertNil(restoredQueue)
+    }
+
+    func testRecoveryConfirmationExpiresOnLockReplacementOrCancellation() async throws {
+        _ = try await engine.create(password: password)
+        let queue = try await engine.startPhotoImport(["remain"])
+        let original = try Data(contentsOf: journal)
+        let prior = try await recoveryForTruncatedRecord()
+        await engine.lock()
+        await expectFailure { _ = try await self.engine.unreadablePhotoImport() }
+        await expectFailure { try await self.engine.setAsidePhotoImport(prior) }
+        _ = try await engine.unlock(password: password)
+        await expectFailure { try await self.engine.setAsidePhotoImport(prior) }
+
+        let current = try await engine.unreadablePhotoImport()
+        let token = try XCTUnwrap(current)
+        let damage = try Data(contentsOf: journal)
+        try Data(damage.dropLast()).write(to: journal)
+        await expectFailure { try await self.engine.setAsidePhotoImport(token) }
+        XCTAssertEqual(try Data(contentsOf: journal), Data(damage.dropLast()))
+        try damage.write(to: journal, options: .atomic)
+        await expectFailure { try await self.engine.setAsidePhotoImport(token) }
+        let replaced = try await engine.unreadablePhotoImport()
+        let next = try XCTUnwrap(replaced)
+        let active = try XCTUnwrap(engine)
+        let cancelled = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            try await active.setAsidePhotoImport(next)
+        }
+        do { try await cancelled.value; XCTFail("Confirmed despite cancellation") }
+        catch is CancellationError {}
+        try original.write(to: journal, options: .atomic)
+        await expectFailure { try await self.engine.setAsidePhotoImport(next) }
+        let pending = try await engine.pendingPhotoImport()
+        XCTAssertEqual(pending, queue)
+        XCTAssertTrue(try setAsideFiles(in: vault).isEmpty)
+    }
+
+    func testDiscoveryLeavesLinkedAndOversizedRecordsAlone() async throws {
+        _ = try await engine.create(password: password)
+        _ = try await engine.startPhotoImport(["sample"])
+        let stale = try await recoveryForTruncatedRecord()
+        let other = folder.appendingPathComponent("other")
+        let fm = FileManager.default
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: journal.path)
+        if !fm.isReadableFile(atPath: journal.path) {
+            await expectFailure { _ = try await self.engine.unreadablePhotoImport() }
+            await expectFailure { try await self.engine.setAsidePhotoImport(stale) }
+        }
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: journal.path)
+        try fm.moveItem(at: journal, to: other)
+        let expected = try Data(contentsOf: other)
+        for destination in [other, folder.appendingPathComponent("absent")] {
+            try fm.createSymbolicLink(at: journal, withDestinationURL: destination)
+            let probe = try await engine.unreadablePhotoImport()
+            XCTAssertNil(probe)
+            await expectFailure { _ = try await self.engine.startPhotoImport(["new"]) }
+            await expectFailure { try await self.engine.setAsidePhotoImport(stale) }
+            XCTAssertEqual(try Data(contentsOf: other), expected)
+            try fm.removeItem(at: journal)
+        }
+        let oversized = Data(repeating: 0, count: PhotoImportQueue.maximumBytes + 1)
+        try oversized.write(to: journal)
+        let large = try await engine.unreadablePhotoImport()
+        XCTAssertNil(large)
+        await expectFailure { try await self.engine.setAsidePhotoImport(stale) }
+        XCTAssertEqual(try Data(contentsOf: journal), oversized)
+        XCTAssertTrue(try setAsideFiles(in: vault).isEmpty)
+    }
+
+    func testSelectionConfirmationCannotFollowAReplacedLibrary() async throws {
+        _ = try await engine.create(password: password)
+        _ = try await engine.startPhotoImport(["first"])
+        let recovery = try await recoveryForTruncatedRecord()
+        let damaged = try Data(contentsOf: journal)
+        let original = folder.appendingPathComponent("original")
+        try FileManager.default.moveItem(at: vault, to: original)
+        let replacement = VaultEngine(root: vault)
+        _ = try await replacement.create(password: password)
+        // The same record and file identity at the same path, but another vault.
+        try FileManager.default.moveItem(at: original.appendingPathComponent("photo-import.enc"), to: journal)
+        await expectFailure { try await self.engine.setAsidePhotoImport(recovery) }
+        XCTAssertEqual(try Data(contentsOf: journal), damaged)
+        XCTAssertTrue(try setAsideFiles(in: vault).isEmpty)
+    }
+
+    func testLegacyProgressCanResumeButFutureProgressCannotBeRewrittenOrMoved() async throws {
+        _ = try await engine.create(password: password)
+        let queue = try await engine.startPhotoImport(["before", "pending"])
+        let recovery = try await recoveryForTruncatedRecord()
+        let credential = try await engine.credential()
+        let header = try JSONDecoder().decode(VaultHeader.self, from: Data(contentsOf: vault.appendingPathComponent("header.json")))
+        let context = VaultRepository.context(header, "photo-import-v1")
+        let key = SymmetricKey(data: credential.key)
+        var record = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(queue)) as? [String: Any])
+        record.removeValue(forKey: "version")
+        let legacy = try VaultCrypto.seal(JSONSerialization.data(withJSONObject: record), key: key, context: context)
+        try legacy.write(to: journal, options: .atomic)
+        let resumed = try await engine.pendingPhotoImport()
+        XCTAssertEqual(resumed?.id, queue.id)
+        XCTAssertEqual(resumed?.remaining, queue.remaining)
+        record["version"] = 2
+        let newer = try VaultCrypto.seal(JSONSerialization.data(withJSONObject: record), key: key, context: context)
+        try newer.write(to: journal, options: .atomic)
+        let probe = try await engine.unreadablePhotoImport()
+        XCTAssertNil(probe)
+        await expectFailure { _ = try await self.engine.pendingPhotoImport() }
+        await expectFailure { _ = try await self.engine.startPhotoImport(["new"]) }
+        await expectFailure { try await self.engine.finishPhotoImport(queue.id) }
+        await expectFailure { try await self.engine.setAsidePhotoImport(recovery) }
+        XCTAssertEqual(try Data(contentsOf: journal), newer)
+        XCTAssertTrue(try setAsideFiles(in: vault).isEmpty)
     }
 
     func testDamagedStagingCopyThatLooksLikeADuplicateKeepsTheNewSlot() async throws {

@@ -3,12 +3,16 @@
 ## If an import from Photos stops
 
 1. Reopen Calc84 and enter your Library code. If the app lost focus, the calculator protects the Library until you unlock it again.
-2. Tap **Retry** in Library. If the Photos picker opens, select the missing items again. A video that was only partly copied starts from its beginning.
+2. In Library, check how many were saved. Tap **Continue** to copy the remaining items. If you see **Select Photos** or the picker opens, choose just the missing items. A video that was only partly copied starts from its beginning.
 3. Check the imported copies before you decide what to do with the originals. A retry offers removal only for eligible originals imported during that attempt. Originals stay in Photos unless you request and approve removal there.
 
 For example, if you selected 100 photos and 40 finished, those 40 stay in the Library. The remaining 60 can resume once the selected items are available. You can also tap **+** to bring in other photos while an earlier selection is unfinished.
 
-The app saves progress on this device after Photos returns the selection. Leaving the picker before then can require a new selection. A force quit stops the current transfer. If Apple Photos cannot supply an original or its identifier, Retry may still need your help. Keep originals available until you have checked the copies. The unfinished selection is private to this installation. A backup carries the completed copies only.
+The app saves progress on this device after Photos returns the selection. Leaving the picker before then can require a new selection. A force quit stops the current transfer. If Apple Photos cannot supply an original or its identifier, you may need to select it again. Keep originals available until you have checked the copies. The unfinished selection is private to this installation. A backup carries the completed copies only.
+
+Tap **×** on the unfinished import to stop. **Keep Importing** returns to the saved list. **Stop Import** forgets that selection after confirmation. Copies already saved and the originals in Photos stay in place. An unfinished Files import has a separate retry button.
+
+If the list cannot be read, try **Retry** first. If **Set Aside Unfinished Selection** appears, you can confirm it to start a new selection. Calc84 keeps the damaged list separately on this device. It cannot tell which items are missing from that list. Check the Library before selecting the rest. If the list is temporarily inaccessible or needs a newer format, this build will leave it in place.
 
 ## Choose how to save the photo
 
