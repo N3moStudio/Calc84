@@ -1349,6 +1349,7 @@ final class Calc84UITests: XCTestCase {
         app.launch()
         enter("963852"); holdEquals()
         XCTAssertTrue(app.buttons["Add to Library"].waitForExistence(timeout: 15))
+        assertLibraryAddPlacement()
         capture("08-library-accessibility")
         openLibrarySettings()
         capture("09-settings-accessibility")

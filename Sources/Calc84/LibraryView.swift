@@ -14,7 +14,6 @@ struct LibraryView: View {
     @State private var navigation = LibraryTabNavigation()
     @State private var selectingTabs = Set<LibraryTab>()
     @State private var addSession: UUID?
-    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.calc84Theme) private var theme
 
     static func searchPrompt(scope: String, largeText: Bool, theme: Calc84Theme) -> Text {
@@ -57,7 +56,7 @@ struct LibraryView: View {
     private func canDockAdd(in size: CGSize) -> Bool {
         guard #available(iOS 26.0, *) else { return false }
         return UIDevice.current.userInterfaceIdiom == .phone && size.width >= 390 &&
-            size.height > size.width && !textSize.isAccessibilitySize
+            size.height > size.width
     }
 
     private func dockAdd(session: UUID) -> some View {
@@ -67,6 +66,7 @@ struct LibraryView: View {
             addSession = session
         } label: {
             Image(systemName: "plus").font(.title2.weight(.semibold))
+                .dynamicTypeSize(.xSmall ... .xxxLarge)
                 .foregroundStyle(Calc84Palette.color(vault.busy ? .muted : .text, theme: theme))
                 .frame(width: 56, height: 56).contentShape(Circle())
         }

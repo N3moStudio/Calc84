@@ -55,6 +55,39 @@ extension Calc84UITests {
     }
     #endif
 
+    /// Shared by the default and largest-text Library journeys.
+    func assertLibraryAddPlacement() {
+        let tabs = app.tabBars.firstMatch
+        let search = librarySearchTab
+        let menu = app.buttons["library.filterMenu"].firstMatch
+        let select = app.buttons["library.select"].firstMatch
+        let plus = app.buttons["Add to Library"].firstMatch
+        waitForInteractive(plus)
+        waitForInteractive(search)
+        XCTAssertTrue(select.exists)
+        XCTAssertGreaterThanOrEqual(min(menu.frame.width, menu.frame.height), 43.9)
+        let lock = app.buttons["Lock & Return to Calculator"].firstMatch
+        XCTAssertTrue(lock.isHittable && menu.isHittable && search.isHittable)
+        XCTAssertGreaterThanOrEqual(min(plus.frame.width, plus.frame.height), 43.9)
+        if #available(iOS 26, *), app.frame.width >= 390, app.frame.height > app.frame.width,
+           UIDevice.current.userInterfaceIdiom == .phone {
+            for target in [lock, menu, select, plus, search] {
+                let frame = target.frame
+                print("QA_BOUNDS line=\(#line) x=\(Int(frame.minX)) y=\(Int(frame.minY)) w=\(Int(frame.width)) h=\(Int(frame.height))")
+            }
+            XCTAssertEqual(menu.frame.minX - lock.frame.maxX, 16, accuracy: 1)
+            XCTAssertEqual(select.frame.minX - menu.frame.maxX, 16, accuracy: 1)
+            XCTAssertEqual(plus.frame.width, 56, accuracy: 1)
+            XCTAssertEqual(plus.frame.height, 56, accuracy: 1)
+            XCTAssertEqual(plus.frame.midY, search.frame.midY, accuracy: 4)
+            XCTAssertLessThan(plus.frame.maxX, search.frame.minX)
+            XCTAssertGreaterThan(plus.frame.minX, tabs.buttons["Collections"].frame.maxX)
+        } else {
+            XCTAssertEqual(plus.frame.width, 44, accuracy: 1)
+            XCTAssertEqual(plus.frame.height, 44, accuracy: 1)
+        }
+    }
+
     /// Run on its own fresh simulator with the single synthetic picker seed.
     /// Keep these captures separate from the matched designs and swipe journey.
     func testLibraryFiltersAndViewer() throws {
@@ -122,26 +155,7 @@ extension Calc84UITests {
         XCTAssertTrue(select.exists && !select.isEnabled)
         XCTAssertFalse(app.buttons["collections.settings"].exists)
         try recordReview("review-library-all")
-        let lock = app.buttons["Lock & Return to Calculator"].firstMatch
-        XCTAssertTrue(lock.isHittable && menu.isHittable && search.isHittable)
-        XCTAssertGreaterThanOrEqual(min(plus.frame.width, plus.frame.height), 43.9)
-        if #available(iOS 26, *), app.frame.width >= 390, app.frame.height > app.frame.width,
-           UIDevice.current.userInterfaceIdiom == .phone {
-            for target in [lock, menu, select, plus, search] {
-                let frame = target.frame
-                print("QA_BOUNDS line=\(#line) x=\(Int(frame.minX)) y=\(Int(frame.minY)) w=\(Int(frame.width)) h=\(Int(frame.height))")
-            }
-            XCTAssertEqual(menu.frame.minX - lock.frame.maxX, 16, accuracy: 1)
-            XCTAssertEqual(select.frame.minX - menu.frame.maxX, 16, accuracy: 1)
-            XCTAssertEqual(plus.frame.width, 56, accuracy: 1)
-            XCTAssertEqual(plus.frame.height, 56, accuracy: 1)
-            XCTAssertEqual(plus.frame.midY, search.frame.midY, accuracy: 4)
-            XCTAssertLessThan(plus.frame.maxX, search.frame.minX)
-            XCTAssertGreaterThan(plus.frame.minX, tabs.buttons["Collections"].frame.maxX)
-        } else {
-            XCTAssertEqual(plus.frame.width, 44, accuracy: 1)
-            XCTAssertEqual(plus.frame.height, 44, accuracy: 1)
-        }
+        assertLibraryAddPlacement()
         XCTAssertFalse(app.buttons["library.hidden"].exists)
 
         try importSeededPhoto()
