@@ -96,8 +96,13 @@ final class BackupReviewModel: ObservableObject {
 }
 
 struct BackupImportView: View {
-    var preparedSelections: [BackupSelection] = []
+    @Binding private var preparedSelections: [BackupSelection]
     let onViewLibrary: () -> Void
+
+    init(preparedSelections: Binding<[BackupSelection]> = .constant([]), onViewLibrary: @escaping () -> Void) {
+        _preparedSelections = preparedSelections
+        self.onViewLibrary = onViewLibrary
+    }
     @EnvironmentObject private var vault: VaultModel
     @EnvironmentObject private var shared: SharedBackupModel
     @Environment(\.dismiss) private var dismiss
@@ -144,7 +149,7 @@ struct BackupImportView: View {
                     .disabled(vault.busy)
             } else {
                 ThemedForm {
-                    if !batch.files.isEmpty && input.remaining.isEmpty && !input.hasMissingParts {
+                    if (!batch.files.isEmpty || !input.remaining.isEmpty) && !input.hasMissingParts {
                         Section {
                             Text("\(batch.files.count) ready · \(input.remaining.count) more waiting")
                             Button(input.remaining.isEmpty ? "Back to Review" : "Skip This File") {
@@ -245,7 +250,10 @@ struct BackupImportView: View {
             guard !started else { return }
             started = true
             if !preparedSelections.isEmpty, input.backup == nil {
+                // Transfer owners out of the previous navigation screen. In
+                // particular, don't keep a second 25 GB set until import ends.
                 input.usePrepared(preparedSelections)
+                preparedSelections = []
             } else if input.backup == nil, let entry = shared.entry {
                 usedReceipt = entry.url; input.prepare(entry.url, displayName: entry.displayName)
             }
@@ -257,7 +265,9 @@ struct BackupImportView: View {
         }
         .onChange(of: input.backup?.id) { _, id in
             key = ""; selectedKeyID = id; review.clear()
-            if input.selections.count > 1 { openSelection() }
+        }
+        .onChange(of: input.readyGroupID) { _, id in
+            if id != nil { openSelection() }
         }
         .sheet(isPresented: $openingGroup) {
             OpenBackupsView(files: input.selections, destination: .library) { opened in
@@ -273,6 +283,7 @@ struct BackupImportView: View {
         .onChange(of: shared.entry?.url) { _, _ in
             if !openingGroup && input.selections.isEmpty && !input.hasMissingParts { receiveBackup() }
         }
+        .onReceive(vault.privacyInterruption) { _ in clearReview() }
         .onChange(of: vault.unlocked) { _, unlocked in
             if !unlocked { clearReview(); dismiss() }
         }
@@ -290,7 +301,7 @@ struct BackupImportView: View {
         } message: { Text(importError ?? "") }
     }
     private func openSelection() {
-        guard input.selections.count > 1 else { return }
+        guard input.readyGroupID != nil, !openingGroup else { return }
         guard input.selections.count + batch.files.count <= 32 else {
             importError = BackupPartError.tooManyBackups.localizedDescription
             return
@@ -319,7 +330,7 @@ struct BackupImportView: View {
     private func clearReview() {
         comparison?.cancel(); comparison = nil
         openingGroup = false; key = ""; selectedKeyID = nil
-        batch.clear(); review.clear(); input.clearSelection()
+        batch.clear(); review.clear(); input.invalidate()
     }
 
     private func importPreparedBackup() {

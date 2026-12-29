@@ -311,7 +311,9 @@ struct BackupSettingsView: View {
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
             } footer: {
-                StorageEstimateView(bytes: vault.items.reduce(Int64(0)) { $0 + Int64($1.byteCount) }, copies: 3)
+                if let bytes = try? StorageBudget.archivePreparation(vault.items) {
+                    StorageEstimateView(bytes: bytes, copies: 1)
+                }
             }
             BackupActivitySection()
             Section {

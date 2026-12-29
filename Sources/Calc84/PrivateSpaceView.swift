@@ -61,8 +61,7 @@ private struct AccessView: View {
     private func clearSecrets() {
         focusedField = nil
         openingGroup = false
-        backupInput.cancelPreparation()
-        backupInput.clearSelection()
+        backupInput.invalidate()
         sourceKey = BackupFileKey()
         setup.clear(); password = ""; code = ""; confirmation = ""; backups = []
     }
@@ -101,7 +100,7 @@ private struct AccessView: View {
                 SharedBackupSection(input: backupInput) { restoring = true }
             }
             if creating && restoring {
-                BackupInputSection(input: backupInput, enabled: !vault.busy, multiple: true)
+                BackupInputSection(input: backupInput, enabled: !vault.busy, multiple: true, queued: backups)
                 if backupInput.selections.count > 1 {
                     Section {
                         Button("Open Backups") {
@@ -216,6 +215,7 @@ private struct AccessView: View {
             Button(vault.busy ? "Cancel Setup" : "Calculator") { vault.lock(); clearSecrets(); close() }
         } }
         .onChange(of: vault.unlocked) { _, unlocked in if unlocked { clearSecrets() } }
+        .onReceive(vault.privacyInterruption) { _ in clearSecrets() }
         .onChange(of: vault.generation) { _, _ in
             clearSecrets()
             if !vault.exists { setup = SetupSession() }

@@ -153,13 +153,16 @@ final class BackupOpeningTests: XCTestCase {
         try FileManager.default.removeItem(at: family.url)
         let pending = path("pending")
         try FileManager.default.moveItem(at: school.url, to: pending)
-        model.retryPassword = schoolPassword
+        let firstRetry = try XCTUnwrap(model.retryID)
+        model.updateRetry(schoolPassword, id: firstRetry)
         try await openAndWait(model)
         XCTAssertEqual(Set(model.errors.keys), [school.id])
         XCTAssertFalse(model.complete)
         XCTAssertTrue(model.finish().isEmpty)
         try FileManager.default.moveItem(at: pending, to: school.url)
-        model.retryPassword = schoolPassword
+        model.updateRetry("late keyboard callback", id: firstRetry)
+        XCTAssertTrue(model.retryPassword.isEmpty)
+        model.updateRetry(schoolPassword, id: try XCTUnwrap(model.retryID))
         try await openAndWait(model)
         XCTAssertTrue(model.complete && model.errors.isEmpty)
         let verified = try model.finish().map { ready -> VerifiedBackup in
@@ -230,8 +233,12 @@ final class BackupOpeningTests: XCTestCase {
             return nil
         }.first)
         XCTAssertTrue(FileManager.default.fileExists(atPath: verifiedDirectory.path))
-        current.retryPassword = familyKey
+        let retry = try XCTUnwrap(current.retryID)
+        current.updateRetry(familyKey, id: retry)
+        XCTAssertTrue(current.canOpen)
         current.close()
+        current.updateRetry(familyKey, id: retry)
+        XCTAssertNil(current.retryID)
         for model in [cancelled, current] {
             model.add()
             model.paste([familyKey])

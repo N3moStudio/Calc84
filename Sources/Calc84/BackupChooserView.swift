@@ -36,10 +36,18 @@ final class BackupInputModel: ObservableObject {
     @Published private(set) var error: String?
     @Published private(set) var notice: String?
     private var preparation: Task<Void, Never>?
+    private var generation = UUID()
+    @Published private var fileSheetActive = false
+    // File coordination may finish either before or after UIKit's dismissal.
+    // Never present a password sheet until the actual picker has left.
+    var readyGroupID: UUID? {
+        !working && !isChoosing && !fileSheetActive && !remaining.isEmpty ? backup?.id : nil
+    }
 
     func choose(_ kind: Kind) {
         guard !isChoosing, !working else { return }
         error = nil; notice = nil
+        fileSheetActive = kind == .file
         request = Request(kind: kind)
         isChoosing = true
     }
@@ -76,11 +84,23 @@ final class BackupInputModel: ObservableObject {
         notice = hasMissingParts ? nil : "No file selected."
     }
     func fileSheetClosed() {
+        fileSheetActive = false
         // UIKit can dismiss its sheet before delivering the delegate result. Retain the
         // request identity until the result arrives, or the user starts a newer request.
         if request?.kind == .file && !isChoosing && !hasMissingParts { notice = "No file selected." }
     }
     func cancelPreparation() { preparation?.cancel() }
+    // Security and view teardown take precedence over pending picker callbacks.
+    // Ordinary picker dismissal keeps its request alive (see fileSheetClosed).
+    func invalidate() {
+        generation = UUID()
+        preparation?.cancel()
+        preparation = nil
+        isChoosing = false
+        fileSheetActive = false
+        working = false
+        usePrepared([])
+    }
     func clearSelection() {
         guard !working, !isChoosing else { return }
         usePrepared([])
@@ -88,8 +108,9 @@ final class BackupInputModel: ObservableObject {
 
     private func browse(_ scope: BackupSelection) {
         folder = scope; entries = []; error = nil; notice = nil; working = true
+        let ticket = generation
         preparation = Task {
-            defer { working = false }
+            defer { if ticket == generation { working = false; preparation = nil } }
             let worker = Task.detached(priority: .userInitiated) {
                 defer { withExtendedLifetime(scope) {} }
                 var coordinationError: NSError?
@@ -124,9 +145,9 @@ final class BackupInputModel: ObservableObject {
         guard !working, !isChoosing else { return }
         // Invalidate the old selection before the worker can fail or be cancelled.
         backup = nil; remaining = []; working = true; error = nil; notice = nil
-        let parent = folder, previous = missing
+        let parent = folder, previous = missing, ticket = generation
         preparation = Task {
-            defer { working = false; preparation = nil }
+            defer { if ticket == generation { working = false; preparation = nil } }
             let worker = Task.detached(priority: .userInitiated) {
                 defer { withExtendedLifetime(parent) {} }
                 if let displayName, copies.count == 1 {
@@ -160,6 +181,18 @@ struct BackupInputSection: View {
     @ObservedObject var input: BackupInputModel
     var enabled = true
     var multiple = false
+    var queued = [SetupEntry]()
+    private var estimatedBytes: Int64 {
+        let files = input.selections
+        // Already staged. Check needs only the verification copy. A multi-
+        // backup setup releases its picked files before writing a destination.
+        let combined = files.reduce(Int64(0)) { $0 + ((try? $1.source.size()) ?? 0) }
+        guard multiple else { return combined }
+        if files.count == 1, let file = files.first {
+            return (try? SetupEntry.additionalBytes(for: queued + [.queued(.init(backup: file, recovery: ""))])) ?? combined
+        }
+        return combined + ((try? SetupEntry.additionalBytes(for: queued)) ?? 0)
+    }
     private var chooseTitle: String {
         if input.hasMissingParts { return "Add Missing Parts" }
         return multiple ? "Choose Backup Files" : "Choose Backup File"
@@ -181,7 +214,7 @@ struct BackupInputSection: View {
                     Text("Enter this backup’s recovery key or file password below.")
                         .font(.footnote).foregroundStyle(Calc84Palette.color(.muted))
                 }
-                StorageEstimateView(bytes: input.selections.reduce(0) { $0 + ((try? $1.source.size()) ?? 0) })
+                StorageEstimateView(bytes: estimatedBytes, copies: 1)
             }
             if input.working { ProgressView("Preparing backup…") }
             if let error = input.error, error != input.missingPartMessage {

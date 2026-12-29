@@ -29,7 +29,7 @@ final class BackupOpening: ObservableObject {
     let files: [File]
     let destination: Destination
     @Published var passwords = [Password()]
-    @Published var retryPassword = ""
+    @Published private(set) var retryPassword = ""
     @Published private(set) var attempted = false
     @Published private(set) var working = false
     @Published private(set) var ready = [UUID: Ready]()
@@ -62,6 +62,14 @@ final class BackupOpening: ObservableObject {
     var canOpen: Bool {
         guard !closed, !working, (2...32).contains(files.count), !waiting.isEmpty else { return false }
         return attempted ? !retryPassword.isEmpty : passwords.contains { !$0.text.isEmpty }
+    }
+
+    // A SecureField can deliver one final edit after the keyboard has gone.
+    // A result belongs only to the retry that was visible when the edit began.
+    var retryID: UUID? { attempted && !closed && !working && !complete ? generation : nil }
+    func updateRetry(_ text: String, id: UUID) {
+        guard retryID == id else { return }
+        retryPassword = text
     }
 
     func add() {

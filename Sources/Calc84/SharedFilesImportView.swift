@@ -351,14 +351,12 @@ struct SharedFilesImportView: View {
                 .ignoresSafeArea()
             }
             .navigationDestination(isPresented: $showingBackup) {
-                BackupImportView(preparedSelections: backups, onViewLibrary: onViewLibrary)
+                BackupImportView(preparedSelections: $backups, onViewLibrary: onViewLibrary)
             }
             .onDisappear { inspection?.cancel() }
             .onChange(of: showingBackup) { _, shown in if !shown { backups = [] } }
-            .onChange(of: vault.generation) { _, _ in
-                inspection?.cancel(); pickerID = nil; choosing = false
-                pickedFiles = []; backups = []; missing = nil; pickerError = nil
-            }
+            .onReceive(vault.privacyInterruption) { _ in releaseSelection() }
+            .onChange(of: vault.generation) { _, _ in releaseSelection() }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
             .confirmationDialog("Remove unreadable received copies?", isPresented: $removingUnreadable, titleVisibility: .visible) {
                 Button("Remove Unreadable Copies", role: .destructive) { shared.discard(unreadableOnly: true) }
@@ -367,6 +365,11 @@ struct SharedFilesImportView: View {
                 Button("Remove Copies", role: .destructive) { shared.discard() }
             } message: { Text("The originals in Files stay where they are.") }
     }
+    private func releaseSelection() {
+        inspection?.cancel(); pickerID = nil; choosing = false
+        pickedFiles = []; backups = []; missing = nil; pickerError = nil
+    }
+
     private func inspectPickedFiles() {
         let selections = pickedFiles
         pickedFiles = []

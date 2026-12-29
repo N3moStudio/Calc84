@@ -56,6 +56,9 @@ struct OpenBackupsView: View {
             }
         }
         .presentationDragIndicator(.visible)
+        .onReceive(vault.privacyInterruption) { _ in
+            focus = nil; assigning = nil; session.close()
+        }
         .onChange(of: vault.generation) { _, _ in close() }
         .onChange(of: phase) { _, value in
             if value != .active { close() }
@@ -207,9 +210,11 @@ struct OpenBackupsView: View {
                 }.fixedSize(horizontal: false, vertical: true)
             }
         }
-        if !session.working && !session.complete {
+        if let retryID = session.retryID {
             Section {
-                SecureField("Enter another password", text: $session.retryPassword)
+                SecureField("Enter another password", text: Binding(
+                    get: { session.retryID == retryID ? session.retryPassword : "" },
+                    set: { session.updateRetry($0, id: retryID) }))
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .accessibilityIdentifier("backup.retryPassword")
                     .focused($focus, equals: -1)

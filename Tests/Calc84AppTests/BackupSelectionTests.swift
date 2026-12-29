@@ -226,6 +226,52 @@ final class BackupSelectionTests: XCTestCase {
         XCTAssertEqual(try groups[1].source.size(), try groups[0].source.size())
     }
 
+    func testPrivacyInvalidationRetiresPickerAndOldWorkerBeforeNextSelection() async throws {
+        let (file, _) = try sample()
+        let input = BackupInputModel()
+        input.choose(.file)
+        let old = try XCTUnwrap(input.request)
+        input.invalidate()
+        input.pickedCopies([BackupSelection(file)], for: old)
+        XCTAssertFalse(input.isChoosing || input.working || input.hasMissingParts)
+        XCTAssertNil(input.request)
+        XCTAssertTrue(input.selections.isEmpty)
+        input.prepare(file)
+        XCTAssertTrue(input.working)
+        input.invalidate()
+        input.choose(.file)
+        let current = try XCTUnwrap(input.request)
+        input.pickedCopies([BackupSelection(file)], for: old)
+        XCTAssertEqual(input.request?.id, current.id)
+        input.pickedCopies([BackupSelection(file)], for: current)
+        try await settle(input)
+        XCTAssertEqual(input.selections.count, 1)
+        XCTAssertEqual(input.backup?.sourceURL, file)
+        XCTAssertNil(input.error)
+    }
+
+    func testMultipleSelectionWaitsForBothSheetAndGroupingInEitherOrder() async throws {
+        let (file, parts) = try sample()
+        let input = BackupInputModel()
+        for early in [true, false] {
+            input.choose(.file)
+            let request = try XCTUnwrap(input.request)
+            if early { input.isChoosing = false; input.fileSheetClosed() }
+            XCTAssertNil(input.readyGroupID)
+            input.pickedCopies(([file] + parts.urls).map { BackupSelection($0) }, for: request)
+            try await settle(input)
+            XCTAssertEqual(input.selections.count, 2)
+            if !early {
+                XCTAssertNil(input.readyGroupID)
+                input.fileSheetClosed()
+            }
+            XCTAssertEqual(input.readyGroupID, try XCTUnwrap(input.backup).id)
+            input.invalidate()
+            XCTAssertNil(input.readyGroupID)
+            XCTAssertTrue(input.selections.isEmpty)
+        }
+    }
+
     func testStartOverReleasesIncompleteSelectionAndRejectsAStaleRetry() async throws {
         let (file, parts) = try sample()
         let input = BackupInputModel()

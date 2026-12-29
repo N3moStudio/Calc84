@@ -85,7 +85,16 @@ struct RecoveryTestView: View {
             .alert("Couldn’t Test Backup", isPresented: Binding(get: { vault.message != nil }, set: { if !$0 { vault.message = nil } })) {
                 Button("Close", role: .cancel) { vault.message = nil }
             } message: { Text(vault.message ?? "") }
-            .onDisappear { secret.text = "" }
+            .onReceive(vault.privacyInterruption) { _ in releaseSelection() }
+            .onChange(of: vault.generation) { _, _ in releaseSelection() }
+            .onDisappear {
+                secret.text = ""
+                if !backupInput.isChoosing { backupInput.invalidate() }
+            }
+    }
+
+    private func releaseSelection() {
+        secret = BackupFileKey(); passed = false; backupInput.invalidate()
     }
 }
 #endif
