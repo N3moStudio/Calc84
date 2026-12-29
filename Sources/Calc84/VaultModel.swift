@@ -62,7 +62,7 @@ final class VaultModel: ObservableObject {
     // A deletion review is memory-only. Resumption never carries permission
     // to remove a source from a prior session.
     private var interruptedDeletion: UUID?
-    private var failedPhotos: [UUID: PhotosPickerItem] = [:]
+    private var failedPhotos: [UUID: (pick: PhotosPickerItem, original: Bool)] = [:]
     @Published private(set) var photoProgress: PhotoImportQueue?
     @Published private(set) var photoReselectionRequired = false
     private var failedFiles: [URL] = []
@@ -506,7 +506,7 @@ final class VaultModel: ObservableObject {
     func photoPickerForRetry() -> UUID? {
         guard unlocked, !busy, failedFiles.isEmpty, let batch = photoProgress else { return nil }
         let remaining = batch.remaining
-        let retained = remaining.compactMap { failedPhotos[$0.id] }
+        let retained = remaining.compactMap { failedPhotos[$0.id]?.pick }
         if retained.contains(where: { token in
             !token.supportedContentTypes.contains { $0.conforms(to: .livePhoto) }
         }) { return nil }
@@ -715,9 +715,9 @@ final class VaultModel: ObservableObject {
         }
     }
 
-    func importPhotos(_ selections: [PhotosPickerItem]) {
+    func importPhotos(_ selections: [PhotosPickerItem], addingNew: Bool = false) {
         guard !selections.isEmpty else { return }
-        runPhotoImport(selections, resuming: photoProgress)
+        runPhotoImport(selections, resuming: photoProgress, addingNew: addingNew)
     }
 
     func continuePhotoImport(id: UUID) {
@@ -725,7 +725,8 @@ final class VaultModel: ObservableObject {
         runPhotoImport([], resuming: batch)
     }
 
-    private func runPhotoImport(_ selections: [PhotosPickerItem], resuming previous: PhotoImportQueue?) {
+    private func runPhotoImport(_ selections: [PhotosPickerItem], resuming previous: PhotoImportQueue?,
+                                addingNew: Bool = false) {
         guard unlocked, !busy, !interrupted, !selections.isEmpty || previous != nil else { return }
         let token = beginOperation(), ticket = generation
         importing = true; progress = 0; photoImportReview = nil
@@ -735,7 +736,9 @@ final class VaultModel: ObservableObject {
             let batch: PhotoImportQueue
             do {
                 guard ticket == generation, unlocked, !Task.isCancelled else { return }
-                if let previous {
+                if let previous, addingNew {
+                    batch = try await engine.extendPhotoImport(previous.id, with: selections.map(\.itemIdentifier))
+                } else if let previous {
                     guard let current = try await engine.pendingPhotoImport(), current.id == previous.id
                     else { throw VaultError.changed }
                     batch = current
@@ -751,23 +754,34 @@ final class VaultModel: ObservableObject {
                 return
             }
             guard ticket == generation, unlocked else { return }
-            if previous == nil { await requestPhotoAccessIfNeeded(.readWrite) }
+            if previous == nil || addingNew { await requestPhotoAccessIfNeeded(.readWrite) }
             guard ticket == generation, unlocked else { return }
             let remaining = batch.remaining
-            let retryIDs = remaining.compactMap { failedPhotos[$0.id]?.itemIdentifier }
+            let retryIDs = remaining.compactMap { failedPhotos[$0.id]?.pick.itemIdentifier }
             let ids = Array(Set(remaining.compactMap(\.assetID) + selections.compactMap(\.itemIdentifier) + retryIDs))
             let permission = PHPhotoLibrary.authorizationStatus(for: .readWrite)
             let assets = permission == .authorized || permission == .limited ? MediaBridge.selectedAssets(ids) : [:]
             let picks: [PhotosPickerItem]
+            var retainedSlots: [PhotoImportQueue.Slot] = []
             if selections.isEmpty {
                 // Never turn an identifier alone into a new picker permission.
-                picks = remaining.compactMap { slot -> PhotosPickerItem? in
-                    if let value = failedPhotos[slot.id] { return value }
-                    guard let id = slot.assetID, assets[id] != nil else { return nil }
-                    return PhotosPickerItem(itemIdentifier: id)
+                var available: [PhotosPickerItem] = []
+                for slot in remaining {
+                    if let value = failedPhotos[slot.id] { available.append(value.pick) }
+                    else if let id = slot.assetID, assets[id] != nil { available.append(PhotosPickerItem(itemIdentifier: id)) }
+                    else { continue }
+                    retainedSlots.append(slot)
                 }
+                picks = available
             } else { picks = selections }
+            // + may contain both new items and known pending IDs. New photos
+            // without IDs must never take an earlier unidentified item's place.
+            let prior = previous?.remaining ?? []
+            let adding = addingNew && previous != nil
+            let assignments = adding ? batch.match(picks.map(\.itemIdentifier),
+                excluding: Set(prior.filter { $0.assetID == nil }.map(\.id))) : []
             var consumed = Set<UUID>()
+            var discarded = Set<UUID>()
             var seen = Set<String>()
             var originals: [ImportedOriginal] = []
             var retainedReasons: [PhotoOriginalRetentionReason] = []
@@ -780,6 +794,11 @@ final class VaultModel: ObservableObject {
                 guard ticket == generation, !Task.isCancelled else { break }
                 let slot: PhotoImportQueue.Slot
                 if previous == nil { slot = remaining[position] }
+                else if selections.isEmpty { slot = retainedSlots[position] }
+                else if adding {
+                    guard let assigned = assignments[position] else { continue }
+                    slot = assigned
+                }
                 else {
                     if let id = selection.itemIdentifier, !seen.insert(id).inserted { continue }
                     // Re-evaluate after each result. A duplicate anonymous pick must
@@ -787,6 +806,9 @@ final class VaultModel: ObservableObject {
                     guard let match = batch.match([selection.itemIdentifier], excluding: consumed).first ?? nil else { continue }
                     slot = match
                 }
+                // An automatic retry is bound to the token's own slot. A
+                // fresh anonymous re-selection cannot prove that identity.
+                let boundPick = adding || (selections.isEmpty && failedPhotos[slot.id]?.original == true)
                 attempted += 1
                 importCount = "\(min(batch.total, batch.completed + attempted)) of \(batch.total)"
                 guard ticket == generation, !Task.isCancelled else { break }
@@ -804,7 +826,8 @@ final class VaultModel: ObservableObject {
                     let result = try await engine.addPhoto(slot, batchID: batch.id, file: media.url, name: media.name,
                         contentType: media.type, details: media.details, companion: media.companion,
                         companionType: media.companion == nil ? nil : "com.apple.quicktime-movie",
-                        thumbnail: media.thumbnail, reselected: previous != nil)
+                        thumbnail: media.thumbnail, reselected: previous != nil,
+                        originalPickerToken: boundPick)
                     if consumed.isEmpty { changed() }
                     consumed.insert(slot.id)
                     guard ticket == generation else { return }
@@ -822,13 +845,14 @@ final class VaultModel: ObservableObject {
                     // A retained picker token could be a repeated selection.
                     // Drop it on rejection, even if a previous read failed.
                     failedPhotos[slot.id] = nil
+                    if slot.isAdditional && (slot.assetID != nil || boundPick) { discarded.insert(slot.id) }
                     attempted -= 1
                     continue
                 } catch {
                     guard ticket == generation else { return }
                     let unavailable = selection.itemIdentifier.flatMap { assets[$0] } == nil
                     let expired = selections.isEmpty && !prepared && unavailable && !importStopped(error)
-                    failedPhotos[slot.id] = expired ? nil : selection
+                    failedPhotos[slot.id] = expired ? nil : (selection, boundPick)
                     if !Task.isCancelled { errors.append("Item \(position + 1): " + error.localizedDescription) }
                     if importStopped(error) { break }
                 }
@@ -837,13 +861,15 @@ final class VaultModel: ObservableObject {
             guard ticket == generation, unlocked else { return }
             items = latestItems
             // Preserve short-lived picker access only while this session is valid.
-            if previous == nil {
-                for (slot, selection) in zip(remaining, selections) where !consumed.contains(slot.id) {
-                    failedPhotos[slot.id] = selection
+            if previous == nil || adding {
+                for (index, selection) in selections.enumerated() {
+                    guard let slot = adding ? assignments[index] : remaining[index],
+                          !consumed.contains(slot.id), !discarded.contains(slot.id) else { continue }
+                    failedPhotos[slot.id] = (selection, true)
                 }
             }
             do {
-                if consumed.count == remaining.count {
+                if consumed.count + discarded.count == remaining.count {
                     try await engine.finishPhotoImport(batch.id)
                     guard ticket == generation else { return }
                     failedPhotos = [:]

@@ -234,6 +234,15 @@ extension VaultEngine {
         try photoImportStatus()?.queue
     }
 
+    public func extendPhotoImport(_ batchID: UUID, with assetIDs: [String?]) throws -> PhotoImportQueue {
+        try Task.checkCancellation()
+        guard var queue = try pendingPhotoImport(), queue.id == batchID else { throw VaultError.changed }
+        let count = queue.total
+        try queue.reserveAdditional(assetIDs)
+        if queue.total != count { try repository.savePhotoQueue(queue) }
+        return queue
+    }
+
     /// If a write committed but the app died before it could update backup
     /// reminders, the index can prove the change without trusting a wall clock.
     public func photoImportStatus(acknowledge: Bool = true) throws -> (queue: PhotoImportQueue, recoveredCommit: Bool)? {
@@ -250,14 +259,21 @@ extension VaultEngine {
 
     public func addPhoto(_ slot: PhotoImportQueue.Slot, batchID: UUID, file: URL, name: String,
                          contentType: String, details: MediaDetails = .init(), companion: URL? = nil,
-                         companionType: String? = nil, thumbnail: Data? = nil, reselected: Bool = false) throws -> [VaultItem] {
+                         companionType: String? = nil, thumbnail: Data? = nil, reselected: Bool = false,
+                         originalPickerToken: Bool = false) throws -> [VaultItem] {
         try Task.checkCancellation()
-        guard let queue = try pendingPhotoImport(), queue.id == batchID,
+        guard var queue = try pendingPhotoImport(), queue.id == batchID,
               queue.remaining.contains(slot) else { throw VaultError.changed }
         if reselected, queue.completed > 0, (slot.assetID == nil || queue.savedWithoutIdentifier) {
             // The picker can omit an identifier. Never match by filename. Compare
             // exact primary and motion bytes, bounded to this batch's completed slots.
             if try repository.matchesSavedPhoto(queue.saved, file: file, companion: companion) {
+                if slot.isAdditional && (slot.assetID != nil || originalPickerToken) {
+                    // This new selection did not represent new work. Keep the
+                    // original unresolved slots, even if they are anonymous.
+                    queue.dropUnusedReservation(slot)
+                    try repository.savePhotoQueue(queue)
+                }
                 throw PhotoReselectionError.alreadySaved
             }
         }

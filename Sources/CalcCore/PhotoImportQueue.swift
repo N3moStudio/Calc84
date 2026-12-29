@@ -7,23 +7,45 @@ public struct PhotoImportQueue: Codable, Equatable, Sendable {
     public struct Slot: Codable, Equatable, Sendable, Identifiable {
         public let id: UUID
         public let assetID: String?
+        // Optional for queues written before a second selection was supported.
+        fileprivate let appended: Bool?
+        public var isAdditional: Bool { appended == true }
     }
 
     public let id: UUID
-    let slots: [Slot]
+    private(set) var slots: [Slot]
     private(set) var saved: Set<UUID>
     public var total: Int { slots.count }
     public var completed: Int { saved.count }
     public var remaining: [Slot] { slots.filter { !saved.contains($0.id) } }
 
     init(assetIDs: [String?]) throws {
+        guard (1...250).contains(assetIDs.count) else { throw VaultError.limit }
         id = UUID()
-        slots = assetIDs.map { Slot(id: UUID(), assetID: $0?.isEmpty == false ? $0 : nil) }
+        slots = assetIDs.map { Slot(id: UUID(), assetID: $0?.isEmpty == false ? $0 : nil, appended: nil) }
         saved = []
         try validate()
     }
 
     var savedWithoutIdentifier: Bool { slots.contains { saved.contains($0.id) && $0.assetID == nil } }
+
+    /// The picker limits one selection to 250. A second selection from + must
+    /// not replace earlier work, including assets with no current permission.
+    mutating func reserveAdditional(_ assetIDs: [String?]) throws {
+        guard (1...250).contains(assetIDs.count) else { throw VaultError.limit }
+        var known = Set(slots.compactMap(\.assetID))
+        for value in assetIDs {
+            let id = value?.isEmpty == false ? value : nil
+            if let id, !known.insert(id).inserted { continue }
+            slots.append(Slot(id: UUID(), assetID: id, appended: true))
+        }
+        try validate()
+    }
+
+    mutating func dropUnusedReservation(_ slot: Slot) {
+        guard !saved.contains(slot.id) else { return }
+        slots.removeAll { $0.id == slot.id }
+    }
 
     /// A new picker result may contain the entire original selection in any
     /// order. Give each remaining slot to at most one item in that result.
@@ -46,7 +68,7 @@ public struct PhotoImportQueue: Codable, Equatable, Sendable {
 
     func validate() throws {
         let ids = Set(slots.map(\.id))
-        guard (1...250).contains(total), ids.count == total, saved.isSubset(of: ids),
+        guard (1...VaultLimits.itemCount).contains(total), ids.count == total, saved.isSubset(of: ids),
               slots.allSatisfy({ ($0.assetID?.utf8.count ?? 0) <= 1024 }) else { throw VaultError.limit }
     }
 

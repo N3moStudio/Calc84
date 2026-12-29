@@ -353,7 +353,7 @@ private struct LibraryPane: View {
             let retry = retryPhotoBatch
             retryPhotoBatch = nil
             if let retry, vault.photoProgress?.id != retry { return }
-            vault.importPhotos(value)
+            vault.importPhotos(value, addingNew: retry == nil)
         }
         .onChange(of: content.revision) { _, _ in
             selection = content.visibleSelection(selection)

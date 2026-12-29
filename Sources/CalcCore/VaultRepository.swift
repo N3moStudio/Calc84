@@ -191,7 +191,10 @@ public final class VaultRepository {
         try queue.validate()
         let data = try JSONEncoder().encode(queue)
         let encrypted = try VaultCrypto.seal(data, key: key, context: Self.context(header, "photo-import-v1"))
-        guard encrypted.count <= 512 * 1024 else { throw VaultError.limit }
+        // Make room now for every outstanding UUID and its JSON punctuation.
+        // A successful reservation must still fit when all copies are saved.
+        guard encrypted.count + (queue.total - queue.completed) * 39 <= 512 * 1024
+        else { throw VaultError.limit }
         try Self.write(encrypted, to: photoQueueURL)
         #if os(iOS)
         var url = photoQueueURL

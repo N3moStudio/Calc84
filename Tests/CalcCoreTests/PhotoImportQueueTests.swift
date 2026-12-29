@@ -26,6 +26,72 @@ final class PhotoImportQueueTests: XCTestCase {
         catch { }
     }
 
+    func testAddingAnotherSelectionKeepsUnavailableItemsAndRejectsStaleOrOverfullPicks() async throws {
+        _ = try await engine.create(password: password)
+        let original = try await engine.startPhotoImport(["saved", "pending"] + Array(repeating: nil, count: 248))
+        _ = try await engine.addPhoto(original.remaining[0], batchID: original.id, file: source,
+                                      name: "A.jpg", contentType: "public.jpeg")
+        let expanded = try await engine.extendPhotoImport(original.id, with: ["pending", "new", "new", "saved"])
+        XCTAssertEqual(expanded.total, 251)
+        XCTAssertEqual(expanded.completed, 1)
+        XCTAssertEqual(Array(expanded.remaining.dropLast()), Array(original.remaining.dropFirst()))
+        let new = try XCTUnwrap(expanded.remaining.last)
+        XCTAssertEqual(new.assetID, "new")
+        await expectFailure { _ = try await self.engine.extendPhotoImport(UUID(), with: ["stale"]) }
+        await expectFailure { _ = try await self.engine.extendPhotoImport(original.id, with: Array(repeating: nil, count: 251)) }
+        await expectFailure {
+            let tooLarge = (0..<250).map { String($0) + String(repeating: "\u{0001}", count: 500) }
+            _ = try await self.engine.extendPhotoImport(original.id, with: tooLarge)
+        }
+        let stillPending = try await engine.pendingPhotoImport()
+        XCTAssertEqual(stillPending, expanded)
+        _ = try await engine.addPhoto(new, batchID: original.id, file: source, name: "B.jpg", contentType: "public.jpeg",
+                                      reselected: true, originalPickerToken: true)
+        await engine.lock()
+        engine = VaultEngine(root: vault)
+        let saved = try await engine.unlock(password: password)
+        XCTAssertEqual(Set(saved.map(\.id)), [original.remaining[0].id, new.id])
+        let after = try await engine.pendingPhotoImport()
+        XCTAssertEqual(after?.remaining, Array(original.remaining.dropFirst()))
+    }
+
+    func testAnonymousDuplicateAddedThroughPlusDoesNotCreatePhantomProgress() async throws {
+        _ = try await engine.create(password: password)
+        let original = try await engine.startPhotoImport([nil, nil])
+        _ = try await engine.addPhoto(original.remaining[0], batchID: original.id, file: source,
+                                      name: "A.jpg", contentType: "public.jpeg")
+        let expanded = try await engine.extendPhotoImport(original.id, with: [nil])
+        let extra = try XCTUnwrap(expanded.remaining.last)
+        XCTAssertNotEqual(extra, original.remaining[1])
+        do {
+            _ = try await engine.addPhoto(extra, batchID: original.id, file: source, name: "new-picker.jpg",
+                                          contentType: "public.jpeg", reselected: true)
+            XCTFail("Repeated photo was accepted on a fresh pick")
+        } catch PhotoReselectionError.alreadySaved {}
+        let unknown = try await engine.pendingPhotoImport()
+        XCTAssertEqual(unknown, expanded, "An anonymous re-selection cannot identify the new slot")
+        do {
+            _ = try await engine.addPhoto(extra, batchID: original.id, file: source, name: "C.jpg",
+                                          contentType: "public.jpeg", reselected: true, originalPickerToken: true)
+            XCTFail("Repeated photo was accepted")
+        } catch PhotoReselectionError.alreadySaved {}
+        let after = try await engine.pendingPhotoImport()
+        XCTAssertEqual(after?.total, 2)
+        XCTAssertEqual(after?.remaining, [original.remaining[1]])
+
+        let known = try await engine.extendPhotoImport(original.id, with: ["same-id-after-reopen"])
+        await engine.lock()
+        engine = VaultEngine(root: vault)
+        _ = try await engine.unlock(password: password)
+        do {
+            _ = try await engine.addPhoto(XCTUnwrap(known.remaining.last), batchID: original.id,
+                file: source, name: "A-again.jpg", contentType: "public.jpeg", reselected: true)
+            XCTFail("Repeated photo was accepted after reopening")
+        } catch PhotoReselectionError.alreadySaved {}
+        let reopened = try await engine.pendingPhotoImport()
+        XCTAssertEqual(reopened, after)
+    }
+
     func testReopenAfterLastWriteBeforeAcknowledgementDoesNotRepeatIt() async throws {
         _ = try await engine.create(password: password)
         let queue = try await engine.startPhotoImport(["before", "second", "after"])
