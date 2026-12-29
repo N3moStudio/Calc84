@@ -35,6 +35,7 @@ public struct ReviewCopy: Identifiable, Sendable {
     public let id: ReviewItemID
     public let item: VaultItem
     let blocked: Set<CloudProvider>
+    let encryptedBytes: Int64
     public var local: Bool { id.source == nil }
 }
 
@@ -65,6 +66,22 @@ public struct ImportReview: Sendable {
     }
     public var incoming: Set<ReviewItemID> {
         Set(matches.flatMap { $0.copies.filter { !$0.local }.map(\.id) })
+    }
+
+    /// Review copies already occupy space. Only selected new resources need
+    /// another encrypted copy, and publishing them is a same-volume rename.
+    public func additionalBytes(for selected: Set<ReviewItemID>) throws -> Int64 {
+        var remaining = selected
+        var bytes = Int64(2 * VaultLimits.manifestBytes) // new index + transaction receipt
+        for match in matches {
+            for copy in match.copies where !copy.local && remaining.remove(copy.id) != nil {
+                let (total, overflow) = bytes.addingReportingOverflow(copy.encryptedBytes)
+                guard !overflow else { throw VaultError.limit }
+                bytes = total
+            }
+        }
+        guard remaining.isEmpty else { throw VaultError.invalidBackup }
+        return bytes
     }
     public func limitingDuplicates(_ selections: Set<ReviewItemID>) -> Set<ReviewItemID> {
         Set(matches.compactMap { group in

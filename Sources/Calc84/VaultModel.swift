@@ -489,6 +489,7 @@ final class VaultModel: ObservableObject {
             defer { endOperation(operationToken); importing = false; importCount = ""; importTask = nil }
             do {
                 let result: BackupImportResult
+                try StoragePreflight.require(bytes: plan.additionalBytes(for: selected))
                 switch action {
                 case .items: result = try await engine.importReview(plan, selected: selected, skipDuplicates: skip)
                 case .restoreDetails: result = try await engine.restoreMissingDetails(plan)

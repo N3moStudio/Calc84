@@ -1454,11 +1454,14 @@ public final class VaultRepository {
             let policy = try source.cloudPreferences()
             for item in source.items where item.visible && item.deletedAt == nil {
                 try Task.checkCancellation()
-                let signature = try source.importSignature(item)
+                let resources = try source.importResources(for: item)
+                let signature = try source.importSignature(resources)
+                let bytes = resources.reduce(Int64(0)) { $0 + Int64(VaultStream.encryptedSize($1.byteCount)) }
                 incomingSizes.insert(item.byteCount)
                 matches[signature, default: []].append(ReviewCopy(
                     id: ReviewItemID(source: input.id, item: item.id), item: item,
-                    blocked: Set(CloudProvider.allCases.filter { policy[$0].blocked.contains(item.id) })))
+                    blocked: Set(CloudProvider.allCases.filter { policy[$0].blocked.contains(item.id) }),
+                    encryptedBytes: bytes))
             }
         }
         // Prefer an active local copy over a deleted one. A match in Recently
@@ -1478,7 +1481,7 @@ public final class VaultRepository {
             }
             restrictions.apply(to: &representative)
             copies.insert(ReviewCopy(id: ReviewItemID(source: nil, item: representative.id),
-                item: representative, blocked: restrictions.blocked), at: 0)
+                item: representative, blocked: restrictions.blocked, encryptedBytes: 0), at: 0)
             matches[signature] = copies
         }
         let sorted = matches.map { ReviewMatch(id: $0.key, copies: $0.value) }

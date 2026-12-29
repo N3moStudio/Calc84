@@ -97,12 +97,23 @@ final class BackupImportTests: XCTestCase {
         let thumb = try source.add(data: Data("thumbnail".utf8), name: "thumb.jpg", contentType: "public.jpeg", pending: true)
         try source.associate(primary: primary.id, companion: motion.id, thumbnail: thumb.id)
         _ = try destination.add(data: Data("still".utf8), name: "ordinary.jpg", contentType: "public.jpeg")
+        let review = try destination.review([ReviewSource(id: UUID(), root: source.root, credential: source.credential())])
+        let expected = [5, 6, 9].reduce(Int64(2 * VaultLimits.manifestBytes)) {
+            $0 + Int64(VaultStream.encryptedSize($1))
+        }
+        XCTAssertEqual(try review.additionalBytes(for: review.suggested), expected)
+        XCTAssertThrowsError(try review.additionalBytes(for: [ReviewItemID(source: nil, item: primary.id)]))
+        XCTAssertThrowsError(try review.additionalBytes(for: [ReviewItemID(source: UUID(), item: primary.id)]))
         let result = try destination.importBackup(preview(source), selected: [primary.id])
         XCTAssertEqual(result.added, 1)
         let imported = try XCTUnwrap(result.items.first { $0.companionID != nil })
         XCTAssertEqual(result.items.filter(\.visible).count, 2)
         XCTAssertEqual(try destination.contents(of: XCTUnwrap(imported.companionID)), Data("motion".utf8))
         XCTAssertEqual(try destination.contents(of: XCTUnwrap(imported.thumbnailID)), Data("thumbnail".utf8))
+        let again = try destination.review([ReviewSource(id: UUID(), root: source.root, credential: source.credential())])
+        XCTAssertTrue(again.suggested.isEmpty)
+        XCTAssertEqual(try again.additionalBytes(for: again.suggested), Int64(2 * VaultLimits.manifestBytes))
+        XCTAssertEqual(try again.additionalBytes(for: again.incoming), expected)
         try destination.verifyImportedCopies([imported.id])
     }
     func testDuplicateLivePhotosMergeIntoNewlyStagedPairAndCombineCloudBlocks() throws {
