@@ -139,6 +139,18 @@ final class BackupOpeningTests: XCTestCase {
         XCTAssertTrue(restored.allSatisfy(\.isDeletionProtected))
     }
 
+    func testTwoNumberedSetsShowTheCodesFromTheirFilenames() throws {
+        let family = try fixture("Family", key: familyKey)
+        let school = try fixture("School", key: familyKey)
+        let first = try BackupPartSet.split(family, into: root, partBytes: 8191)
+        let second = try BackupPartSet.split(school, into: root, partBytes: 8191)
+        let selections = try BackupSelection.groupedCopies((second.urls + first.urls).map { BackupSelection($0) })
+        let model = BackupOpening(selections, destination: .library)
+        XCTAssertEqual(model.files.map(\.name), [second, first].map { "Library · \($0.id.uuidString.prefix(8))" })
+        XCTAssertEqual(model.files.map(\.parts), [second.urls.count, first.urls.count])
+        XCTAssertEqual(BackupOpening([selections[0]], destination: .setup).files[0].name, "Library")
+    }
+
     func testLibraryRetryRetainsOnlyVerifiedSourceAndReturnsOriginalPickerOrder() async throws {
         let family = BackupSelection(try fixture("Family", key: familyKey))
         let school = BackupSelection(try fixture("School", key: VaultCode.generateRecovery(), password: schoolPassword))

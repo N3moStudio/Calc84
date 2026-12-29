@@ -106,6 +106,7 @@ final class BackupSelection: Identifiable, Sendable {
         fileprivate let id: UUID
         let numbers: [Int]
         let total: Int
+        fileprivate let needsSetLabel: Bool
 
         // Grouping already rejected duplicate part numbers. Any additional
         // files must belong to another logical backup.
@@ -114,6 +115,15 @@ final class BackupSelection: Identifiable, Sendable {
         var message: String {
             let list = numbers.prefix(8).map(String.init).formatted(.list(type: .and))
             let more = numbers.count > 8 ? " and \(numbers.count - 8) more" : ""
+            if needsSetLabel {
+                let code = id.uuidString.prefix(8)
+                let prefix = "Library · \(code)\n"
+                if numbers.count == 1, let first = numbers.first {
+                    let part = String(format: "%03d", first)
+                    return prefix + "Part \(first) of \(total) is missing.\nChoose the file with \(part) and \(code) in its name. Your other files are still here."
+                }
+                return prefix + "Parts \(list)\(more) of \(total) are missing.\nChoose the files with \(code) in their names. Your other files are still here."
+            }
             let label = numbers.count == 1 ? "Missing part" : "Missing parts"
             return "\(label) \(list)\(more) of \(total). Your other selections are still here."
         }
@@ -135,7 +145,14 @@ final class BackupSelection: Identifiable, Sendable {
         let files = (previous?.files ?? []) + additions
         do { return try group(files) }
         catch BackupPartError.missing(let id, let numbers, let total) {
-            throw MissingParts(files: files, id: id, numbers: numbers, total: total)
+            // Use the same short code as the filenames when two sets could
+            // be confused. The full set identifier still guards every addition.
+            let ambiguous = try files.contains { file in
+                try Task.checkCancellation()
+                if let member = try BackupPartSet.partInfo(file.url) { return member.id != id }
+                return (file.displayName as NSString).deletingPathExtension == "Library"
+            }
+            throw MissingParts(files: files, id: id, numbers: numbers, total: total, needsSetLabel: ambiguous)
         }
     }
 

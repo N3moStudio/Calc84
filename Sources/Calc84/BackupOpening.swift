@@ -52,10 +52,16 @@ final class BackupOpening: ObservableObject {
             let name = (selection.displayName as NSString).deletingPathExtension
             return name.isEmpty ? selection.displayName : name
         }
+        let labeled = zip(names, selections).map { name, selection -> String in
+            if case .parts(let set) = selection.source, names.filter({ $0 == name }).count > 1 {
+                return "\(name) · \(set.id.uuidString.prefix(8))"
+            }
+            return name
+        }
         var seen = [String: Int]()
-        originals = zip(names, selections).map { name, selection in
+        originals = zip(labeled, selections).map { name, selection in
             seen[name, default: 0] += 1
-            let label = names.filter { $0 == name }.count > 1 ? "\(name) \(seen[name] ?? 1)" : name
+            let label = labeled.filter { $0 == name }.count > 1 ? "\(name) \(seen[name] ?? 1)" : name
             return File(id: selection.id, name: label, parts: selection.source.urls.count)
         }
     }
