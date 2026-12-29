@@ -66,15 +66,17 @@ struct QuickCameraView: View {
             if unavailable {
                 VStack(alignment: .leading) {
                     done
-                    Spacer()
-                    ScrollView {
-                        ContentUnavailableView(
-                            camera.phase == .denied ? "Camera Access Off" : "Camera Unavailable",
-                            systemImage: "camera",
-                            description: Text(camera.phase == .denied
-                                ? "Allow camera access for Calc84 in Settings."
-                                : "Check that setup is complete and the camera is available."))
-                    }.scrollBounceBehavior(.basedOnSize)
+                    GeometryReader { space in
+                        ScrollView {
+                            ContentUnavailableView(
+                                camera.phase == .denied ? "Camera Access Off" : "Camera Unavailable",
+                                systemImage: "camera",
+                                description: Text(camera.phase == .denied
+                                    ? "Allow camera access for Calc84 in Settings."
+                                    : "Finish setup or try again when the camera is available."))
+                                .frame(minHeight: space.size.height)
+                        }.scrollBounceBehavior(.basedOnSize)
+                    }
                 }.padding(16)
             } else if size.width > size.height {
                 HStack(spacing: 12) {
@@ -94,6 +96,9 @@ struct QuickCameraView: View {
         .background(Color.black.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .interactiveDismissDisabled()
+        // Keep the escape gesture on a container, with the individual
+        // controls still reachable by VoiceOver and Switch Control.
+        .accessibilityElement(children: .contain)
         .accessibilityAction(.escape) { camera.done() }
         .onAppear { camera.launch() }
         .onDisappear { camera.close() }
@@ -113,17 +118,25 @@ struct QuickCameraView: View {
     }
 
     private var done: some View {
-        Button("Done") { camera.done() }
-            .font(.body.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .padding(.horizontal, 16).frame(minHeight: 44)
-            .background(.black.opacity(0.72), in: Capsule())
+        Button { camera.done() } label: {
+            Text("Done")
+                .font(.body.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .padding(.horizontal, 16).frame(minWidth: 44, minHeight: 44)
+                .background(unavailable ? Color.white.opacity(0.14) : .black.opacity(0.72), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("camera.done")
     }
 
     private var finder: some View {
         ZStack {
             Color.black
-            CameraPreview(camera: camera).accessibilityHidden(true)
-            if !available && !recording && camera.phase != .saving && camera.phase != .starting {
+            // Do not attach a preview layer while checking hardware or
+            // permission, or while reconfiguring the session.
+            if available || recording || camera.phase == .saving || camera.phase == .starting {
+                CameraPreview(camera: camera).accessibilityHidden(true)
+            } else {
                 ProgressView().tint(.white).accessibilityLabel("Opening camera")
             }
             VStack(spacing: 8) {

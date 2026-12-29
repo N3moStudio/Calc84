@@ -8,7 +8,7 @@ import CalcCore
 /// No camera or microphone request reaches hardware in these tests.
 private final class CameraFixture: CameraDevice {
     let session = AVCaptureSession()
-    let available = true
+    var available = true
     var cameraAccess: AVAuthorizationStatus = .authorized
     var requestReply: CheckedContinuation<Bool, Never>?
     var permissions = [AVMediaType]()
@@ -65,6 +65,24 @@ final class QuickCameraTests: XCTestCase {
             if FileManager.default.fileExists(atPath: root.path) { try FileManager.default.removeItem(at: root) }
         }
         return inbox
+    }
+
+    func testUnavailableOrDeniedCameraCanCloseWithoutCapture() async throws {
+        for available in [false, true] {
+            let device = CameraFixture()
+            device.available = available
+            device.cameraAccess = .denied
+            let camera = QuickCamera(device: device) { UUID() }
+            camera.launch()
+            try await wait { camera.phase == (available ? .denied : .unavailable) }
+            camera.shutter()
+            camera.done()
+            camera.close()
+            XCTAssertEqual(camera.phase, .closed)
+            XCTAssertEqual(device.closed, 1)
+            XCTAssertTrue(device.permissions.isEmpty)
+            XCTAssertTrue(device.configurations.isEmpty && device.shots.isEmpty)
+        }
     }
 
     func testShutterIsExplicitAndDoubleTapSavesOnceWithMicrophoneDenied() async throws {

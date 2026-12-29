@@ -113,12 +113,26 @@ extension Calc84UITests {
         XCTAssertEqual(display.value as? String, "0")
         try checkBasicCanvas(dark: true)
         try captureCalculator("walk-calculator-camera-button")
-        tap("Camera")
-        let done = app.buttons["Done"].firstMatch
-        waitForInteractive(done)
+        let camera = app.buttons["Camera"].firstMatch
+        waitForInteractive(camera)
+        camera.tap()
+        let done = app.buttons["camera.done"].firstMatch
         let cameraUnavailable = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "Camera Unavailable")).firstMatch
-        XCTAssertTrue(cameraUnavailable.waitForExistence(timeout: 12))
+        guard cameraUnavailable.waitForExistence(timeout: 12), done.waitForExistence(timeout: 8) else {
+            let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            let state = [
+                app.state == .runningForeground, camera.exists && camera.isHittable,
+                cameraUnavailable.exists, done.exists, app.buttons["Done"].firstMatch.exists,
+                system.alerts.firstMatch.exists, app.alerts.firstMatch.exists
+            ].map { $0 ? "1" : "0" }.joined()
+            print("QA_CAMERA state=\(state)")
+            return XCTFail("Opening Camera must expose the unavailable message and its Done button")
+        }
+        waitForInteractive(done)
+        XCTAssertEqual(done.label, "Done")
+        XCTAssertGreaterThanOrEqual(done.frame.height, 43.9)
+        XCTAssertGreaterThanOrEqual(done.frame.width, 43.9)
         XCTAssertFalse(app.buttons["Add to Library"].exists)
         XCTAssertFalse(app.buttons["View Library"].exists)
         try captureCalculator("walk-calculator-camera")
