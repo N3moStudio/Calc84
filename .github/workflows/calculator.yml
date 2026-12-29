@@ -9,7 +9,7 @@ concurrency:
   group: calculator-${{ github.sha }}
   cancel-in-progress: false
 jobs:
-  # Check ARM64 simulator compilation on the Intel pool when the Apple
+  # Check the shared multi-backup picker and the ARM64 simulator targets when the Apple
   # silicon queue is backed up. This never counts as a simulator test.
   compile:
     if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && github.event.head_commit.message == 'QA compile simulator targets'
