@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  # Keep only the latest explicitly requested full run, including backup merge tests.
+  # Keep only the current run for the approved album pin, order grips and import review.
   group: candidate-${{ github.event.head_commit.message == 'QA current app only' && github.ref || github.sha }}
   cancel-in-progress: true
 
