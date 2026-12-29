@@ -72,6 +72,10 @@ struct CalculatorView: View {
     @AppStorage("calculator.scientific") private var scientific = true
     @State private var didEvaluate = false
     @State private var concealedResult = false
+    // Keep provenance, never a second copy of the number. An operator, partial
+    // deletion, short result or memory recall must not make a held entry public.
+    @State private var heldEntry = false
+    @State private var heldMemory = false
     @State private var calculationError: String?
     // Editing a computed/history value must never turn it into an access code.
     @State private var directCodeEntry = true
@@ -103,14 +107,22 @@ struct CalculatorView: View {
     private var functionFill: Color { Calc84Palette.color(.surface, theme: theme) }
     private var operatorFill: Color { Calc84Palette.color(.accent, theme: theme) }
     private var operatorInk: Color { Calc84Palette.color(.onAccent, theme: theme) }
-    private var displayValue: String { calculationError ?? (didEvaluate || expression.isEmpty ? result : expression) }
+    private var displayValue: String {
+        // An edit can collapse an empty sign group. Neither the readout nor
+        // memory should reuse an earlier answer after a new entry begins.
+        calculationError ?? (didEvaluate ? result : (expression.isEmpty ? "0" : expression))
+    }
     private var concealReadout: Bool {
         // A standalone entry stays private after tapping Equals, including repeated
         // Equals. A recalled answer or a genuine equation can still be spoken.
-        // An edit can collapse an empty sign group. Never announce a previous
-        // answer just because the new entry no longer has any characters.
-        if !didEvaluate, expression.isEmpty, result != "0" { return true }
-        return didEvaluate ? concealedResult : CalculatorReadoutPrivacy.concealsEntry(expression)
+        heldEntry || (didEvaluate ? concealedResult : CalculatorReadoutPrivacy.concealsEntry(expression))
+    }
+    private var checkingEmptyEntry: Bool { unlockRequest != nil && expression.isEmpty }
+    private var editableSelection: Binding<NSRange?> {
+        Binding(get: { entrySelection }, set: { value in
+            if entrySelection != value { unlockRequest = nil }
+            entrySelection = value
+        })
     }
     private var isEditingEntry: Bool { !didEvaluate && calculationError == nil && !expression.isEmpty }
     private var selection: NSRange {
@@ -211,6 +223,7 @@ struct CalculatorView: View {
                     expression = ""; result = "0"; didEvaluate = false; directCodeEntry = true
                     concealedResult = false; calculationError = nil; history = []; entrySelection = nil
                     memory = nil; second = false
+                    heldEntry = false; heldMemory = false
                 }
             }
             .onChange(of: scenePhase) { _, phase in
@@ -479,6 +492,7 @@ struct CalculatorView: View {
         VStack(alignment: .leading, spacing: 10) {
             Button {
                 expression = item.result; result = item.result; didEvaluate = true; concealedResult = false
+                heldEntry = false
                 entrySelection = nil; directCodeEntry = false; calculationError = nil; showingHistory = false
             } label: {
                 VStack(alignment: .trailing, spacing: 3) {
@@ -533,6 +547,7 @@ struct CalculatorView: View {
     }
 
     private func editHistoryExpression(_ item: CalculationRecord) {
+        heldEntry = false
         expression = item.expression
         result = item.result
         degrees = item.degrees
@@ -599,9 +614,8 @@ struct CalculatorView: View {
 
     private func primaryDisplay(width: CGFloat, displaySize: CGFloat, smallSize: CGFloat) -> some View {
         Group {
-            if unlockRequest != nil {
-                // The digits are already gone. Keep the readout in place while
-                // verification runs without naming the private destination.
+            if checkingEmptyEntry {
+                // Only setup or recovery starts from a blank display.
                 ProgressView().tint(ink)
                     .frame(height: ceil(entryFont(size: displaySize).lineHeight) + 2)
             } else if let calculationError {
@@ -614,7 +628,7 @@ struct CalculatorView: View {
                 let largeWidth = (expression as NSString).size(withAttributes: [.font: largeFont]).width
                 let font = largeWidth + 2 <= width ? largeFont : entryFont(size: smallSize)
                 CalculatorEntryView(expression: expression, width: width, font: font, ink: UIColor(ink), range: selection,
-                                    selection: $entrySelection)
+                                    concealed: concealReadout, selection: editableSelection)
                     .frame(width: width, height: ceil(font.lineHeight) + 2)
             } else {
                 ViewThatFits(in: .horizontal) {
@@ -632,7 +646,7 @@ struct CalculatorView: View {
             }
         }.accessibilityElement(children: .ignore)
             .accessibilityLabel("Calculator display")
-            .accessibilityValue(unlockRequest != nil ? String(localized: "Working") :
+            .accessibilityValue(checkingEmptyEntry ? String(localized: "Working") :
                 calculationError ?? (concealReadout ? "Number entered" : displayValue))
             .accessibilityActions {
                 if isEditingEntry {
@@ -649,6 +663,7 @@ struct CalculatorView: View {
     }
 
     private func moveCaret(forward: Bool) {
+        unlockRequest = nil
         let text = expression as NSString
         let range = selection
         let edge = forward ? NSMaxRange(range) : range.location
@@ -671,6 +686,7 @@ struct CalculatorView: View {
     }
 
     private func replaceEntry(_ range: NSRange, with replacement: String) {
+        if range.location == 0, range.length == expression.utf16.count { heldEntry = false }
         expression = (expression as NSString).replacingCharacters(in: range, with: replacement)
         if entrySelection != nil {
             entrySelection = expression.isEmpty ? nil : NSRange(location: range.location + replacement.utf16.count, length: 0)
@@ -771,8 +787,9 @@ struct CalculatorView: View {
         guard directCodeEntry, !didEvaluate, expression.isEmpty || VaultCode.isDirectEntry(expression, evaluated: didEvaluate),
               scenePhase == .active, !access else { return }
         let code = expression
-        // A hold consumes numeric credentials, even on failure or a blocked attempt.
-        expression = ""; entrySelection = nil; result = "0"
+        // Keep an unsuccessful numeric hold indistinguishable from an ordinary
+        // entry. Keep it out of History and external surfaces even when blocked.
+        if !code.isEmpty { heldEntry = true }
         guard !EmergencyAccess.blocked, unlockRequest == nil, !vault.busy,
               code.isEmpty || VaultCode.valid(code) else { return }
         let ticket = vault.generation
@@ -783,7 +800,7 @@ struct CalculatorView: View {
             let stillCurrent: @MainActor () -> Bool = { [self] in
                 unlockRequest == request && ticket == vault.generation && scenePhase == .active &&
                     !showingHistory && !showingSettings && !showingMode && !access &&
-                    expression.isEmpty && directCodeEntry && !didEvaluate && !EmergencyAccess.blocked
+                    expression == code && directCodeEntry && !didEvaluate && !EmergencyAccess.blocked
             }
             guard stillCurrent() else { return }
             if await vault.enter(code: code, whileCurrent: stillCurrent) {
@@ -793,6 +810,7 @@ struct CalculatorView: View {
                 }
                 expression = ""; result = "0"; didEvaluate = false; directCodeEntry = true; calculationError = nil
                 entrySelection = nil
+                heldEntry = false; heldMemory = false; concealedResult = false
                 memory = nil
                 second = false
                 // Authentication stays unchanged; only the successful reveal skips the modal slide.
@@ -825,12 +843,11 @@ struct CalculatorView: View {
 
     private func storeInMemory(subtract: Bool) {
         do {
-            // Empty input contributes zero, even if the last answer is retained.
-            let operand = !didEvaluate && expression.isEmpty ? "0" : displayValue
-            let value = try Calculator.evaluate(Calculator.closingGroups(operand), degrees: degrees)
+            let value = try Calculator.evaluate(Calculator.closingGroups(displayValue), degrees: degrees)
             let total = (memory ?? 0) + (subtract ? -value : value)
             guard total.isFinite else { throw CalculationError.nonFinite }
             memory = total
+            heldMemory = heldMemory || heldEntry
             directCodeEntry = false
             UIAccessibility.post(notification: .announcement, argument: "Memory updated")
         } catch {
@@ -840,8 +857,9 @@ struct CalculatorView: View {
         }
     }
 
-    private func insertValue(_ token: String) {
+    private func insertValue(_ token: String, fromHeldMemory: Bool = false) {
         if didEvaluate {
+            heldEntry = false
             expression = ""
             didEvaluate = false
             entrySelection = nil
@@ -852,6 +870,7 @@ struct CalculatorView: View {
         guard expression.count + prefix.count + token.count <= 256 else { return }
         directCodeEntry = false
         replaceEntry(selection, with: prefix + token)
+        if fromHeldMemory { heldEntry = true }
     }
 
     private func press(_ value: String) {
@@ -875,11 +894,12 @@ struct CalculatorView: View {
         calculationError = nil
         switch value {
         case "AC":
+            heldEntry = false
             expression = ""; result = "0"; didEvaluate = false; directCodeEntry = true; entrySelection = nil
         case "C":
             expression = Calculator.clearEntry(expression)
             result = "0"; didEvaluate = false; entrySelection = nil
-            if expression.isEmpty { directCodeEntry = true }
+            if expression.isEmpty { directCodeEntry = true; heldEntry = false }
         case "⌫":
             let range = selection
             if range.length > 0 {
@@ -893,11 +913,11 @@ struct CalculatorView: View {
                 result = "0"
                 directCodeEntry = true
             }
-        case "mc": memory = nil
+        case "mc": memory = nil; heldMemory = false
         case "m+", "m−": storeInMemory(subtract: value == "m−")
         case "mr":
             let recalled = Calculator.display(memory ?? 0)
-            insertValue(recalled.hasPrefix("-") ? "(" + recalled + ")" : recalled)
+            insertValue(recalled.hasPrefix("-") ? "(" + recalled + ")" : recalled, fromHeldMemory: heldMemory)
         case "Rand": insertValue(Calculator.display(Double.random(in: 0..<1)))
         case "π", "e", "(": insertValue(value)
         case "EE":
@@ -917,7 +937,7 @@ struct CalculatorView: View {
                 let complete = Calculator.closingGroups(expression)
                 result = Calculator.display(try Calculator.evaluate(complete, degrees: degrees))
                 expression = complete
-                if CompletedMath.isOperation(expression) {
+                if !heldEntry, CompletedMath.isOperation(expression) {
                     let record = CalculationRecord(expression: expression, result: result, degrees: degrees, scientific: scientific)
                     if EmergencyAccess.enabled {
                         // Display ordinary math immediately. Only commit after excluding a gesture.
@@ -943,6 +963,7 @@ struct CalculatorView: View {
             guard Calculator.canInsertKey(in: expression, replacing: selection, evaluated: didEvaluate) else { return }
             if didEvaluate {
                 let continuesResult = ["+", "−", "×", "÷", "^", "%"].contains(value)
+                if !continuesResult { heldEntry = false }
                 expression = continuesResult ? result : ""
                 directCodeEntry = !continuesResult
                 didEvaluate = false
@@ -1065,6 +1086,7 @@ private struct CalculatorEntryView: UIViewRepresentable {
     let font: UIFont
     let ink: UIColor
     let range: NSRange
+    let concealed: Bool
     @Binding var selection: NSRange?
 
     func makeCoordinator() -> Coordinator { Coordinator(selection: $selection) }
@@ -1116,7 +1138,7 @@ private struct CalculatorEntryView: UIViewRepresentable {
 
         // The editable UIKit view participates in native selection. Its
         // default accessibility value is the unmodified text.
-        view.accessibilityValue = CalculatorReadoutPrivacy.concealsEntry(expression)
+        view.accessibilityValue = concealed
             ? String(localized: "Number entered") : nil
         let textChanged = view.text != expression
         if textChanged {
