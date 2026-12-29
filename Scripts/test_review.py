@@ -54,7 +54,8 @@ class ReviewTests(unittest.TestCase):
 
     def test_single_runtime_keeps_both_filter_routes_and_requires_large_media(self):
         from review_native import (COMPONENTS, DIRECTORY_SCREENS, FILTER_SCREENS, GALLERY_SCREENS,
-                                   LIBRARY_FILTERS, MULTI_BACKUPS, MULTI_METHODS, merge_screens, validate_candidate_phase)
+                                   LIBRARY_FILTERS, MULTI_BACKUPS, MULTI_METHODS, PHOTOS_RECOVERY_SCREENS,
+                                   merge_screens, validate_candidate_phase)
         def report(group, fields):
             return dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-2', defaultDevice='iPhone 17 Pro Max',
                         activityExtension=True, runs={group: 1}, reduceTransparency='enabled',
@@ -65,6 +66,12 @@ class ReviewTests(unittest.TestCase):
             for phase, fields in [('setup', {'filters': LIBRARY_FILTERS, 'settings': DIRECTORY_SCREENS}),
                                   ('journey', {'journey-filters': FILTER_SCREENS}), ('multi', {})]:
                 data = report(phase, fields)
+                if phase == 'setup':
+                    with self.assertRaisesRegex(ValueError, 'Missing Photos recovery images'):
+                        validate_candidate_phase(data, phase)
+                    data['extraScreens']['photos-recovery'] = {
+                        'review-' + state: f'{i:064x}' for i, state in enumerate(PHOTOS_RECOVERY_SCREENS)
+                    }
                 if phase == 'multi':
                     data.update(passed=sorted(MULTI_METHODS), display={})
                     for method, (group, states) in MULTI_BACKUPS.items():
@@ -335,6 +342,15 @@ class ReviewTests(unittest.TestCase):
             data['extraScreens'][group].popitem()
             with self.assertRaisesRegex(ValueError, 'Incomplete'):
                 validate_candidate_phase(data, phase)
+
+    def test_interrupted_photos_keeps_both_sides_of_the_relaunch(self):
+        from review_native import PHOTOS_RECOVERY, PHOTOS_RECOVERY_SCREENS, setup_cases
+        self.assertEqual(PHOTOS_RECOVERY_SCREENS, ['photos-interrupted', 'photos-after-retry'])
+        self.assertIn(f'{UI}/{UI}/{PHOTOS_RECOVERY}', setup_cases('setup'))
+        swift = (ROOT / 'Tests' / UI / 'PhotosRecoveryJourney.swift').read_text()
+        self.assertEqual(swift.count('app.terminate()'), 2)
+        for state in PHOTOS_RECOVERY_SCREENS:
+            self.assertIn('try captureCalculator("' + state + '")', swift)
 
     def test_journey_filters_and_details_evidence(self):
         from review_native import FILTER_SCREENS, HIDDEN_SCREENS

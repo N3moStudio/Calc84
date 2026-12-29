@@ -102,6 +102,8 @@ PALETTE_TEST = UI + '/' + UI + '/testCompactPalettesAndSizing'
 BACKUP_ROUTE = 'testBackupQueueAndNestedImportsReturnToLibrary'
 PASSWORD_ROUTE = 'testFilePasswordExportCheckAndImport'
 PASSWORD_SCREENS = ['file-protection']
+PHOTOS_RECOVERY = 'testPhotosImportSurvivesTerminationAtAccessPrompt'
+PHOTOS_RECOVERY_SCREENS = ['photos-interrupted', 'photos-after-retry']
 BACKUP_ROUTE_SCREENS = ['overlap-review', 'overlap-organization', 'overlap-complete', 'overlap-library',
                         'overlap-missing', 'overlap-confirm', 'overlap-updated', 'overlap-restored']
 PRIVACY = {UI + '/' + UI + '/' + name for name in (
@@ -215,6 +217,7 @@ def capture_geometry(log):
     """Keep only approved XCTest window sizes, including the backup journeys."""
     approved = {*DIRECTORY_SCREENS, *FILTER_SCREENS, *LIBRARY_FILTERS, *HIDDEN_SCREENS, *WALK_SCREENS, *PALETTE,
                 *DEVICE_SCREENS, *STUDIO_SCREENS, *BACKUP_ROUTE_SCREENS, *MULTI_SCREENS, 'resume-backup', *PASSWORD_SCREENS,
+                *PHOTOS_RECOVERY_SCREENS,
                 'emergency', 'collections', 'search', 'scientific', 'scientific-wide',
                 'delete', 'protected', 'permanent', 'lock', 'icons', 'studio-accessibility'}
     display = {}
@@ -490,6 +493,8 @@ class Review:
             approved = {'review-' + state for state in HIDDEN_SCREENS}
         elif name == 'testManualBackupAcrossBackground':
             approved = {'review-resume-backup'}
+        elif name == PHOTOS_RECOVERY:
+            approved = {'review-' + state for state in PHOTOS_RECOVERY_SCREENS}
         elif name == PASSWORD_ROUTE:
             approved = {'review-' + state for state in PASSWORD_SCREENS}
         elif name == BACKUP_ROUTE:
@@ -663,6 +668,8 @@ class Review:
                     self.record_extra('file-password', result, PASSWORD_SCREENS)
                 if short == 'testManualBackupAcrossBackground':
                     self.record_extra('backup-resume', result, ['resume-backup'])
+                if short == PHOTOS_RECOVERY:
+                    self.record_extra('photos-recovery', result, PHOTOS_RECOVERY_SCREENS)
                 if short == BACKUP_ROUTE:
                     self.record_extra('backup-route', result, BACKUP_ROUTE_SCREENS)
                 if short in MULTI_BACKUPS:
@@ -1229,6 +1236,9 @@ def validate_candidate_phase(data, phase):
         group, states = ('filters', LIBRARY_FILTERS) if phase == 'setup' else ('journey-filters', FILTER_SCREENS)
         require(set(data['extraScreens'].get(group, {})) == {'review-' + s for s in states},
                 'Missing ' + phase + ' filter images')
+    if single and phase == 'setup':
+        require(set(data['extraScreens'].get('photos-recovery', {})) ==
+                {'review-' + s for s in PHOTOS_RECOVERY_SCREENS}, 'Missing Photos recovery images')
     if phase == 'multi':
         require(set(data.get('passed', [])) == MULTI_METHODS, 'Wrong focused multiple backup results')
         require(set(data.get('extraScreens', {})) == {group for group, _ in MULTI_BACKUPS.values()},

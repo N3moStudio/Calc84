@@ -729,7 +729,7 @@ final class Calc84UITests: XCTestCase {
         }
     }
 
-    private func openPhotosFromLibrary() {
+    func openPhotosFromLibrary() {
         tap("Add to Library")
         // Resolve the actual row, as tap() does. A system image can add a
         // second label and the sheet title need not be a navigation bar.
@@ -773,8 +773,8 @@ final class Calc84UITests: XCTestCase {
             }
             if imported.waitForExistence(timeout: 2) { break }
             if granted && equals.exists && equals.isHittable {
-                // Initial permission can deactivate the app before reading any media.
-                // Authenticate, then make a new explicit selection.
+                // Initial permission can deactivate the app before reading any
+                // media. Resume the saved selection after authentication.
                 granted = false
                 print("QA_PICKER_REAUTH")
                 // The system prompt can expose the keypad before the app
@@ -790,8 +790,14 @@ final class Calc84UITests: XCTestCase {
                               "The keypad did not reach a masked entry")
                 holdEquals()
                 waitForInteractive(app.buttons["Add to Library"])
-                openPhotosFromLibrary()
-                try selectSeededPhoto()
+                let retry = app.buttons["Retry 1 Unimported Items"].firstMatch
+                waitForInteractive(retry)
+                retry.tap()
+                let picker = XCUIApplication(bundleIdentifier: "com.apple.mobileslideshow.photospicker")
+                let tiles = picker.descendants(matching: .any).matching(identifier: "PXGGridLayout-Info")
+                if tiles.firstMatch.waitForExistence(timeout: 5) {
+                    try selectSeededPhoto()
+                }
             }
         }
         XCTAssertTrue(imported.exists, "Photo import must commit: \(app.debugDescription)\nSystem: \(springboard.debugDescription)")
