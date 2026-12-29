@@ -44,6 +44,9 @@ final class BackupInputModel: ObservableObject {
     var readyGroupID: UUID? {
         !working && !isChoosing && !fileSheetActive && !remaining.isEmpty ? backup?.id : nil
     }
+    var readySingleID: UUID? {
+        !working && !isChoosing && !fileSheetActive && remaining.isEmpty && !hasMissingParts ? backup?.id : nil
+    }
 
     // Dismissing a new picker can make an earlier group ready again.
     // Show its password sheet only if the user explicitly opens that group.
@@ -52,6 +55,31 @@ final class BackupInputModel: ObservableObject {
         guard readyGroupID != nil else { return false }
         request = nil // A late replacement must not switch the files under this sheet.
         autoPresentGroup = false
+        return true
+    }
+
+    /// Open one logical archive while the picker still owns every part.
+    /// Failed attempts keep the selection available for a corrected password.
+    func openForSetup(_ field: BackupFileKey, matching id: UUID,
+                      accept: @escaping @MainActor (OpenedSetupBackup) -> Bool) -> Bool {
+        guard readySingleID == id, let file = backup, let key = field.key(for: file) else { return false }
+        request = nil
+        error = nil; notice = nil; working = true
+        let ticket = generation
+        preparation = Task {
+            defer { if ticket == generation { working = false; preparation = nil } }
+            do {
+                try Task.checkCancellation()
+                try StoragePreflight.require(bytes: file.source.size())
+                let value = try await BackupOpening.openOne(file, password: key, destination: .setup)
+                guard case .setup(let opened) = value, opened.id == id, ticket == generation,
+                      !Task.isCancelled, backup?.id == id, accept(opened) else { return }
+                usePrepared([])
+            } catch {
+                guard ticket == generation, !Task.isCancelled, backup?.id == id else { return }
+                self.error = error.localizedDescription
+            }
+        }
         return true
     }
 
@@ -203,13 +231,10 @@ struct BackupInputSection: View {
     var queued = [SetupEntry]()
     private var estimatedBytes: Int64 {
         let files = input.selections
-        // Already staged. Check needs only the verification copy. A multi-
-        // backup setup releases its picked files before writing a destination.
+        // Check only needs a verification copy. Both setup routes release
+        // their picked files before writing the destination.
         let combined = files.reduce(Int64(0)) { $0 + ((try? $1.source.size()) ?? 0) }
         guard multiple else { return combined }
-        if files.count == 1, let file = files.first {
-            return (try? SetupEntry.additionalBytes(for: queued + [.queued(.init(backup: file, recovery: ""))])) ?? combined
-        }
         return combined + ((try? SetupEntry.additionalBytes(for: queued)) ?? 0)
     }
     private var chooseTitle: String {

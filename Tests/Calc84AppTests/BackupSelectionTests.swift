@@ -26,6 +26,113 @@ final class BackupSelectionTests: XCTestCase {
         XCTAssertFalse(input.working)
     }
 
+    func testSingleSetupVerifiesOnAddAndCanRetryCreationWithoutThePickerCopy() async throws {
+        let (file, parts) = try sample()
+        let input = BackupInputModel()
+        input.choose(.file)
+        input.pickedCopies([BackupSelection(file, owned: true)], for: try XCTUnwrap(input.request))
+        try await settle(input)
+        XCTAssertNil(input.readySingleID)
+        input.fileSheetClosed()
+        let id = try XCTUnwrap(input.readySingleID)
+        let bytes = try XCTUnwrap(input.backup?.source.size())
+        var field = BackupFileKey(id)
+        var entries = [SetupEntry]()
+        defer { withExtendedLifetime(entries) {} }
+        func add() -> Bool {
+            input.openForSetup(field, matching: id) { opened in
+                entries.append(.ready(opened))
+                return true
+            }
+        }
+        field.text = "incorrect disposable password"
+        XCTAssertTrue(add())
+        try await settle(input)
+        XCTAssertNotNil(input.error)
+        XCTAssertTrue(entries.isEmpty)
+        XCTAssertEqual(input.readySingleID, id)
+        XCTAssertTrue(fm.fileExists(atPath: file.path))
+
+        field.text = secret
+        XCTAssertTrue(add())
+        field = BackupFileKey(id)
+        XCTAssertTrue(input.working)
+        try await settle(input)
+        XCTAssertNil(input.error)
+        XCTAssertNil(input.backup)
+        XCTAssertEqual(entries.map(\.id), [id])
+        XCTAssertEqual(entries.map(\.name), [file.lastPathComponent])
+        XCTAssertEqual(try SetupEntry.additionalBytes(for: entries), bytes)
+        XCTAssertFalse(fm.fileExists(atPath: file.path))
+
+        // Another picker can reuse the name, return a different set or be cleared.
+        let replacement = Data("different file".utf8)
+        try replacement.write(to: file)
+        input.choose(.file)
+        input.pickedCopies(parts.urls.map { BackupSelection($0, owned: true) }, for: try XCTUnwrap(input.request))
+        input.fileSheetClosed()
+        try await settle(input)
+        XCTAssertNotNil(input.readySingleID)
+        input.clearSelection()
+        let engine = VaultEngine(root: root.appendingPathComponent("setup"))
+        do {
+            _ = try await engine.initializeFromSources(entries.map(\.source), recovery: secret)
+            XCTFail("Setup must require a new recovery key")
+        } catch VaultError.invalidRecovery {}
+        let newKey = VaultCode.generateRecovery()
+        _ = try await engine.initializeFromSources(entries.map(\.source), recovery: newKey)
+        await engine.lock()
+        let restored = try await engine.unlock(password: newKey)
+        XCTAssertEqual(restored.map(\.name), ["sample.bin"])
+        let item = try XCTUnwrap(restored.first)
+        let data = try await engine.contents(id: item.id)
+        XCTAssertEqual(data, original)
+        XCTAssertEqual(try Data(contentsOf: file), replacement)
+    }
+
+    func testSingleSetupBindsKeyToSelectionAndDiscardsCancelledOrStaleResults() async throws {
+        let (file, parts) = try sample()
+        let input = BackupInputModel()
+        input.usePrepared(try BackupSelection.groupedCopies(parts.urls.reversed().map { BackupSelection($0, owned: true) }))
+        let id = try XCTUnwrap(input.readySingleID)
+        var field = BackupFileKey(id)
+        field.text = secret
+        var old = BackupFileKey(UUID())
+        old.text = secret
+        let unexpected: @MainActor (OpenedSetupBackup) -> Bool = { _ in
+            XCTFail("Unexpected setup callback")
+            return true
+        }
+        XCTAssertFalse(input.openForSetup(old, matching: id, accept: unexpected))
+        XCTAssertFalse(input.openForSetup(field, matching: UUID(), accept: unexpected))
+        XCTAssertTrue(input.openForSetup(field, matching: id, accept: unexpected))
+        XCTAssertFalse(input.openForSetup(field, matching: id, accept: unexpected))
+        input.cancelPreparation()
+        try await settle(input)
+        XCTAssertEqual(input.readySingleID, id)
+        XCTAssertNil(input.error)
+
+        // The setup session can disappear while the stage is being authenticated.
+        var rejected: UUID?
+        XCTAssertTrue(input.openForSetup(field, matching: id) { opened in
+            rejected = opened.id
+            return false
+        })
+        try await settle(input)
+        XCTAssertEqual(rejected, id)
+        XCTAssertEqual(input.readySingleID, id)
+        XCTAssertTrue(input.openForSetup(field, matching: id, accept: unexpected))
+        input.invalidate()
+        input.prepare(file)
+        try await settle(input)
+        let next = try XCTUnwrap(input.readySingleID)
+        XCTAssertNotEqual(next, id)
+        XCTAssertFalse(input.openForSetup(field, matching: next, accept: unexpected))
+        XCTAssertTrue(parts.urls.allSatisfy { !fm.fileExists(atPath: $0.path) })
+        XCTAssertNil(input.error)
+        try BackupFileProbe.validate(file)
+    }
+
     func testMixedSelectionKeepsExactlyOneLeasePerMemberUntilItsLastReaderFinishes() throws {
         let (file, parts) = try sample()
         let urls = try parts.urls.enumerated().map { index, url in

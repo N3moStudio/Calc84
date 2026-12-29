@@ -148,7 +148,10 @@ final class BackupOpening: ObservableObject {
         }
     }
 
-    private func openOne(_ file: BackupSelection, password: String) async throws -> Ready {
+    /// Single-file setup and the multiple-password sheet use the same verified
+    /// stage. Only the encrypted stage needs to survive another Files picker.
+    static func openOne(_ file: BackupSelection, password: String, destination: Destination) async throws -> Ready {
+        try Task.checkCancellation()
         let directory = TemporaryFiles.directory.appendingPathComponent("review-" + UUID().uuidString, isDirectory: true)
         let engine = VaultEngine(root: directory)
         do {
@@ -202,7 +205,7 @@ final class BackupOpening: ObservableObject {
                         guard !used.contains(where: { $0.utf8.elementsEqual(entry.text.utf8) }) else { continue }
                         used.append(entry.text)
                         do {
-                            let value = try await openOne(file, password: entry.text)
+                            let value = try await Self.openOne(file, password: entry.text, destination: destination)
                             guard generation == ticket, !Task.isCancelled else { return }
                             ready[file.id] = value
                             break

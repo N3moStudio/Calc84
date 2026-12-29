@@ -26,6 +26,7 @@ struct PrivateSpaceView: View {
 
 private struct AccessView: View {
     @EnvironmentObject private var vault: VaultModel
+    @Environment(\.scenePhase) private var phase
     let close: () -> Void
     @State private var setup = SetupSession()
     @State private var password = ""
@@ -45,7 +46,7 @@ private struct AccessView: View {
     }
     private var remainingRequirement: String? {
         if vault.busy { return nil }
-        if backupInput.working { return "Wait for the selected backup to finish copying." }
+        if backupInput.working { return "Wait for the selected backup to finish preparing." }
         if creating, let issue = setup.recoveryConfirmationIssue { return issue }
         if !creating && password.isEmpty { return "Enter your current recovery key or original password." }
         if let issue = SetupSession.calculatorCodeIssue(code, confirmation: confirmation) { return issue }
@@ -69,6 +70,30 @@ private struct AccessView: View {
         focusedField = nil
         sourceKey = BackupFileKey()
         backupInput.clearSelection()
+    }
+    // An old keyboard callback must never edit the next file's password.
+    private func sourcePassword(for id: UUID) -> Binding<String> {
+        Binding(get: {
+            guard backupInput.backup?.id == id else { return "" }
+            return sourceKey.key(for: backupInput.backup) ?? ""
+        }, set: { value in
+            guard phase == .active, backupInput.readySingleID == id else { return }
+            sourceKey.text = value
+        })
+    }
+    private func addBackupToSetup(_ id: UUID) {
+        guard phase == .active, creating, restoring, !vault.busy, backups.count < 32 else { return }
+        let ticket = vault.generation
+        let started = backupInput.openForSetup(sourceKey, matching: id) { opened in
+            guard phase == .active, ticket == vault.generation, creating, restoring,
+                  !vault.busy, backups.count < 32 else { return false }
+            backups.append(.ready(opened))
+            return true
+        }
+        if started {
+            focusedField = nil
+            sourceKey = BackupFileKey(id)
+        }
     }
     var body: some View {
         ThemedForm {
@@ -114,20 +139,18 @@ private struct AccessView: View {
                     } footer: {
                         Text("Use the passwords for your old backups. Your new recovery key protects the new library.")
                     }.disabled(vault.busy || backupInput.working || backupInput.isChoosing)
-                } else if let backup = backupInput.backup {
+                } else if let id = backupInput.backup?.id {
                     Section {
-                        SecureField("Source recovery key or file password", text: $sourceKey.text)
+                        SecureField("Source recovery key or file password", text: sourcePassword(for: id))
                             .focused($focusedField, equals: .sourceRecovery)
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        Button("Add Backup to Setup") {
-                            guard let selected = backupInput.backup, let key = sourceKey.key(for: selected) else { return }
-                            backups.append(.queued(.init(backup: selected, recovery: key)))
-                            clearSelectedBackup()
-                        }.disabled(sourceKey.key(for: backup) == nil || vault.busy || backups.count >= 32)
+                            .id(id)
+                        Button("Add Backup to Setup") { addBackupToSetup(id) }
+                            .disabled(sourceKey.key(for: backupInput.backup) == nil || backups.count >= 32)
                         Button("Clear Selection", action: clearSelectedBackup)
                     } header: { Text("Open this backup") } footer: {
                         Text("Use the recovery key or password for this file. Your new recovery key protects the new library.")
-                    }.disabled(vault.busy || backupInput.working || backupInput.isChoosing)
+                    }.disabled(vault.busy || backupInput.readySingleID != id)
                 }
                 if !backups.isEmpty {
                     Section("Backups to Add") {
@@ -165,6 +188,7 @@ private struct AccessView: View {
             }
             Section {
                 Button {
+                    guard canContinue else { return }
                     focusedField = nil
                     vault.open(password: creating ? setup.recovery : password, code: code, creating: creating,
                                backups: creating && restoring ? backups : [])
@@ -173,7 +197,8 @@ private struct AccessView: View {
                         Text(creating ? (restoring ? "Create Library from Backups" : "Create Library") : "Recover Access")
                         Spacer()
                         if vault.busy { ProgressView() } else { Image(systemName: "arrow.right") }
-                    }.frame(minHeight: 44)
+                    }.frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
                 }.disabled(!canContinue)
                 if let issue = remainingRequirement {
                     Text(issue).font(.footnote).foregroundStyle(Calc84Palette.color(.muted))
