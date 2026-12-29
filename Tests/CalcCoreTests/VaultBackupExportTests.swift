@@ -76,12 +76,20 @@ final class VaultBackupExportTests: XCTestCase {
     }
 
     func testRecoveryKeyExportRejectsSameLengthSnapshotChangeAfterAuthentication() throws {
+        try checkChangedSnapshot(filePassword: nil)
+    }
+
+    func testCustomPasswordExportRejectsSameLengthSnapshotChangeAfterAuthentication() throws {
+        try checkChangedSnapshot(filePassword: UUID().uuidString)
+    }
+
+    private func checkChangedSnapshot(filePassword: String?) throws {
         let repository = try source(), item = try XCTUnwrap(repository.items.first)
         let original = try repository.contents(of: item.id)
         let destination = root.appendingPathComponent("changed.calc84backup")
         let directory = destination.deletingLastPathComponent()
         let resourceName = item.id.uuidString
-        let authority = try repository.backupExport()
+        let authority = try repository.backupExport(password: filePassword)
         XCTAssertThrowsError(try authority.write(to: destination) { value in
             guard value.stage == .preparingArchive, value.completed == 0 else { return }
             do {
@@ -99,13 +107,22 @@ final class VaultBackupExportTests: XCTestCase {
     }
 
     func testRecoveryKeyExportRestoresManifestAndExactBytesAcrossChunkSizes() throws {
+        try checkChunkSizes(filePassword: nil)
+    }
+
+    func testCustomPasswordExportRestoresManifestAndExactBytesAcrossChunkSizes() throws {
+        try checkChunkSizes(filePassword: UUID().uuidString)
+    }
+
+    private func checkChunkSizes(filePassword: String?) throws {
         let repository = try source()
         _ = try repository.add(data: Data(), name: "empty.bin", contentType: "public.data")
         _ = try repository.add(data: Data(repeating: 53, count: 17), name: "short.bin", contentType: "public.data")
+        _ = try repository.add(data: Data(repeating: 29, count: VaultLimits.chunkBytes), name: "exact.bin", contentType: "public.data")
         let destination = root.appendingPathComponent("several.calc84backup")
-        try repository.backupExport().write(to: destination)
+        try repository.backupExport(password: filePassword).write(to: destination)
         let restored = VaultRepository(root: root.appendingPathComponent("restored"))
-        try restored.restore(from: destination, password: password)
+        try restored.restore(from: destination, password: filePassword ?? password)
         XCTAssertEqual(restored.items, repository.items)
         for item in repository.items {
             XCTAssertEqual(try restored.contents(of: item.id), try repository.contents(of: item.id))

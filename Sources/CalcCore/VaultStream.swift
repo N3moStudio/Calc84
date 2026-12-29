@@ -83,14 +83,20 @@ enum VaultStream {
     /// key with fresh nonces. No plaintext file or whole-video allocation is needed.
     static func reencrypt(_ source: URL, to destination: URL, size: Int,
                           sourceKey: SymmetricKey, sourceContext: String,
-                          key: SymmetricKey, context: String) throws {
+                          key: SymmetricKey, context: String, didWrite: (Data) -> Void = { _ in }) throws {
         let output = try newFile(destination)
         var complete = false
         defer { try? output.close(); if !complete { try? FileManager.default.removeItem(at: destination) } }
-        try output.write(contentsOf: Data("C84F0002".utf8)); try number(UInt64(size), to: output)
+        // Exporters can fingerprint the exact ciphertext we emit, including
+        // framing. No source bytes or plaintext are passed to this observer.
+        let header = Data("C84F0002".utf8)
+        try output.write(contentsOf: header)
+        didWrite(header)
+        try number(UInt64(size), to: output, didWrite: didWrite)
         var index = 0
         try process(source, size: size, key: sourceKey, context: sourceContext) { chunk in
-            try block(VaultCrypto.seal(chunk, key: key, context: "\(context)/chunk/\(index)/\(size)"), to: output)
+            let sealed = try VaultCrypto.seal(chunk, key: key, context: "\(context)/chunk/\(index)/\(size)")
+            try block(sealed, to: output, didWrite: didWrite)
             index += 1
         }
         try output.synchronize(); complete = true
@@ -112,12 +118,18 @@ enum VaultStream {
         }
         guard (try input.read(upToCount: 1) ?? Data()).isEmpty else { throw VaultError.invalidBackup }
     }
-    static func number(_ value: UInt64, to handle: FileHandle) throws {
+    static func number(_ value: UInt64, to handle: FileHandle, didWrite: (Data) -> Void = { _ in }) throws {
         var big = value.bigEndian
-        try withUnsafeBytes(of: &big) { try handle.write(contentsOf: Data($0)) }
+        let bytes = withUnsafeBytes(of: &big) { Data($0) }
+        try handle.write(contentsOf: bytes)
+        didWrite(bytes)
     }
     static func number(from handle: FileHandle) throws -> UInt64 { try exact(8, from: handle).reduce(UInt64(0)) { ($0 << 8) | UInt64($1) } }
-    static func block(_ data: Data, to handle: FileHandle) throws { try number(UInt64(data.count), to: handle); try handle.write(contentsOf: data) }
+    static func block(_ data: Data, to handle: FileHandle, didWrite: (Data) -> Void = { _ in }) throws {
+        try number(UInt64(data.count), to: handle, didWrite: didWrite)
+        try handle.write(contentsOf: data)
+        didWrite(data)
+    }
     static func block(from handle: FileHandle, limit: Int) throws -> Data {
         let size = try number(from: handle)
         guard size <= UInt64(limit) else { throw VaultError.invalidBackup }

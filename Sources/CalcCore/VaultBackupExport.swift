@@ -64,18 +64,29 @@ public struct VaultBackupExport: Sendable {
             try Task.checkCancellation()
             guard let source = resources[item.id] else { throw VaultError.invalidBackup }
             let target = stage.appendingPathComponent(item.id.uuidString)
-            if passwordWrapper != nil {
-                try reencrypt(item, source: source, to: target, fileHeader: archive.header, fileKey: archive.key)
-                copied += Int64(try target.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
-                progress(.init(stage: .copyingSnapshot, completed: copied, total: total))
-            } else {
-                let record = try Self.copyCiphertext(source, id: item.id, to: target) { count in
-                    progress(.init(stage: .copyingSnapshot, completed: copied + count, total: total))
+            var hash = SHA256()
+            var length = 0
+            var lastReport = ProcessInfo.processInfo.systemUptime
+            func record(_ bytes: Data) {
+                hash.update(data: bytes)
+                length += bytes.count
+                let now = ProcessInfo.processInfo.systemUptime
+                if now - lastReport >= 0.1 {
+                    progress(.init(stage: .copyingSnapshot, completed: copied + Int64(length), total: total))
+                    lastReport = now
                 }
-                copied += Int64(record.bytes)
-                guard copied <= Int64(VaultLimits.backupBytes) else { throw VaultError.limit }
-                records.append(record)
             }
+            if passwordWrapper != nil {
+                try reencrypt(item, source: source, to: target, fileHeader: archive.header, fileKey: archive.key,
+                              didWrite: record)
+            } else {
+                try Self.copyCiphertext(source, to: target, didWrite: record)
+            }
+            copied += Int64(length)
+            guard copied <= Int64(VaultLimits.backupBytes) else { throw VaultError.limit }
+            records.append(.init(id: item.id, bytes: length,
+                                 sha256: hash.finalize().map { String(format: "%02x", $0) }.joined()))
+            progress(.init(stage: .copyingSnapshot, completed: copied, total: total))
             snapshot[item.id] = target
         }
         for (offset, item) in items.enumerated() {
@@ -84,73 +95,64 @@ public struct VaultBackupExport: Sendable {
             progress(.init(stage: .checkingItems, completed: Int64(offset + 1), total: Int64(items.count)))
         }
         let headerBytes = try JSONEncoder().encode(archive.header)
-        let prepared: Calc84BackupArchive.Prepared
-        if passwordWrapper != nil {
-            prepared = try Calc84BackupArchive.prepare(header: headerBytes, index: archive.index,
-                resources: snapshot, orderedIDs: items.map(\.id), key: archive.key, progress: progress)
-        } else {
-            // Reuse the copy-time digests only after authenticating every staged
-            // resource. The archive writer independently hashes each one again.
+        // Record bytes as emitted for both password and recovery-key backups.
+        // Never derive the expected digest from a file after authentication.
+        // The archive writer verifies every resource against its original record.
+        try Task.checkCancellation()
+        let count = Int64(records.count)
+        progress(.init(stage: .preparingArchive, completed: 0, total: count))
+        for (offset, record) in records.enumerated() {
             try Task.checkCancellation()
-            let count = Int64(records.count)
-            progress(.init(stage: .preparingArchive, completed: 0, total: count))
-            for (offset, record) in records.enumerated() {
-                try Task.checkCancellation()
-                guard let url = snapshot[record.id] else { throw VaultError.missing }
-                let file = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-                guard file.isRegularFile == true, file.isSymbolicLink != true,
-                      file.fileSize == record.bytes else { throw VaultError.invalidBackup }
-                progress(.init(stage: .preparingArchive, completed: Int64(offset + 1), total: count))
-            }
-            prepared = try Calc84BackupArchive.prepare(header: headerBytes, index: archive.index,
-                records: records, key: archive.key)
+            guard let url = snapshot[record.id] else { throw VaultError.missing }
+            let file = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+            guard file.isRegularFile == true, file.isSymbolicLink != true,
+                  file.fileSize == record.bytes else { throw VaultError.invalidBackup }
+            progress(.init(stage: .preparingArchive, completed: Int64(offset + 1), total: count))
         }
+        let prepared = try Calc84BackupArchive.prepare(header: headerBytes, index: archive.index,
+            records: records, key: archive.key)
         try Calc84BackupArchive.write(prepared, sources: snapshot, to: destination, progress: progress)
     }
 
     private func reencrypt(_ item: VaultItem, source: URL, to destination: URL,
-                           fileHeader: VaultHeader, fileKey: SymmetricKey) throws {
+                           fileHeader: VaultHeader, fileKey: SymmetricKey, didWrite: (Data) -> Void) throws {
         let oldContext = VaultRepository.context(header, item.id.uuidString)
         let newContext = VaultRepository.context(fileHeader, item.id.uuidString)
         if item.storageVersion == 2 {
             try VaultStream.reencrypt(source, to: destination, size: item.byteCount, sourceKey: key,
-                                      sourceContext: oldContext, key: fileKey, context: newContext)
+                                      sourceContext: oldContext, key: fileKey, context: newContext, didWrite: didWrite)
         } else {
             // Legacy single-record resources stay in their original bounded format.
             let sealed = try VaultRepository.read(source, limit: VaultLimits.memoryBytes + 28)
             let data = try VaultCrypto.open(sealed, key: key, context: oldContext)
             guard data.count == item.byteCount else { throw VaultError.invalidBackup }
             try Task.checkCancellation()
-            try VaultRepository.write(VaultCrypto.seal(data, key: fileKey, context: newContext), to: destination)
+            let encoded = try VaultCrypto.seal(data, key: fileKey, context: newContext)
+            try VaultRepository.write(encoded, to: destination)
+            didWrite(encoded)
         }
     }
 
-    private static func copyCiphertext(_ source: URL, id: UUID, to destination: URL,
-                                       progress: (Int64) -> Void) throws -> Calc84BackupArchive.Record {
+    private static func copyCiphertext(_ source: URL, to destination: URL, didWrite: (Data) -> Void) throws {
         let input = try FileHandle(forReadingFrom: source)
         defer { try? input.close() }
         let output = try Calc84BackupArchive.createExclusive(destination)
         defer { try? output.close() }
-        let limit = Int64(min(VaultLimits.backupBytes, VaultStream.encryptedSize(VaultLimits.fileBytes)))
-        var copied: Int64 = 0
-        var hash = SHA256()
+        let limit = min(VaultLimits.backupBytes, VaultStream.encryptedSize(VaultLimits.fileBytes))
+        var copied = 0
         var ended = false
-        var lastReport = ProcessInfo.processInfo.systemUptime
         while !ended {
             try Task.checkCancellation()
             try VaultStream.withChunkPool {
                 guard let chunk = try input.read(upToCount: VaultLimits.chunkBytes), !chunk.isEmpty else { ended = true; return }
-                copied += Int64(chunk.count)
+                copied += chunk.count
                 guard copied <= limit else { throw VaultError.limit }
-                hash.update(data: chunk)
                 try output.write(contentsOf: chunk)
+                didWrite(chunk)
             }
-            let now = ProcessInfo.processInfo.systemUptime
-            if ended || now - lastReport >= 0.1 { progress(copied); lastReport = now }
         }
         try Task.checkCancellation()
         guard copied >= 28 else { throw VaultError.limit }
         try output.synchronize()
-        return .init(id: id, bytes: Int(copied), sha256: hash.finalize().map { String(format: "%02x", $0) }.joined())
     }
 }
