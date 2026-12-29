@@ -26,7 +26,10 @@ final class BackupOpening: ObservableObject {
         var quantity: String { parts == 1 ? "1 file" : "\(parts) parts" }
     }
 
-    let files: [File]
+    private let originals: [File]
+    @Published private var skipped = Set<UUID>()
+    var files: [File] { originals.filter { !skipped.contains($0.id) } }
+    var skippedFiles: [File] { originals.filter { skipped.contains($0.id) } }
     let destination: Destination
     @Published var passwords = [Password()]
     @Published private(set) var retryPassword = ""
@@ -50,17 +53,18 @@ final class BackupOpening: ObservableObject {
             return name.isEmpty ? selection.displayName : name
         }
         var seen = [String: Int]()
-        files = zip(names, selections).map { name, selection in
+        originals = zip(names, selections).map { name, selection in
             seen[name, default: 0] += 1
             let label = names.filter { $0 == name }.count > 1 ? "\(name) \(seen[name] ?? 1)" : name
             return File(id: selection.id, name: label, parts: selection.source.urls.count)
         }
     }
 
-    var complete: Bool { !closed && !working && !files.isEmpty && ready.count == files.count }
+    var complete: Bool { !closed && !working && !ready.isEmpty && ready.count == files.count }
     var canAdd: Bool { !closed && !attempted && passwords.count < files.count }
     var canOpen: Bool {
-        guard !closed, !working, (2...32).contains(files.count), !waiting.isEmpty else { return false }
+        guard !closed, !working, !waiting.isEmpty, (2...32).contains(originals.count),
+              Set(originals.map(\.id)).count == originals.count else { return false }
         return attempted ? !retryPassword.isEmpty : passwords.contains { !$0.text.isEmpty }
     }
 
@@ -70,6 +74,18 @@ final class BackupOpening: ObservableObject {
     func updateRetry(_ text: String, id: UUID) {
         guard retryID == id else { return }
         retryPassword = text
+    }
+
+    // A waiting selection is one whole archive, even when Files supplied many parts.
+    // Keep verified stages and their picker order. Never advance without confirmation.
+    func skip(_ id: UUID, retry: UUID) {
+        guard retryID == retry, files.count > 1, ready[id] == nil,
+              let index = waiting.firstIndex(where: { $0.id == id }) else { return }
+        generation = UUID()
+        retryPassword = ""
+        waiting.remove(at: index)
+        errors[id] = nil
+        skipped.insert(id)
     }
 
     func add() {
@@ -201,9 +217,11 @@ final class BackupOpening: ObservableObject {
         }
     }
 
-    func finish() -> [Ready] {
-        guard complete else { return [] }
+    func finish(matching selection: [BackupSelection]) -> [Ready] {
+        // A replacement picker result of the same size must never receive old stages.
+        guard complete, selection.map(\.id) == originals.map(\.id) else { return [] }
         let ordered = files.compactMap { ready[$0.id] }
+        guard ordered.count + skipped.count == selection.count else { return [] }
         close()
         return ordered
     }
@@ -212,7 +230,7 @@ final class BackupOpening: ObservableObject {
         closed = true; generation = UUID()
         operation?.cancel(); operation = nil; checking = nil
         passwords = []; retryPassword = ""; waiting = []
-        working = false; ready = [:]; errors = [:]; notice = nil
+        working = false; ready = [:]; errors = [:]; skipped = []; notice = nil
     }
 }
 #endif

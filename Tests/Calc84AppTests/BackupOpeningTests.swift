@@ -29,13 +29,13 @@ final class BackupOpeningTests: XCTestCase {
         return archive
     }
 
-    private func openAndWait(_ model: BackupOpening) async throws {
+    private func openAndWait(_ model: BackupOpening, matching files: [BackupSelection]) async throws {
         XCTAssertTrue(model.canOpen)
         model.open()
         XCTAssertTrue(model.working && model.attempted)
         XCTAssertFalse(model.canOpen || model.canAdd || model.complete)
         XCTAssertTrue(model.passwords.isEmpty && model.retryPassword.isEmpty)
-        XCTAssertTrue(model.finish().isEmpty)
+        XCTAssertTrue(model.finish(matching: files).isEmpty)
         for _ in 0..<1_200 where model.working { try await Task.sleep(for: .milliseconds(25)) }
         XCTAssertFalse(model.working)
         XCTAssertNil(model.checking)
@@ -92,6 +92,9 @@ final class BackupOpeningTests: XCTestCase {
         model.assign([a.id], to: nil)
         XCTAssertEqual(model.passwords.map(\.first), [[b.id], []])
         XCTAssertFalse(model.canOpen)
+        let repeated = BackupOpening([a, a], destination: .setup)
+        repeated.paste([schoolPassword])
+        XCTAssertFalse(repeated.canOpen)
         for count in [1, 33] {
             let invalid = BackupOpening((0..<count).map { BackupSelection(path("item-\($0)")) }, destination: .library)
             invalid.paste([schoolPassword])
@@ -114,14 +117,14 @@ final class BackupOpeningTests: XCTestCase {
         // An incorrect priority is a hint. The second supplied key can still open Family.
         let first = try XCTUnwrap(model.passwords.first).id
         model.setPriority(Set(files.map(\.id)), for: first)
-        try await openAndWait(model)
+        try await openAndWait(model, matching: files)
         XCTAssertTrue(model.complete)
-        var entries = try model.finish().map { ready -> SetupEntry in
+        var entries = try model.finish(matching: files).map { ready -> SetupEntry in
             guard case .setup(let item) = ready else { throw VaultError.invalidBackup }
             return .ready(item)
         }
         XCTAssertEqual(entries.map(\.id), files.map(\.id))
-        XCTAssertTrue(model.finish().isEmpty && model.ready.isEmpty)
+        XCTAssertTrue(model.finish(matching: files).isEmpty && model.ready.isEmpty)
         entries.append(.queued(.init(backup: BackupSelection(queued), recovery: familyKey)))
         // Ready stages own all the data needed to finish setup.
         for file in parts.urls + [school] { try FileManager.default.removeItem(at: file) }
@@ -139,11 +142,12 @@ final class BackupOpeningTests: XCTestCase {
     func testLibraryRetryRetainsOnlyVerifiedSourceAndReturnsOriginalPickerOrder() async throws {
         let family = BackupSelection(try fixture("Family", key: familyKey))
         let school = BackupSelection(try fixture("School", key: VaultCode.generateRecovery(), password: schoolPassword))
-        let model = BackupOpening([school, family], destination: .library)
+        let files = [school, family]
+        let model = BackupOpening(files, destination: .library)
         model.paste([familyKey, "Unused sample password"])
-        try await openAndWait(model)
+        try await openAndWait(model, matching: files)
         XCTAssertFalse(model.complete)
-        XCTAssertTrue(model.finish().isEmpty && model.errors.isEmpty)
+        XCTAssertTrue(model.finish(matching: files).isEmpty && model.errors.isEmpty)
         guard case .library(let retained) = model.ready[family.id] else { return XCTFail("Missing verified file") }
         XCTAssertNil(model.ready[school.id])
         model.add()
@@ -155,34 +159,143 @@ final class BackupOpeningTests: XCTestCase {
         try FileManager.default.moveItem(at: school.url, to: pending)
         let firstRetry = try XCTUnwrap(model.retryID)
         model.updateRetry(schoolPassword, id: firstRetry)
-        try await openAndWait(model)
+        try await openAndWait(model, matching: files)
         XCTAssertEqual(Set(model.errors.keys), [school.id])
         XCTAssertFalse(model.complete)
-        XCTAssertTrue(model.finish().isEmpty)
+        XCTAssertTrue(model.finish(matching: files).isEmpty)
         try FileManager.default.moveItem(at: pending, to: school.url)
         model.updateRetry("late keyboard callback", id: firstRetry)
         XCTAssertTrue(model.retryPassword.isEmpty)
         model.updateRetry(schoolPassword, id: try XCTUnwrap(model.retryID))
-        try await openAndWait(model)
+        try await openAndWait(model, matching: files)
         XCTAssertTrue(model.complete && model.errors.isEmpty)
-        let verified = try model.finish().map { ready -> VerifiedBackup in
+        let verified = try model.finish(matching: files).map { ready -> VerifiedBackup in
             guard case .library(let item) = ready else { throw VaultError.invalidBackup }
             return item
         }
         XCTAssertEqual(verified.map(\.name), [school.displayName, family.displayName])
         XCTAssertTrue(verified.last === retained)
-        XCTAssertTrue(model.ready.isEmpty && model.finish().isEmpty)
+        XCTAssertTrue(model.ready.isEmpty && model.finish(matching: files).isEmpty)
         XCTAssertFalse(model.canOpen || model.canAdd)
+    }
+
+    func testSkipMiddleFileKeepsBothReadyStagesAndRequiresOriginalPickerIdentity() async throws {
+        let family = BackupSelection(try fixture("Family", key: familyKey))
+        let school = BackupSelection(try fixture("School", key: VaultCode.generateRecovery(), password: schoolPassword))
+        let travel = BackupSelection(try fixture("Travel", key: familyKey))
+        let files = [family, school, travel]
+        let model = BackupOpening(files, destination: .library)
+        model.paste([familyKey])
+        try await openAndWait(model, matching: files)
+        guard case .library(let first) = model.ready[family.id],
+              case .library(let last) = model.ready[travel.id] else { return XCTFail("Expected both stages") }
+        let retry = try XCTUnwrap(model.retryID)
+        model.updateRetry("stale entry", id: retry)
+        model.skip(family.id, retry: retry)
+        model.skip(UUID(), retry: retry)
+        XCTAssertTrue(model.skippedFiles.isEmpty)
+        model.skip(school.id, retry: retry)
+        XCTAssertTrue(model.complete && model.retryPassword.isEmpty)
+        XCTAssertNil(model.retryID)
+        XCTAssertEqual(model.files.map(\.name), ["Family", "Travel"])
+        XCTAssertEqual(model.skippedFiles.map(\.name), ["School"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: school.url.path))
+        model.updateRetry(schoolPassword, id: retry)
+        XCTAssertFalse(model.canOpen)
+        XCTAssertTrue(model.finish(matching: [family, travel]).isEmpty)
+        XCTAssertTrue(model.finish(matching: [family, BackupSelection(school.url), travel]).isEmpty)
+        XCTAssertTrue(model.finish(matching: [travel, school, family]).isEmpty)
+        let stages = model.finish(matching: files).compactMap { value -> VerifiedBackup? in
+            if case .library(let stage) = value { return stage }
+            return nil
+        }
+        XCTAssertEqual(stages.count, 2)
+        XCTAssertTrue(stages.first === first && stages.last === last)
+        XCTAssertTrue(model.finish(matching: files).isEmpty)
+        let destination = VaultEngine(root: path("library"))
+        let key = VaultCode.generateRecovery()
+        _ = try await destination.create(password: key)
+        let batch = BackupBatch()
+        defer { batch.clear() }
+        try await batch.append(contentsOf: stages, to: destination)
+        XCTAssertEqual(batch.selected.count, 2)
+        // Leaving the review before Import must not write either original.
+        await destination.lock()
+        let beforeImport = try await destination.unlock(password: key)
+        XCTAssertTrue(beforeImport.isEmpty)
+    }
+
+    func testSkipWholeSplitBackupDuringSetupThenRetryLastFile() async throws {
+        let school = try fixture("School", key: VaultCode.generateRecovery(), password: schoolPassword)
+        let family = try fixture("Family", key: familyKey)
+        let parts = try BackupPartSet.split(school, into: root, partBytes: 8191)
+        let pieces = (parts.urls.reversed() + [family]).map { BackupSelection($0) }
+        let files = try BackupSelection.groupedCopies(pieces)
+        let model = BackupOpening(files, destination: .setup)
+        model.paste(["Unused sample password"])
+        try await openAndWait(model, matching: files)
+        XCTAssertTrue(model.ready.isEmpty)
+        let retry = try XCTUnwrap(model.retryID)
+        model.skip(pieces[0].id, retry: retry)
+        XCTAssertTrue(model.skippedFiles.isEmpty)
+        model.skip(files[0].id, retry: retry)
+        XCTAssertEqual(model.skippedFiles.map(\.parts), [parts.urls.count])
+        XCTAssertTrue(parts.urls.allSatisfy { FileManager.default.fileExists(atPath: $0.path) })
+        let last = try XCTUnwrap(model.retryID)
+        XCTAssertNotEqual(retry, last)
+        model.skip(files[1].id, retry: last)
+        XCTAssertEqual(model.files.map(\.id), [files[1].id])
+        XCTAssertFalse(model.complete)
+        XCTAssertTrue(model.finish(matching: files).isEmpty)
+        model.updateRetry(familyKey, id: last)
+        try await openAndWait(model, matching: files)
+        let opened = model.finish(matching: files)
+        XCTAssertEqual(opened.count, 1)
+        guard case .setup(let stage) = opened.first else { return XCTFail("Expected Family only") }
+        XCTAssertEqual(stage.id, files[1].id)
+        defer { withExtendedLifetime(stage) {} }
+        let engine = VaultEngine(root: path("created"))
+        let restored = try await engine.initializeFromSources([.staged(stage.stage)], recovery: VaultCode.generateRecovery())
+        XCTAssertEqual(restored.map(\.name), ["Family.bin"])
+        XCTAssertTrue(restored.first?.isDeletionProtected == true)
+    }
+
+    func testSkipPermanentErrorInvalidatesOldRetryAndChecksOnlyPendingFile() async throws {
+        let empty = BackupSelection(try fixture("Empty", key: familyKey, empty: true))
+        let family = BackupSelection(try fixture("Family", key: familyKey))
+        let school = BackupSelection(try fixture("School", key: VaultCode.generateRecovery(), password: schoolPassword))
+        let files = [empty, family, school]
+        let model = BackupOpening(files, destination: .library)
+        model.paste([familyKey])
+        try await openAndWait(model, matching: files)
+        XCTAssertEqual(Set(model.errors.keys), [empty.id])
+        let stale = try XCTUnwrap(model.retryID)
+        model.updateRetry("stale entry", id: stale)
+        model.skip(empty.id, retry: stale)
+        model.skip(school.id, retry: stale)
+        model.updateRetry("late edit", id: stale)
+        XCTAssertTrue(model.errors.isEmpty && model.retryPassword.isEmpty)
+        XCTAssertEqual(model.files.map(\.id), [family.id, school.id])
+        XCTAssertFalse(model.complete || model.canOpen)
+        // An attempted reread of either the skipped file or the ready file would fail.
+        try FileManager.default.removeItem(at: family.url)
+        try FileManager.default.removeItem(at: empty.url)
+        model.updateRetry(schoolPassword, id: try XCTUnwrap(model.retryID))
+        try await openAndWait(model, matching: files)
+        XCTAssertTrue(model.complete && model.errors.isEmpty)
+        XCTAssertEqual(model.finish(matching: files).count, 2)
+        XCTAssertTrue(model.skippedFiles.isEmpty)
     }
 
     func testSharedKeyAndDuplicateSnapshotsReachOneReviewBeforeAnyWrite() async throws {
         let original = try fixture("Family", key: familyKey)
         let copy = path("copy.calc84backup")
         try FileManager.default.copyItem(at: original, to: copy)
-        let model = BackupOpening([BackupSelection(original), BackupSelection(copy)], destination: .library)
+        let files = [BackupSelection(original), BackupSelection(copy)]
+        let model = BackupOpening(files, destination: .library)
         model.paste([familyKey])
-        try await openAndWait(model)
-        let verified = model.finish().compactMap { ready -> VerifiedBackup? in
+        try await openAndWait(model, matching: files)
+        let verified = model.finish(matching: files).compactMap { ready -> VerifiedBackup? in
             if case .library(let item) = ready { return item }
             return nil
         }
@@ -224,7 +337,7 @@ final class BackupOpeningTests: XCTestCase {
         // Let a second real operation finish before checking for stale callbacks.
         let current = BackupOpening(files, destination: .library)
         current.paste([familyKey])
-        try await openAndWait(current)
+        try await openAndWait(current, matching: files)
         XCTAssertEqual(Set(current.ready.keys), [files[0].id])
         XCTAssertEqual(Set(current.errors.keys), [files[1].id])
         XCTAssertFalse(current.complete)
@@ -244,7 +357,7 @@ final class BackupOpeningTests: XCTestCase {
             model.paste([familyKey])
             model.open()
             XCTAssertTrue(model.passwords.isEmpty && model.retryPassword.isEmpty)
-            XCTAssertTrue(model.ready.isEmpty && model.errors.isEmpty && model.finish().isEmpty)
+            XCTAssertTrue(model.ready.isEmpty && model.errors.isEmpty && model.finish(matching: files).isEmpty)
             XCTAssertFalse(model.working || model.complete || model.canOpen || model.canAdd)
             XCTAssertNil(model.checking)
         }

@@ -185,6 +185,27 @@ extension Calc84UITests {
         tap("Add to Library"); tap("Import from Files"); tap("Choose Files")
         selectBackupSamples()
         checkPairForm()
+        // Skip is local to this review. It must neither import nor change the
+        // Files selection when we close the sheet without confirming.
+        enterBackupKey(familyKey, in: "backup.password.1")
+        let open = app.buttons["backup.openAll"]
+        waitForInteractive(open)
+        open.tap()
+        let skip = app.buttons["backup.skipFile"]
+        XCTAssertTrue(skip.waitForExistence(timeout: 60))
+        XCTAssertEqual(skip.label, "Skip School")
+        waitForInteractive(skip)
+        skip.tap()
+        waitForInteractive(app.buttons["backup.reviewAll"])
+        XCTAssertTrue(app.staticTexts["1 of 1 ready"].exists)
+        XCTAssertTrue(app.staticTexts["School was skipped. The file is still in Files."].exists)
+        XCTAssertFalse(app.secureTextFields["backup.retryPassword"].exists)
+        XCTAssertFalse(app.buttons["backup.apply"].exists)
+        tap("Close")
+        let reopen = app.buttons["backup.openMultiple"]
+        waitForInteractive(reopen)
+        reopen.tap()
+        checkPairForm()
         // Automatic must work even when keys are entered in reverse order.
         openPair(schoolKey, familyKey)
         checkPairReady()

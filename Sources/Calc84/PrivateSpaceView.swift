@@ -197,9 +197,10 @@ private struct AccessView: View {
         }
         .backupPicker(backupInput, multiple: true)
         .sheet(isPresented: $openingGroup) {
-            OpenBackupsView(files: backupInput.selections, destination: .setup) { opened in
-                guard !vault.busy, creating, restoring, opened.count == backupInput.selections.count,
-                      opened.count + backups.count <= 32 else { return }
+            OpenBackupsView(files: backupInput.selections, destination: .setup) { session in
+                guard openingGroup, !vault.busy, creating, restoring, backupInput.readyGroupID != nil else { return }
+                let opened = session.finish(matching: backupInput.selections)
+                guard !opened.isEmpty, opened.count + backups.count <= 32 else { return }
                 let ready: [SetupEntry] = opened.compactMap {
                     if case .setup(let file) = $0 { return .ready(file) }
                     return nil

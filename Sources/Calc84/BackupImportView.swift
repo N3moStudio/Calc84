@@ -270,8 +270,10 @@ struct BackupImportView: View {
             if id != nil { openSelection() }
         }
         .sheet(isPresented: $openingGroup) {
-            OpenBackupsView(files: input.selections, destination: .library) { opened in
-                guard vault.unlocked, !vault.busy, opened.count == input.selections.count else { return }
+            OpenBackupsView(files: input.selections, destination: .library) { session in
+                guard openingGroup, vault.unlocked, !vault.busy, input.readyGroupID != nil else { return }
+                let opened = session.finish(matching: input.selections)
+                guard !opened.isEmpty, opened.count + batch.files.count <= 32 else { return }
                 let stages: [VerifiedBackup] = opened.compactMap {
                     if case .library(let verified) = $0 { return verified }
                     return nil

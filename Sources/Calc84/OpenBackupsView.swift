@@ -12,10 +12,10 @@ struct OpenBackupsView: View {
     @StateObject private var session: BackupOpening
     @State private var assigning: Assignment?
     @FocusState private var focus: Int?
-    let onReady: ([BackupOpening.Ready]) -> Void
+    let onReady: (BackupOpening) -> Void
 
     init(files: [BackupSelection], destination: BackupOpening.Destination,
-         onReady: @escaping ([BackupOpening.Ready]) -> Void) {
+         onReady: @escaping (BackupOpening) -> Void) {
         _session = StateObject(wrappedValue: BackupOpening(files, destination: destination))
         self.onReady = onReady
     }
@@ -170,19 +170,43 @@ struct OpenBackupsView: View {
         })
     }
 
-    @ViewBuilder private var results: some View {
-        Section {
-            ForEach(session.files) { file in
-                let ready = session.ready[file.id] != nil
-                let issue = session.errors[file.id]
-                let status = ready ? "Ready" : issue != nil ? "Couldn’t open" : session.working ? "Waiting" : "Try another password"
-                LabeledContent {
-                    if session.checking == file.id { ProgressView().accessibilityLabel("Opening") }
-                    else { Text(status).font(.subheadline).foregroundStyle(muted) }
-                } label: {
-                    Label(file.name, systemImage: ready ? "checkmark.circle.fill" : "circle")
+    @ViewBuilder private func result(for file: BackupOpening.File) -> some View {
+        let ready = session.ready[file.id] != nil
+        if !ready, let retry = session.retryID {
+            HStack(spacing: 12) {
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(file.name)
+                        Text(session.errors[file.id] == nil ? "Needs a password" : "Couldn’t open")
+                            .font(.subheadline).foregroundStyle(muted)
+                    }
+                } icon: { Image(systemName: "circle").foregroundStyle(muted) }
+                Spacer(minLength: 0)
+                if session.files.count > 1 {
+                    Button("Skip") {
+                        guard !vault.busy, phase == .active else { return }
+                        focus = nil
+                        session.skip(file.id, retry: retry)
+                    }
+                    .buttonStyle(.bordered).controlSize(.large).buttonBorderShape(.capsule)
+                    .accessibilityLabel("Skip \(file.name)")
+                    .accessibilityIdentifier("backup.skipFile")
+                    .disabled(vault.busy || phase != .active)
                 }
             }
+        } else {
+            LabeledContent {
+                if session.checking == file.id { ProgressView().accessibilityLabel("Opening") }
+                else { Text(ready ? "Ready" : "Waiting").font(.subheadline).foregroundStyle(muted) }
+            } label: {
+                Label(file.name, systemImage: ready ? "checkmark.circle.fill" : "circle")
+            }
+        }
+    }
+
+    @ViewBuilder private var results: some View {
+        Section {
+            ForEach(session.files) { file in result(for: file) }
         } header: {
             Text("\(session.ready.count) of \(session.files.count) ready")
                 .textCase(nil).font(.title2.bold()).foregroundStyle(Calc84Palette.color(.text))
@@ -192,19 +216,19 @@ struct OpenBackupsView: View {
                     ForEach(session.files.filter { $0.parts > 1 }) { file in
                         Text("All \(file.parts) \(file.name) parts are here.")
                     }
-                    if session.complete {
+                    ForEach(session.skippedFiles) { file in
+                        Text(file.parts == 1
+                             ? "\(file.name) was skipped. The file is still in Files."
+                             : "\(file.name) was skipped. All \(file.parts) parts are still in Files.")
+                    }
+                    if session.complete && session.skippedFiles.isEmpty {
                         Text(session.destination == .setup
                              ? "You’ll confirm the backups and set your calculator code next."
                              : "You’ll review duplicates and albums next.")
-                    } else {
-                        let failed = session.files.filter { session.ready[$0.id] == nil && session.errors[$0.id] == nil }
-                        if !failed.isEmpty {
-                            Text("\(display(failed)) didn’t open. Check the password or recovery key.")
-                        }
-                        ForEach(session.files) { file in
-                            if let issue = session.errors[file.id] {
-                                Text("\(file.name) · \(issue)")
-                            }
+                    }
+                    ForEach(session.files) { file in
+                        if let issue = session.errors[file.id] {
+                            Text("\(file.name) · \(issue)")
                         }
                     }
                 }.fixedSize(horizontal: false, vertical: true)
@@ -216,6 +240,7 @@ struct OpenBackupsView: View {
                     get: { session.retryID == retryID ? session.retryPassword : "" },
                     set: { session.updateRetry($0, id: retryID) }))
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .id(retryID)
                     .accessibilityIdentifier("backup.retryPassword")
                     .focused($focus, equals: -1)
                     .submitLabel(.done).onSubmit { focus = nil }
@@ -225,12 +250,13 @@ struct OpenBackupsView: View {
 
     @ViewBuilder private var primary: some View {
         if !session.working {
+            let complete = session.complete
+            let retry = session.retryID
             Button(openTitle) {
+                guard !vault.busy, phase == .active, session.complete == complete, session.retryID == retry else { return }
                 focus = nil
-                if session.complete {
-                    let opened = session.finish()
-                    guard !opened.isEmpty else { return }
-                    onReady(opened)
+                if complete {
+                    onReady(session)
                     dismiss()
                 } else { session.open() }
             }
