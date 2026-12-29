@@ -228,9 +228,16 @@ extension VaultEngine {
     /// Read only after authentication. A finished queue may remain if termination
     /// happened immediately after the last commit. Acknowledge it like any other.
     public func pendingPhotoImport() throws -> PhotoImportQueue? {
+        try photoImportStatus()?.queue
+    }
+
+    /// If a write committed but the app died before it could update backup
+    /// reminders, the index can prove the change without trusting a wall clock.
+    public func photoImportStatus(acknowledge: Bool = true) throws -> (queue: PhotoImportQueue, recoveredCommit: Bool)? {
         guard var queue = try repository.loadPhotoQueue() else { return nil }
-        if queue.reconcile(with: repository.items) { try repository.savePhotoQueue(queue) }
-        return queue
+        let recovered = queue.reconcile(with: repository.items)
+        if recovered && acknowledge { try repository.savePhotoQueue(queue) }
+        return (queue, recovered)
     }
 
     public func finishPhotoImport(_ id: UUID) throws {

@@ -40,7 +40,15 @@ final class PhotoImportQueueTests: XCTestCase {
         engine = VaultEngine(root: vault)
         let prior = try await engine.unlock(password: password)
         XCTAssertEqual(Set(prior.map(\.id)), [slots[0].id, slots[2].id])
-        let progress = try await engine.pendingPhotoImport()
+        let interrupted = try await engine.photoImportStatus(acknowledge: false)
+        XCTAssertEqual(interrupted?.recoveredCommit, true)
+        await engine.lock()
+        _ = try await engine.unlock(password: password)
+        let recovered = try await engine.photoImportStatus()
+        XCTAssertEqual(recovered?.recoveredCommit, true)
+        let reread = try await engine.photoImportStatus()
+        XCTAssertEqual(reread?.recoveredCommit, false, "An already acknowledged batch must not age a later backup")
+        let progress = recovered?.queue
         XCTAssertEqual(progress?.completed, 2)
         XCTAssertEqual(progress?.remaining, [slots[1]])
         await expectFailure {

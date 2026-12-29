@@ -657,10 +657,16 @@ final class VaultModel: ObservableObject {
     /// Read this after authentication, never from the calculator or app launch.
     /// A lock revokes all in-memory picker and deletion permissions.
     private func loadPhotoProgress() async -> PhotoImportQueue? {
-        guard let batch = try? await engine.pendingPhotoImport() else { return nil }
+        // First reconcile without accepting the change. A second interruption
+        // before backup invalidation must leave the same work for next unlock.
+        guard let progress = try? await engine.photoImportStatus(acknowledge: false) else { return nil }
+        let batch = progress.queue
+        if progress.recoveredCommit || batch.remaining.isEmpty {
+            changed()
+            if !batch.remaining.isEmpty { _ = try? await engine.pendingPhotoImport() }
+        }
         if batch.remaining.isEmpty {
             // The app exited between the final commit and closing the review.
-            changed()
             try? await engine.finishPhotoImport(batch.id)
             return nil
         }
@@ -729,7 +735,8 @@ final class VaultModel: ObservableObject {
             if previous == nil { await requestPhotoAccessIfNeeded(.readWrite) }
             guard ticket == generation, unlocked else { return }
             let remaining = batch.remaining
-            let ids = Array(Set(remaining.compactMap(\.assetID) + selections.compactMap(\.itemIdentifier)))
+            let retryIDs = remaining.compactMap { failedPhotos[$0.id]?.itemIdentifier }
+            let ids = Array(Set(remaining.compactMap(\.assetID) + selections.compactMap(\.itemIdentifier) + retryIDs))
             let permission = PHPhotoLibrary.authorizationStatus(for: .readWrite)
             let assets = permission == .authorized || permission == .limited ? MediaBridge.selectedAssets(ids) : [:]
             let reselecting = previous != nil && !selections.isEmpty
