@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  # Only an explicit, newer current-app request can supersede this queue.
+  # Keep only the latest explicitly requested full run, including backup merge tests.
   group: candidate-${{ github.event.head_commit.message == 'QA current app only' && github.ref || github.sha }}
   cancel-in-progress: true
 
