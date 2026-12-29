@@ -285,10 +285,10 @@ extension VaultEngine {
         try Task.checkCancellation()
         guard var queue = try pendingPhotoImport(), queue.id == batchID,
               queue.remaining.contains(slot) else { throw VaultError.changed }
-        if reselected, queue.completed > 0, (slot.assetID == nil || queue.savedWithoutIdentifier) {
-            // The picker can omit an identifier. Never match by filename. Compare
-            // exact primary and motion bytes, bounded to this batch's completed slots.
-            if try repository.matchesSavedPhoto(queue.saved, file: file, companion: companion, sourceDigests: sourceDigests) {
+        if reselected, queue.completed > 0 {
+            let candidates = queue.possibleReplays(of: slot)
+            if !candidates.isEmpty,
+               try repository.matchesSavedPhoto(candidates, file: file, companion: companion, sourceDigests: sourceDigests) {
                 if slot.isAdditional && (slot.assetID != nil || originalPickerToken) {
                     // This new selection did not represent new work. Keep the
                     // original unresolved slots, even if they are anonymous.

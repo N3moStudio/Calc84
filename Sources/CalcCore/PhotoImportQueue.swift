@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
 
 /// Confirmation applies to just this encrypted record, in this unlocked session.
 /// No Photos identifiers or decryption material leave the repository.
@@ -9,7 +14,7 @@ public struct PhotoImportRecovery: Equatable, Sendable {
     let fingerprint: Data
 }
 
-/// Transient fingerprints of the original PhotoKit chunks, before staging.
+/// Transient fingerprints of the original Photos chunks, before staging.
 /// They are neither saved in the selection journal nor shipped in backups.
 public struct PhotoSourceDigests: Sendable {
     let primary: Data
@@ -17,6 +22,44 @@ public struct PhotoSourceDigests: Sendable {
     public init(primary: Data, motion: Data?) {
         self.primary = primary
         self.motion = motion
+    }
+
+    /// A picker-only transfer has no PhotoKit asset to fetch a second time.
+    /// Hash the provider stream while it is available, then compare it with
+    /// the encrypted copy during the usual verification before index commit.
+    public static func stagePickerFile(_ source: URL, to destination: URL, expectedBytes: Int) throws -> Self {
+        guard expectedBytes > 0 else { throw CocoaError(.fileReadCorruptFile) }
+        guard expectedBytes <= VaultLimits.fileBytes else { throw VaultError.limit }
+        try Task.checkCancellation()
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+        let output = try VaultStream.newFile(destination)
+        do {
+            var remaining = expectedBytes
+            var hash = SHA256()
+            while remaining > 0 {
+                try Task.checkCancellation()
+                try VaultStream.withChunkPool {
+                    guard let chunk = try input.read(upToCount: min(VaultLimits.chunkBytes, remaining)),
+                          !chunk.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+                    try output.write(contentsOf: chunk)
+                    hash.update(data: chunk)
+                    remaining -= chunk.count
+                }
+            }
+            guard (try input.read(upToCount: 1) ?? Data()).isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+            try output.synchronize()
+            try output.close()
+            try Task.checkCancellation()
+            guard try destination.resourceValues(forKeys: [.fileSizeKey]).fileSize == expectedBytes else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            return Self(primary: Data(hash.finalize()), motion: nil)
+        } catch {
+            try? output.close()
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
     }
 }
 
@@ -52,7 +95,12 @@ public struct PhotoImportQueue: Codable, Equatable, Sendable {
         try validate()
     }
 
-    var savedWithoutIdentifier: Bool { slots.contains { saved.contains($0.id) && $0.assetID == nil } }
+    /// Two different Photos identifiers are distinct, even for byte-identical
+    /// copies. Only missing identifiers need a content comparison on retry.
+    func possibleReplays(of slot: Slot) -> Set<UUID> {
+        guard slot.assetID != nil else { return saved }
+        return Set(slots.compactMap { $0.assetID == nil && saved.contains($0.id) ? $0.id : nil })
+    }
 
     /// Distinguish a replay of this selection from an unrelated pick.
     /// Without an identifier, only a byte comparison can establish a match.

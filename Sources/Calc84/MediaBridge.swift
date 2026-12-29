@@ -103,7 +103,7 @@ enum MediaBridge {
             ?? selection.supportedContentTypes.first?.identifier ?? UTType.data.identifier
         return PreparedMedia(url: media.url, name: media.name, type: type, details: await metadata(media.url, type: type),
             companion: nil, thumbnail: await thumbnail(media.url, type: type), original: nil, retentionReason: .sourceUnavailable,
-            sourceDigests: nil)
+            sourceDigests: media.sourceDigests)
     }
     /// Exact library identifiers only. Never match sources by name, date, or thumbnail.
     static func originalsForDeletion(_ originals: [PhotoOriginal]) throws -> [PHAsset] {
@@ -313,32 +313,14 @@ enum TemporaryFiles {
 struct PickedMedia: Transferable, Sendable {
     let url: URL
     let name: String
+    let sourceDigests: PhotoSourceDigests
     static func receive(_ incoming: ReceivedTransferredFile) throws -> PickedMedia {
-        let size = try incoming.file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max
-        guard size <= VaultLimits.fileBytes else { throw VaultError.limit }
+        guard let size = try incoming.file.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
+            throw CocoaError(.fileReadUnknown)
+        }
         let url = try TemporaryFiles.fresh(extension: incoming.file.pathExtension)
-        do {
-            // Copy incrementally; a large video must not be loaded into a single Data value.
-            let input = try FileHandle(forReadingFrom: incoming.file); defer { try? input.close() }
-            FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.protectionKey: FileProtectionType.complete])
-            let output = try FileHandle(forWritingTo: url); defer { try? output.close() }
-            var written = 0
-            var reachedEnd = false
-            while !reachedEnd {
-                try Task.checkCancellation()
-                try autoreleasepool {
-                    guard let chunk = try input.read(upToCount: VaultLimits.chunkBytes), !chunk.isEmpty else {
-                        reachedEnd = true
-                        return
-                    }
-                    written += chunk.count
-                    guard written <= VaultLimits.fileBytes else { throw VaultError.limit }
-                    try output.write(contentsOf: chunk)
-                }
-            }
-            try output.synchronize()
-            return PickedMedia(url: url, name: incoming.file.lastPathComponent)
-        } catch { try? FileManager.default.removeItem(at: url); throw error }
+        let digests = try PhotoSourceDigests.stagePickerFile(incoming.file, to: url, expectedBytes: size)
+        return PickedMedia(url: url, name: incoming.file.lastPathComponent, sourceDigests: digests)
     }
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(importedContentType: .image) { try receive($0) }

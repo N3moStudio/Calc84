@@ -31,6 +31,84 @@ final class PhotoImportQueueTests: XCTestCase {
         catch { }
     }
 
+    func testPickerOnlyRejectsShortGrownEmptyAndOversizedTransfersWithoutReplacingFiles() throws {
+        let copy = folder.appendingPathComponent("transfer.jpg")
+        let fm = FileManager.default
+        for size in [bytes.count + 1, bytes.count - 1, 0, -1, VaultLimits.fileBytes + 1] {
+            XCTAssertThrowsError(try PhotoSourceDigests.stagePickerFile(source, to: copy, expectedBytes: size))
+            XCTAssertFalse(fm.fileExists(atPath: copy.path))
+            XCTAssertEqual(try Data(contentsOf: source), bytes)
+        }
+        try Data().write(to: source)
+        XCTAssertThrowsError(try PhotoSourceDigests.stagePickerFile(source, to: copy, expectedBytes: 1))
+        XCTAssertFalse(fm.fileExists(atPath: copy.path))
+        try bytes.write(to: source)
+        let existing = Data([2, 4])
+        try existing.write(to: copy)
+        XCTAssertThrowsError(try PhotoSourceDigests.stagePickerFile(source, to: copy, expectedBytes: bytes.count))
+        XCTAssertEqual(try Data(contentsOf: copy), existing)
+    }
+
+    func testPickerOnlyStreamDigestProtectsAnonymousSlotAcrossRestartAndRetry() async throws {
+        _ = try await engine.create(password: password)
+        let queue = try await engine.startPhotoImport([nil])
+        let slot = queue.remaining[0]
+        let movie = Data(repeating: 251, count: 2 * VaultLimits.chunkBytes) + bytes
+        let copy = folder.appendingPathComponent("transfer.mov")
+        try movie.write(to: source)
+        let original = try PhotoSourceDigests.stagePickerFile(source, to: copy, expectedBytes: movie.count)
+        XCTAssertEqual(original.primary, Data(SHA256.hash(data: movie)))
+        XCTAssertNil(original.motion)
+        var damaged = movie
+        damaged[VaultLimits.chunkBytes] = 1
+        try damaged.write(to: copy)
+        do {
+            _ = try await engine.addPhoto(slot, batchID: queue.id, file: copy, name: "clip.mov",
+                contentType: "public.movie", sourceDigests: original)
+            XCTFail("Accepted a damaged transfer")
+        } catch CocoaError.fileReadCorruptFile { }
+        await engine.lock()
+        engine = VaultEngine(root: vault)
+        let prior = try await engine.unlock(password: password)
+        XCTAssertTrue(prior.isEmpty)
+        let pending = try await engine.pendingPhotoImport()
+        XCTAssertEqual(pending, queue)
+        try FileManager.default.removeItem(at: copy)
+        let replacement = try PhotoSourceDigests.stagePickerFile(source, to: copy, expectedBytes: movie.count)
+        _ = try await engine.addPhoto(slot, batchID: queue.id, file: copy, name: "clip.mov",
+            contentType: "public.movie", reselected: true, sourceDigests: replacement)
+        let saved = try await engine.contents(id: slot.id)
+        XCTAssertEqual(saved, movie)
+        let finished = try await engine.pendingPhotoImport()
+        XCTAssertEqual(finished?.completed, 1)
+        XCTAssertEqual(finished?.remaining, [])
+    }
+
+    func testMixedRetryKeepsDistinctKnownPhotosWithIdenticalBytes() async throws {
+        _ = try await engine.create(password: password)
+        let queue = try await engine.startPhotoImport([nil, "B", "C"])
+        let other = folder.appendingPathComponent("unidentified.jpg")
+        try Data(bytes.reversed()).write(to: other)
+        for (index, file) in [other, try XCTUnwrap(source)].enumerated() {
+            _ = try await engine.addPhoto(queue.remaining[index], batchID: queue.id,
+                file: file, name: "same.jpg", contentType: "public.jpeg")
+        }
+        await engine.lock()
+        engine = VaultEngine(root: vault)
+        let previous = try await engine.unlock(password: password)
+        XCTAssertEqual(previous.count, 2)
+        let pending = try await engine.pendingPhotoImport()
+        let slot = try XCTUnwrap(pending?.remaining.first)
+        XCTAssertEqual(slot.assetID, "C")
+        XCTAssertEqual(pending?.possibleReplays(of: slot), [queue.remaining[0].id])
+        let result = try await engine.addPhoto(slot, batchID: queue.id, file: source,
+            name: "same.jpg", contentType: "public.jpeg", reselected: true)
+        XCTAssertEqual(Set(result.map(\.id)), Set(queue.remaining.map(\.id)))
+        let completed = try await engine.pendingPhotoImport()
+        XCTAssertEqual(completed?.completed, 3)
+        XCTAssertEqual(completed?.remaining, [])
+    }
+
     func testAddingAnotherSelectionKeepsUnavailableItemsAndRejectsStaleOrOverfullPicks() async throws {
         _ = try await engine.create(password: password)
         let original = try await engine.startPhotoImport(["saved", "pending"] + Array(repeating: nil, count: 248))
