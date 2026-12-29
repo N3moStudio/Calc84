@@ -14,8 +14,25 @@ private struct SampleView: View {
     var body: some View {
         VStack {
             Button("Prepare sample files", action: prepare)
+            Button("Prepare backup pair", action: preparePair)
             Text(status)
         }
+    }
+
+    private func preparePair() {
+        do {
+            try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            for (name, password, file) in [("Family", "orchard-family-test", "Picnic.txt"),
+                                           ("School", "orchard-school-test", "Timetable.txt")] {
+                let repo = VaultRepository(root: root.appendingPathComponent(name))
+                try repo.create(password: password)
+                _ = try repo.add(data: Data("Sample for \(name)".utf8), name: file, contentType: "public.plain-text")
+                try repo.exportBackup(to: downloads.appendingPathComponent(name + ".calc84backup"))
+            }
+            status = "Saved two backups to Downloads"
+        } catch { status = error.localizedDescription }
     }
 
     private func prepare() {

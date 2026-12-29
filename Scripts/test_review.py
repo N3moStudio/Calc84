@@ -54,7 +54,7 @@ class ReviewTests(unittest.TestCase):
 
     def test_single_runtime_keeps_both_filter_routes_and_requires_large_media(self):
         from review_native import (COMPONENTS, DIRECTORY_SCREENS, FILTER_SCREENS, GALLERY_SCREENS,
-                                   LIBRARY_FILTERS, merge_screens, validate_candidate_phase)
+                                   LIBRARY_FILTERS, MULTI_BACKUPS, MULTI_METHODS, merge_screens, validate_candidate_phase)
         def report(group, fields):
             return dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-2', defaultDevice='iPhone 17 Pro Max',
                         activityExtension=True, runs={group: 1}, reduceTransparency='enabled',
@@ -65,6 +65,22 @@ class ReviewTests(unittest.TestCase):
             for phase, fields in [('setup', {'filters': LIBRARY_FILTERS, 'settings': DIRECTORY_SCREENS}),
                                   ('journey', {'journey-filters': FILTER_SCREENS})]:
                 data = report(phase, fields)
+                if phase == 'journey':
+                    data.update(passed=sorted(MULTI_METHODS), display={})
+                    for method, (group, states) in MULTI_BACKUPS.items():
+                        data['runs'][method] = 1
+                        data['display'][method] = {state: [440, 956, 3] for state in states}
+                        data['extraScreens'][group] = {'review-' + s: 'a' * 64 for s in states}
+                    with self.assertRaisesRegex(ValueError, 'multiple backup results'):
+                        validate_candidate_phase(dict(data, passed=[]), phase)
+                    with self.assertRaisesRegex(ValueError, 'multiple backup journey'):
+                        validate_candidate_phase(dict(data, runs={'journey': 1}), phase)
+                    with self.assertRaisesRegex(ValueError, 'multiple backup window'):
+                        validate_candidate_phase(dict(data, display={}), phase)
+                    unsafe = {**data['extraScreens'], 'multi-import': {**data['extraScreens']['multi-import'],
+                                                                     'review-multi-password': 'b' * 64}}
+                    with self.assertRaisesRegex(ValueError, 'multiple backup images'):
+                        validate_candidate_phase(dict(data, extraScreens=unsafe), phase)
                 validate_candidate_phase(data, phase)
                 merge_screens(combined, data)
                 with self.assertRaisesRegex(ValueError, 'filter images'):
@@ -252,7 +268,11 @@ class ReviewTests(unittest.TestCase):
             groups.append({JOURNEY, REVIEW, REVIEW_WIDE, MOTION, PHOTO, PALETTE_TEST})
             self.assertEqual(set.union(*groups), expected(UI))
             focused = setup_cases('files')
-            self.assertEqual(focused, {UI + '/' + UI + '/testBackupQueueAndNestedImportsReturnToLibrary'})
+            self.assertEqual(focused, {f'{UI}/{UI}/{method}' for method in (
+                'testBackupQueueAndNestedImportsReturnToLibrary',
+                'testMultipleBackupsCreateLibraryInOneSelection',
+                'testMultipleBackupsRetryThenReviewAndAdd',
+                'testMultipleBackupsFromFilesCancelBeforeImport')})
             self.assertLess(focused, setup_cases('journey'))
             self.assertEqual(sum(map(len, groups)), len(expected(UI)))
         for phase in ('upgrade', 'upgrade30', 'upgrade40', 'reference41', 'direct_update'):
@@ -411,10 +431,13 @@ class ReviewTests(unittest.TestCase):
                     Review.details(session)
 
     def test_backup_captures_retain_only_approved_window_geometry(self):
-        from review_native import BACKUP_ROUTE_SCREENS, capture_geometry, check_capture
+        from review_native import BACKUP_ROUTE_SCREENS, MULTI_SCREENS, capture_geometry, check_capture
         import struct
-        states = ['resume-backup', 'file-protection', *BACKUP_ROUTE_SCREENS]
-        log = '\n'.join('QA_SCREEN ' + state + ' 440 956 3' for state in states + ['unexpected', 'file-password', 'file-chooser', 'failure-screen'])
+        self.assertEqual(MULTI_SCREENS, {'multi-setup-library', 'multi-priority', 'multi-ready', 'multi-review',
+                                         'multi-library', 'multi-files-review'})
+        states = ['resume-backup', 'file-protection', *BACKUP_ROUTE_SCREENS, *MULTI_SCREENS]
+        excluded = ['unexpected', 'file-password', 'file-chooser', 'failure-screen', 'multi-password', 'multi-retry']
+        log = '\n'.join('QA_SCREEN ' + state + ' 440 956 3' for state in states + excluded)
         display = capture_geometry(log)
         self.assertEqual(display, {state: [440, 956, 3] for state in states})
         header = b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' + struct.pack('>II', 1320, 2868)
@@ -422,6 +445,24 @@ class ReviewTests(unittest.TestCase):
             check_capture(header, state, display)
             with self.assertRaises(ValueError):
                 check_capture(header, state, {})
+
+    def test_multiple_backup_journeys_get_independent_files_and_screens(self):
+        from contextlib import nullcontext
+        from unittest.mock import Mock, call
+        from review_native import MULTI_BACKUPS, MULTI_METHODS, Review
+        review = Mock(device='phone')
+        review.fresh.side_effect = nullcontext
+        review.product_path.return_value = 'sample.app'
+        review.xcode.side_effect = lambda method, methods: method
+        with patch('review_native.simctl') as sim:
+            self.assertEqual(Review.independent_ui(review, MULTI_METHODS), [])
+        self.assertEqual(review.fresh.call_count, 3)
+        self.assertEqual(sim.call_args_list.count(call('launch', 'phone', 'com.apple.DocumentsApp')), 3)
+        self.assertEqual(sim.call_args_list.count(call('install', 'phone', 'sample.app')), 3)
+        self.assertFalse(any(entry.args[0] == 'addmedia' for entry in sim.call_args_list))
+        for method, (group, states) in MULTI_BACKUPS.items():
+            review.xcode.assert_any_call(method, {f'{UI}/{UI}/{method}'})
+            review.record_extra.assert_any_call(group, method, states)
 
     def test_resume_and_overlap_are_discovered_and_run_separately(self):
         from unittest.mock import Mock, patch

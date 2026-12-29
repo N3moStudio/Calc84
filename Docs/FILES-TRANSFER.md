@@ -2,7 +2,7 @@
 
 ## Development status
 
-The core can open an encrypted backup from a single file or from a complete set of parts. Existing single-file, connected-folder and cloud formats remain unchanged. The set transport and restoring missing details are development APIs. This document describes how to verify them independently of the iPhone screens.
+The core can open an encrypted backup from a single file or from a complete set of parts. Existing single-file, connected-folder and cloud formats remain unchanged. The development branch has a shared multi-backup importer. The large-file save choice and the confirmation screen for missing details await separate design review.
 
 ## What travels together
 
@@ -11,6 +11,20 @@ A single authenticated catalog covers the whole library. Photos, videos, paired 
 A complete set needs all its files and the original backup password or recovery key. Separate backups can have different credentials. At most 32 logical backups can participate in a setup or import review. All parts of one set count once. Each standalone backup is still one source.
 
 Keep the old phone and the original backup until the complete restore has been checked. Copying one part does not create an independent backup. Splitting also does not reduce total storage.
+
+## Selecting backups on iPhone
+
+On a new installation, turn on **Start from Existing Backups**, tap **Choose Backup Files**, choose the files together in Files, then tap **Open**. With several backups, tap **Open Backups**. In an existing Library, use **+ → From a Backup**, **+ → Import from Files** or **Settings → Backups → Import Backup**. Keep normal documents and encrypted backups in separate selections. **Check a Backup** accepts one complete archive or all parts of one archive.
+
+A single backup keeps the familiar password field. Several backups share a screen for the passwords or recovery keys you supply. Use **Add Password** or **Paste List** with one per line. Supply up to one entry per selected backup at a time. A password that several backups share needs only one entry. Tap **Automatic** to prioritize one or several backups, or **Edit** to select the backups first. Matching stays on this device. Retry never reopens ready backups. The owner must still confirm setup or review and import. Closing the session discards its temporary stages unless they have been handed to setup or review.
+
+A staged setup source retains its authenticated, encrypted scratch library. Setup checks that the header and index still match, reopens it with an in-memory credential, and copies it into a new library with a separate key. A failure in any source leaves the destination unpublished. A new ordinary Files password requires at least 14 characters. It opens only the exported file or its complete numbered set. It cannot be reset by replacing the library recovery key.
+
+## Checking a set on a computer
+
+Keep `Scripts/backup_parts.py` alongside `Scripts/recover.py`. Use the same Python environment as for single-file recovery. To check a directory containing only one complete set, run `python3 Scripts/recover.py "/path/to/set" --verify-only`. Alternatively, provide the parts as separate paths in any order. Use `--output "/path/to/new-directory"` to recover to a new directory. Enter the password or recovery key only at the prompt.
+
+The desktop reader temporarily assembles one encrypted archive before using the existing authenticated reader. Allow room for that file in addition to the recovered files. Missing, mixed and damaged parts stop the operation even in salvage mode. The iPhone reader does not need this extra joined file.
 
 ## Size and integrity
 

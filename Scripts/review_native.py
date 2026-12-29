@@ -176,6 +176,17 @@ COMPONENTS = ['activity-' + mark + '-' + state
 WALK_METHODS = {f'{UI}/{UI}/{method}' for method in WALKS}
 WALK_SCREENS = {state for _, names in WALKS.values() for state in names}
 
+# One clean simulator per entrance. Never export a password form or the
+# Welcome screen, including on a partially completed journey.
+MULTI_BACKUPS = {
+    'testMultipleBackupsCreateLibraryInOneSelection': ('multi-setup', ['multi-setup-library']),
+    'testMultipleBackupsRetryThenReviewAndAdd': (
+        'multi-import', ['multi-priority', 'multi-ready', 'multi-review', 'multi-library']),
+    'testMultipleBackupsFromFilesCancelBeforeImport': ('multi-files', ['multi-files-review']),
+}
+MULTI_METHODS = {f'{UI}/{UI}/{method}' for method in MULTI_BACKUPS}
+MULTI_SCREENS = {state for _, names in MULTI_BACKUPS.values() for state in names}
+
 
 def privacy_cases():
     app = {
@@ -201,7 +212,7 @@ def privacy_cases():
 def capture_geometry(log):
     """Keep only approved XCTest window sizes, including the backup journeys."""
     approved = {*DIRECTORY_SCREENS, *FILTER_SCREENS, *LIBRARY_FILTERS, *HIDDEN_SCREENS, *WALK_SCREENS, *PALETTE,
-                *DEVICE_SCREENS, *STUDIO_SCREENS, *BACKUP_ROUTE_SCREENS, 'resume-backup', *PASSWORD_SCREENS,
+                *DEVICE_SCREENS, *STUDIO_SCREENS, *BACKUP_ROUTE_SCREENS, *MULTI_SCREENS, 'resume-backup', *PASSWORD_SCREENS,
                 'emergency', 'collections', 'search', 'scientific', 'scientific-wide',
                 'delete', 'protected', 'permanent', 'lock', 'icons', 'studio-accessibility'}
     display = {}
@@ -226,13 +237,13 @@ def setup_cases(phase):
     if phase == 'appearance':
         return studio
     if phase == 'files':
-        return {UI + '/' + UI + '/' + BACKUP_ROUTE}
+        return {UI + '/' + UI + '/' + BACKUP_ROUTE} | MULTI_METHODS
     if phase == 'journey':
-        return PRIVACY
+        return PRIVACY | MULTI_METHODS
     if phase == 'walkthrough':
         require(WALK_METHODS <= remaining, 'Undiscovered walkthrough test')
         return WALK_METHODS
-    return remaining - studio - PRIVACY - {PALETTE_TEST} - WALK_METHODS
+    return remaining - studio - PRIVACY - {PALETTE_TEST} - WALK_METHODS - MULTI_METHODS
 
 
 def media_cases():
@@ -477,6 +488,8 @@ class Review:
             approved = {'review-' + state for state in PASSWORD_SCREENS}
         elif name == BACKUP_ROUTE:
             approved = {'review-' + state for state in BACKUP_ROUTE_SCREENS}
+        elif name in MULTI_BACKUPS:
+            approved = {'review-' + state for state in MULTI_BACKUPS[name][1]}
         elif name == 'journey':
             approved = {'review-delete', 'review-protected', 'review-permanent', 'review-lock'} | {'review-' + s for s in FILTER_SCREENS}
         elif re.fullmatch(r'palette-(light|dark)', name):
@@ -617,12 +630,12 @@ class Review:
         for method in sorted(remaining - keypad, key=lambda m: ('/testStudio' not in m, m)):
             with independent(method.rsplit('/', 1)[1]):
                 short = method.rsplit('/', 1)[1]
-                if short not in WALKS or short in (
+                if (short not in WALKS and short not in MULTI_BACKUPS) or short in (
                     'testMediaWalkthrough', 'testBulkProtectionWalkthrough', 'testCloudLockSettings',
                     'testHiddenOrderWalkthrough', 'testDeletedOrderWalkthrough', 'testReusableTagsWalkthrough'
                 ):
                     simctl('addmedia', self.device, ROOT / 'Icons/Classic.png')
-                if short == BACKUP_ROUTE:
+                if short == BACKUP_ROUTE or short in MULTI_BACKUPS:
                     simctl('launch', self.device, 'com.apple.DocumentsApp')
                     simctl('install', self.device, self.product_path('FilesSampleExporter'))
                 if short in ('testManualBackupAcrossBackground', PASSWORD_ROUTE):
@@ -637,6 +650,9 @@ class Review:
                     self.record_extra('backup-resume', result, ['resume-backup'])
                 if short == BACKUP_ROUTE:
                     self.record_extra('backup-route', result, BACKUP_ROUTE_SCREENS)
+                if short in MULTI_BACKUPS:
+                    group, states = MULTI_BACKUPS[short]
+                    self.record_extra(group, result, states)
                 if short == 'testLibraryFiltersAndViewer':
                     self.record_extra('filters', result, LIBRARY_FILTERS)
                 if method == REVIEW:
@@ -1198,6 +1214,14 @@ def validate_candidate_phase(data, phase):
         group, states = ('filters', LIBRARY_FILTERS) if phase == 'setup' else ('journey-filters', FILTER_SCREENS)
         require(set(data['extraScreens'].get(group, {})) == {'review-' + s for s in states},
                 'Missing ' + phase + ' filter images')
+    if single and phase == 'journey':
+        require(MULTI_METHODS <= set(data.get('passed', [])), 'Missing multiple backup results')
+        for method, (group, states) in MULTI_BACKUPS.items():
+            require(data['runs'].get(method) == 1, 'Missing multiple backup journey')
+            require(set(data['extraScreens'].get(group, {})) == {'review-' + s for s in states},
+                    'Missing multiple backup images')
+            require(all(data.get('display', {}).get(method, {}).get(s) == [440, 956, 3] for s in states),
+                    'Unexpected multiple backup window')
     if phase == 'walkthrough':
         require(set(data['passed']) == WALK_METHODS, 'Incorrect walkthrough scope')
         for method, (group, states) in WALKS.items():

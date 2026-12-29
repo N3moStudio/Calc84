@@ -1,0 +1,251 @@
+#if os(iOS)
+import XCTest
+@testable import CalcCore
+@testable import Calc84
+
+@MainActor
+final class BackupSelectionTests: XCTestCase {
+    private let fm = FileManager.default
+    private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private let secret = VaultCode.generateRecovery()
+    private let original = Data(repeating: 37, count: 24_000)
+
+    private func sample() throws -> (file: URL, parts: BackupPartSet) {
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        addTeardownBlock { [root] in try FileManager.default.removeItem(at: root) }
+        let vault = VaultRepository(root: root.appendingPathComponent("seed"))
+        try vault.create(password: secret)
+        _ = try vault.add(data: original, name: "sample.bin", contentType: "public.data")
+        let file = root.appendingPathComponent("no-extension")
+        try vault.exportBackup(to: file)
+        return (file, try BackupPartSet.split(file, into: root, partBytes: 8192))
+    }
+
+    private func settle(_ input: BackupInputModel) async throws {
+        for _ in 0..<400 where input.working { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertFalse(input.working)
+    }
+
+    func testMixedSelectionKeepsExactlyOneLeasePerMemberUntilItsLastReaderFinishes() throws {
+        let (file, parts) = try sample()
+        let urls = try parts.urls.enumerated().map { index, url in
+            let renamed = root.appendingPathComponent("renamed-\(index)")
+            try fm.moveItem(at: url, to: renamed)
+            return renamed
+        }
+        func restore() throws {
+            var mixed = Array(urls.reversed())
+            mixed.insert(file, at: 1)
+            let groups = try BackupSelection.groupedCopies(mixed.map { BackupSelection($0, owned: true) })
+            XCTAssertEqual(groups.map(\.source.urls), [urls, [file]])
+            XCTAssertNotEqual(groups[0].id, groups[1].id)
+            let backup = groups[0]
+            defer { withExtendedLifetime(groups) {} }
+            XCTAssertEqual(backup.url, urls[0])
+            XCTAssertEqual(try backup.source.size(), try BackupArchiveSource.single(file).size())
+            for url in mixed {
+                XCTAssertTrue(fm.fileExists(atPath: url.path))
+                #if !targetEnvironment(simulator)
+                let info = try fm.attributesOfItem(atPath: url.path)
+                let attribute = info[.protectionKey]
+                let protection = (attribute as? FileProtectionType)?.rawValue ?? attribute as? String
+                XCTAssertEqual(protection, FileProtectionType.complete.rawValue)
+                #endif
+            }
+            let restored = VaultRepository(root: root.appendingPathComponent("restored"))
+            try restored.restore(from: backup.source, password: secret)
+            let item = try XCTUnwrap(restored.items.first)
+            XCTAssertEqual(try restored.contents(of: item.id), original)
+        }
+        try restore()
+        for url in urls + [file] { XCTAssertFalse(fm.fileExists(atPath: url.path)) }
+    }
+
+    func testMissingAndDuplicateOrdinalsAndInvalidMagicFailBeforePublishingAnySelection() throws {
+        let (file, parts) = try sample()
+        let selections = parts.urls.map { BackupSelection($0, owned: true) }
+        let count = selections.count
+        var missing = selections
+        missing.remove(at: 1)
+        XCTAssertThrowsError(try BackupSelection.groupedCopies([BackupSelection(file)] + missing)) {
+            XCTAssertEqual($0 as? BackupPartError, .missing(id: parts.id, parts: [2], expected: count))
+        }
+        XCTAssertThrowsError(try BackupSelection.groupedCopies(selections + [selections[1]])) {
+            XCTAssertEqual($0 as? BackupPartError, .duplicate(id: parts.id, part: 2, expected: count))
+        }
+        let invalid = root.appendingPathComponent("wrong.calc84part")
+        try Data("invalid file contents".utf8).write(to: invalid)
+        XCTAssertThrowsError(try BackupSelection.groupedCopies([BackupSelection(invalid, owned: true)]))
+        try BackupFileProbe.validate(file)
+    }
+
+    func testUnownedAndUnexpectedPickerLocationsAreCopiedWithoutDeletingOriginals() throws {
+        let (file, _) = try sample()
+        let cache = try XCTUnwrap(fm.urls(for: .cachesDirectory, in: .userDomainMask).first)
+        let outside = cache.appendingPathComponent(UUID().uuidString)
+        try fm.copyItem(at: file, to: outside)
+        defer { try? fm.removeItem(at: outside) }
+        let digest = try BackupCopy.digest(file)
+        func prepare(_ url: URL, claimed: Bool) throws -> URL {
+            let staged = try BackupSelection.backupFile(BackupSelection(url, owned: claimed))
+            defer { withExtendedLifetime(staged) {} }
+            XCTAssertNotEqual(staged.url, url)
+            XCTAssertEqual(staged.sourceURL, url)
+            XCTAssertEqual(staged.source.urls, [staged.url])
+            try BackupCopy.verify(staged.url, expected: digest)
+            return staged.url
+        }
+        let first = try prepare(file, claimed: false)
+        let second = try prepare(outside, claimed: true)
+        for url in [first, second] { XCTAssertFalse(fm.fileExists(atPath: url.path)) }
+        for url in [file, outside] { try BackupCopy.verify(url, expected: digest) }
+    }
+
+    func testCleanupNeverUnlinksAReplacementAtTheSamePath() throws {
+        let (file, _) = try sample()
+        let replacement = Data("another file".utf8)
+        func replace() throws {
+            let original = BackupSelection(file, owned: true)
+            try replacement.write(to: file, options: .atomic)
+            XCTAssertThrowsError(try BackupSelection.groupedCopies([original]))
+        }
+        try replace()
+        XCTAssertEqual(try Data(contentsOf: file), replacement)
+    }
+
+    func testQueueUsesLogicalGroupsAndRejectsLateCallbacksAndCancelledWork() async throws {
+        let (file, parts) = try sample()
+        let copies = (parts.urls.reversed() + [file]).map { BackupSelection($0, owned: true) }
+        let input = BackupInputModel()
+        func request() throws -> BackupInputModel.Request {
+            input.choose(.file)
+            return try XCTUnwrap(input.request)
+        }
+        let stale = try request()
+        input.selectionCancelled()
+        let current = try request()
+        input.pickedCopies(copies, for: stale)
+        XCTAssertEqual(input.request?.id, current.id)
+        input.pickedCopies(copies, for: current)
+        input.cancelPreparation()
+        try await settle(input)
+        XCTAssertNil(input.backup)
+        XCTAssertTrue(input.remaining.isEmpty)
+        input.pickedCopies(copies, for: try request(), multiple: false)
+        try await settle(input)
+        XCTAssertNil(input.backup)
+        XCTAssertNotNil(input.error)
+        XCTAssertTrue(input.remaining.isEmpty)
+        input.pickedCopies(copies, for: try request())
+        try await settle(input)
+        XCTAssertEqual(input.backup?.source.urls, parts.urls)
+        XCTAssertEqual(input.remaining.map(\.source.urls), [[file]])
+        let first = input.backup?.id
+        input.nextCopy()
+        XCTAssertEqual(input.backup?.source.urls, [file])
+        XCTAssertNotEqual(input.backup?.id, first)
+        XCTAssertTrue(input.remaining.isEmpty)
+        input.pickedCopies(Array(copies.dropLast()), for: try request(), multiple: false)
+        try await settle(input)
+        XCTAssertEqual(input.backup?.source.urls, parts.urls)
+        XCTAssertNotEqual(input.backup?.id, first)
+        input.pickedCopies(Array(copies.dropFirst().dropLast()), for: try request())
+        try await settle(input)
+        XCTAssertNil(input.backup)
+        XCTAssertTrue(input.error?.contains("Missing part \(parts.urls.count)") == true)
+        XCTAssertTrue(input.remaining.isEmpty)
+    }
+
+    func testPartRetriesKeepTheOtherBackupsAndRejectUnrelatedOrDuplicateParts() async throws {
+        let (file, parts) = try sample()
+        let other = try BackupPartSet.split(file, into: root, partBytes: 8192)
+        let selected = parts.urls.map { BackupSelection($0, owned: true) }
+        let single = BackupSelection(file, owned: true)
+        let input = BackupInputModel()
+        func pick(_ files: [BackupSelection]) async throws {
+            input.choose(.file)
+            input.pickedCopies(files, for: try XCTUnwrap(input.request))
+            try await settle(input)
+        }
+        try await pick([single, selected[0]] + Array(selected.dropFirst(3)))
+        XCTAssertTrue(input.hasMissingParts)
+        XCTAssertTrue(input.selections.isEmpty)
+        let missing = try XCTUnwrap(input.missingPartMessage)
+        XCTAssertTrue(missing.contains("2") && missing.contains("3"))
+        try await pick([])
+        XCTAssertEqual(input.missingPartMessage, missing)
+        for unrelated in [single, selected[0], BackupSelection(other.urls[1], owned: true)] {
+            try await pick([unrelated])
+            XCTAssertEqual(input.missingPartMessage, missing)
+            XCTAssertTrue(input.selections.isEmpty)
+        }
+        try await pick([selected[2]])
+        XCTAssertTrue(input.missingPartMessage?.contains("Missing part 2 of") == true)
+        try await pick([selected[1]])
+        XCTAssertFalse(input.hasMissingParts)
+        XCTAssertNil(input.error)
+        XCTAssertEqual(input.selections.map(\.source.urls), [[file], parts.urls])
+        input.clearSelection()
+        XCTAssertTrue(input.selections.isEmpty)
+        XCTAssertTrue(input.remaining.isEmpty)
+    }
+
+    func testFilesRouteSeparatesDocumentsFromBackupsAndRecognizesRenamedParts() throws {
+        let (file, parts) = try sample()
+        let docs = try ["first.txt", "second.pdf"].map { name -> BackupSelection in
+            let url = root.appendingPathComponent(name)
+            try Data("Synthetic ordinary document".utf8).write(to: url)
+            return BackupSelection(url, owned: true)
+        }
+        guard case .documents(let chosen) = try FilesImportSelection.inspect(docs) else {
+            return XCTFail("Documents should enter the normal inbox.")
+        }
+        XCTAssertEqual(chosen.map(\.id), docs.map(\.id))
+        let single = BackupSelection(file, owned: true)
+        let members = try parts.urls.enumerated().map { index, url in
+            let renamed = root.appendingPathComponent("number-\(index).bin")
+            try fm.moveItem(at: url, to: renamed)
+            return BackupSelection(renamed, owned: true)
+        }
+        XCTAssertThrowsError(try FilesImportSelection.inspect(docs + [single]))
+        XCTAssertThrowsError(try FilesImportSelection.inspect([members[0]] + docs))
+        XCTAssertThrowsError(try FilesImportSelection.inspect([BackupSelection(root)]))
+        var pending: BackupSelection.MissingParts?
+        do {
+            _ = try FilesImportSelection.inspect([single] + Array(members.dropFirst()))
+            XCTFail("An incomplete backup must remain pending.")
+        } catch let missing as BackupSelection.MissingParts {
+            pending = missing
+            XCTAssertEqual(missing.numbers, [1])
+        }
+        XCTAssertThrowsError(try FilesImportSelection.inspect(docs, adding: pending))
+        guard case .backups(let groups) = try FilesImportSelection.inspect([members[0]], adding: pending) else {
+            return XCTFail("A complete set must route to backup review.")
+        }
+        XCTAssertEqual(groups.map(\.source.urls), [[file], members.map(\.url)])
+        XCTAssertEqual(try groups[1].source.size(), try groups[0].source.size())
+    }
+
+    func testStartOverReleasesIncompleteSelectionAndRejectsAStaleRetry() async throws {
+        let (file, parts) = try sample()
+        let input = BackupInputModel()
+        let partial = Array(parts.urls.dropLast())
+        input.choose(.file)
+        input.pickedCopies(partial.map { BackupSelection($0, owned: true) }, for: try XCTUnwrap(input.request))
+        try await settle(input)
+        XCTAssertTrue(input.hasMissingParts)
+        XCTAssertTrue(partial.allSatisfy { fm.fileExists(atPath: $0.path) })
+        input.choose(.file)
+        let stale = try XCTUnwrap(input.request)
+        input.isChoosing = false
+        input.fileSheetClosed()
+        input.clearSelection()
+        XCTAssertFalse(input.hasMissingParts)
+        XCTAssertTrue(partial.allSatisfy { !fm.fileExists(atPath: $0.path) })
+        input.pickedCopies([BackupSelection(file)], for: stale)
+        XCTAssertNil(input.backup)
+        XCTAssertFalse(input.working)
+        try BackupFileProbe.validate(file)
+    }
+}
+#endif

@@ -116,7 +116,10 @@ final class BackupReviewTests: XCTestCase {
         picker.pickedCopies([first, second], for: try XCTUnwrap(picker.request))
         for _ in 0..<600 where picker.working { try await Task.sleep(nanoseconds: 20_000_000) }
         XCTAssertEqual(picker.backup?.sourceURL, first.url)
-        XCTAssertEqual(picker.remaining.map(\.url), [second.url])
+        XCTAssertEqual(picker.remaining.map(\.sourceURL), [second.url])
+        let staged = try XCTUnwrap(picker.remaining.first)
+        XCTAssertNotEqual(staged.url, second.url)
+        XCTAssertEqual(try Data(contentsOf: staged.url), try Data(contentsOf: second.url))
         picker.nextCopy()
         for _ in 0..<600 where picker.working { try await Task.sleep(nanoseconds: 20_000_000) }
         XCTAssertEqual(picker.backup?.sourceURL, second.url)

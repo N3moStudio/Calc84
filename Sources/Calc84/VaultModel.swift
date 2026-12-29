@@ -211,7 +211,7 @@ final class VaultModel: ObservableObject {
             return false
         }
     }
-    func open(password: String, code: String, creating: Bool, backups: [QueuedSetupBackup] = []) {
+    func open(password: String, code: String, creating: Bool, backups: [SetupEntry] = []) {
         guard !EmergencyAccess.blocked, !interrupted else { return }
         guard !busy, VaultCode.valid(code) else { message = VaultError.invalidCode.localizedDescription; return }
         let operationToken = beginOperation(); let ticket = generation
@@ -227,12 +227,9 @@ final class VaultModel: ObservableObject {
                 try Task.checkCancellation()
                 let result: [VaultItem]
                 if creating && !backups.isEmpty {
-                    let bytes = try backups.reduce(Int64(0)) { total, entry in
-                        total + Int64(try entry.backup.url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
-                    }
-                    try StoragePreflight.require(bytes: bytes * 2)
+                    try StoragePreflight.require(bytes: SetupEntry.additionalBytes(for: backups))
                     status = "Creating your new encrypted library…"
-                    result = try await engine.initializeFromBackups(backups.map(\.source), recovery: password) { [weak self] completed, total in
+                    result = try await engine.initializeFromSources(backups.map(\.source), recovery: password) { [weak self] completed, total in
                         Task { @MainActor in
                             guard let self, self.generation == ticket, self.busy else { return }
                             self.status = "Prepared \(completed) of \(total) backups"
@@ -1253,41 +1250,50 @@ final class VaultModel: ObservableObject {
         RecoveryEvidenceStore.save(Array(records.suffix(40)))
     }
     func verifyBackup(url: URL, recovery: String) async -> Bool {
+        await verifyBackup(selection: BackupSelection(url), recovery: recovery)
+    }
+
+    func verifyBackup(selection: BackupSelection, recovery: String) async -> Bool {
         guard unlocked, !interrupted, !busy, backupCheck == nil else { return false }
         let ticket = generation
         let work = Task {
             guard ticket == generation else { return false }
-            return await performBackupCheck(url: url, recovery: recovery)
+            return await performBackupCheck(selection: selection, recovery: recovery)
         }
         backupCheck = work
         defer { backupCheck = nil }
         return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
     }
 
-    private func performBackupCheck(url: URL, recovery: String) async -> Bool {
+    private func performBackupCheck(selection: BackupSelection, recovery: String) async -> Bool {
         guard unlocked, !interrupted, !busy else { return false }
         let operationToken = beginOperation(); let ticket = generation
         message = nil
         backupActivity = BackupActivity(id: operationToken, title: "Checking backup", cancellable: true)
         defer { endOperation(operationToken) }
-        let access = url.startAccessingSecurityScopedResource()
-        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        defer { withExtendedLifetime(selection) {} }
+        let source = selection.source
         do {
             try Task.checkCancellation()
             // Older passwords remain valid exactly as entered. Only new file
             // creation applies the current password requirements.
             guard !recovery.isEmpty else { throw VaultError.invalidPassword }
-            let bytes = Int64(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
-            try StoragePreflight.require(bytes: bytes * 2)
-            let verification = try await engine.verifyBackupDetails(from: url, password: recovery)
+            try StoragePreflight.require(bytes: source.size())
+            let verification = try await engine.verifyBackupDetails(from: source, password: recovery)
             try Task.checkCancellation()
             let count = verification.itemCount
             guard ticket == generation else { return false }
-            let work = Task.detached(priority: .utility) { try CloudBackup.hash(url) }
+            let work = Task.detached(priority: .utility) {
+                switch source {
+                case .single(let file): return try CloudBackup.hash(file)
+                case .parts(let set):
+                    return try set.verifiedDigest().map { String(format: "%02x", $0) }.joined()
+                }
+            }
             let digest = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
             try Task.checkCancellation()
             guard ticket == generation else { return false }
-            recordRecoveryTest(source: "Files", snapshot: url.lastPathComponent + " · SHA-256 " + digest, library: "Contained in the tested archive")
+            recordRecoveryTest(source: "Files", snapshot: selection.displayName + " · SHA-256 " + digest, library: "Contained in the tested archive")
             recordRecoveryEvidence(source: "Files", snapshotID: digest, items: count)
             if verification.metadataRecovered {
                 status = "\(count) items verified using the spare recovery catalog. Create a fresh backup to replace this damaged copy."

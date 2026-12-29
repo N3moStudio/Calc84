@@ -63,15 +63,21 @@ final class BackupBatch: ObservableObject {
     }
 
     func append(_ file: VerifiedBackup, to engine: VaultEngine) async throws {
-        guard !checking else { throw VaultError.changed }
+        try await append(contentsOf: [file], to: engine)
+    }
+
+    func append(contentsOf additions: [VerifiedBackup], to engine: VaultEngine) async throws {
+        guard !checking, !additions.isEmpty else { throw VaultError.changed }
+        guard files.count + additions.count <= 32 else { throw BackupPartError.tooManyBackups }
         let token = generation
         checking = true
         defer { if generation == token { checking = false } }
-        let next = files + [file]
+        let next = files + additions
         let updated = try await engine.reviewBackups(next.map(\.source))
         try Task.checkCancellation()
         guard generation == token else { throw CancellationError() }
-        guard updated.incoming.contains(where: { $0.source == file.id }) else { throw EmptyBackup() }
+        let sources = Set(updated.incoming.compactMap(\.source))
+        guard additions.allSatisfy({ sources.contains($0.id) }) else { throw EmptyBackup() }
         let previous = plan?.incoming ?? []
         let selection = selected.intersection(updated.incoming).union(updated.suggested.subtracting(previous))
         let preview = await Self.preview(updated, selected: selection, skip: skip)

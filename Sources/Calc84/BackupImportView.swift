@@ -31,17 +31,17 @@ final class BackupReviewModel: ObservableObject {
         operation = Task {
             defer { if ticket == generation { working = false; operation = nil }; withExtendedLifetime(backup) {} }
             do {
-                let bytes = Int64(try backup.url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
-                try StoragePreflight.require(bytes: bytes * 3)
+                try StoragePreflight.require(bytes: backup.source.size())
                 phase = recoverIntact ? "Authenticating recoverable files…" : "Checking the recovery key and authenticating every file…"
                 let restored: [VaultItem]
                 let report: BackupRecoveryReport?
                 if recoverIntact {
-                    let recovered = try await engine.restoreRecoverable(from: backup.url, password: key)
+                    guard case .single(let file) = backup.source else { throw VaultError.invalidBackup }
+                    let recovered = try await engine.restoreRecoverable(from: file, password: key)
                     restored = recovered.items; report = recovered
                     recoveredMetadata = recovered.metadataRecovered
                 } else {
-                    restored = try await engine.restore(from: backup.url, password: key)
+                    restored = try await engine.restore(from: backup.source, password: key)
                     report = nil
                     recoveredMetadata = await engine.restorationRecoveredMetadata()
                 }
@@ -60,7 +60,9 @@ final class BackupReviewModel: ObservableObject {
                 try? FileManager.default.removeItem(at: root)
                 guard ticket == generation, !Task.isCancelled else { return }
                 self.error = error.localizedDescription
-                canRecover = (try? Calc84BackupArchive.hasSignature(backup.url)) == true
+                if case .single(let file) = backup.source {
+                    canRecover = (try? Calc84BackupArchive.hasSignature(file)) == true
+                }
             }
         }
     }
@@ -94,7 +96,7 @@ final class BackupReviewModel: ObservableObject {
 }
 
 struct BackupImportView: View {
-    var preparedSelection: BackupSelection? = nil
+    var preparedSelections: [BackupSelection] = []
     let onViewLibrary: () -> Void
     @EnvironmentObject private var vault: VaultModel
     @EnvironmentObject private var shared: SharedBackupModel
@@ -105,6 +107,9 @@ struct BackupImportView: View {
     @StateObject private var batch = BackupBatch()
     @State private var started = false
     @State private var key = ""
+    @State private var openingGroup = false
+    @State private var selectedKeyID: UUID?
+    @State private var comparison: Task<Void, Never>?
     @State private var result: BackupImportResult?
     @State private var usedReceipt: URL?
     @State private var removeReceived = false
@@ -132,14 +137,14 @@ struct BackupImportView: View {
                     ProgressView(batch.checking ? "Comparing original files…" : "Importing selected items…")
                     if vault.importing { Text("Keep Calc84 open until the import finishes.").font(.footnote) }
                 }
-            } else if let plan = batch.plan, input.backup == nil, !input.working, input.error == nil {
+            } else if let plan = batch.plan, input.backup == nil, !input.hasMissingParts, !input.working, input.error == nil {
                 BackupReviewGrid(batch: batch, plan: plan, engine: vault.engine,
                                  add: { input.choose(.file) }, apply: importPreparedBackup,
                                  cancel: { batch.clear(); input.clearSelection() })
                     .disabled(vault.busy)
             } else {
                 ThemedForm {
-                    if !batch.files.isEmpty || !input.remaining.isEmpty {
+                    if !batch.files.isEmpty && input.remaining.isEmpty && !input.hasMissingParts {
                         Section {
                             Text("\(batch.files.count) ready · \(input.remaining.count) more waiting")
                             Button(input.remaining.isEmpty ? "Back to Review" : "Skip This File") {
@@ -148,13 +153,22 @@ struct BackupImportView: View {
                         }
                     }
                     Section("Backup File") {
-                        Button("Choose Backup Files", systemImage: "doc") {
+                        Button(input.hasMissingParts ? "Add Missing Parts" : "Choose Backup Files", systemImage: "doc") {
                             input.choose(.file)
                         }.buttonStyle(ImportButtonStyle())
                             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                             .accessibilityHint("Select one or more encrypted backups to review before importing.")
                             .disabled(input.working || review.working || review.recoveryReport != nil || vault.busy)
-                        if let backup = input.backup {
+                        if let missing = input.missingPartMessage {
+                            Text(missing).font(.subheadline).accessibilityIdentifier("backup.missingParts")
+                            Button("Start Over") { input.clearSelection() }.disabled(input.working || input.isChoosing)
+                        }
+                        if input.selections.count > 1 {
+                            Button("Open Backups") { openSelection() }
+                                .accessibilityIdentifier("backup.openMultiple")
+                                .disabled(input.working || vault.busy || input.isChoosing)
+                            Button("Clear Selection") { input.clearSelection() }.disabled(input.working || input.isChoosing)
+                        } else if let backup = input.backup {
                             Label(backup.displayName, systemImage: "doc.badge.checkmark").font(.subheadline)
                         }
                         if let entry = shared.entry {
@@ -163,7 +177,7 @@ struct BackupImportView: View {
                             Text(entry.displayName).font(.caption)
                         }
                     }
-                    if !review.readyToImport {
+                    if !review.readyToImport && input.remaining.isEmpty && !input.hasMissingParts {
                         Section {
                             SecureField("Backup key or file password", text: $key,
                                         prompt: Text("Key or password").foregroundColor(Calc84Palette.color(.muted, theme: theme)))
@@ -171,12 +185,12 @@ struct BackupImportView: View {
                                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                                 .disabled(input.working || review.working || review.recoveryReport != nil || vault.busy)
                             Button("Review Backup") {
-                                if let backup = input.backup { review.prepare(backup, key: key); key = "" }
+                                if let backup = input.backup, selectedKeyID == backup.id { review.prepare(backup, key: key); key = "" }
                             }.buttonStyle(ImportButtonStyle())
                                 .disabled(input.backup == nil || key.isEmpty || shared.working || input.working || review.working || review.recoveryReport != nil || vault.busy)
                             if review.canRecover {
                                 Button("Recover Intact Files") {
-                                    if let backup = input.backup { review.prepare(backup, key: key, recoverIntact: true); key = "" }
+                                    if let backup = input.backup, selectedKeyID == backup.id { review.prepare(backup, key: key, recoverIntact: true); key = "" }
                                 }.disabled(input.backup == nil || key.isEmpty || input.working || review.working || vault.busy)
                                 Text("Re-enter the key or password to check for intact files. You’ll review what can be recovered before anything is added.")
                                     .font(.footnote).fixedSize(horizontal: false, vertical: true)
@@ -204,7 +218,7 @@ struct BackupImportView: View {
                                 progress: vault.importing && vault.progress > 0 ? vault.progress : nil)
                         }
                     }
-                    if let error = shared.error ?? input.error ?? review.error {
+                    if let error = shared.error ?? input.error ?? review.error, error != input.missingPartMessage {
                         Section { OperationFailureLabel(message: error) }
                     }
                     if let notice = input.notice {
@@ -230,26 +244,44 @@ struct BackupImportView: View {
         .task {
             guard !started else { return }
             started = true
-            if let preparedSelection, input.backup == nil {
-                input.usePrepared(preparedSelection)
+            if !preparedSelections.isEmpty, input.backup == nil {
+                input.usePrepared(preparedSelections)
             } else if input.backup == nil, let entry = shared.entry {
                 usedReceipt = entry.url; input.prepare(entry.url, displayName: entry.displayName)
             }
         }
         .onChange(of: review.readyToImport) { _, ready in
-            guard ready, let file = input.backup, let stage = review.takeVerified(file: file) else { return }
-            Task {
-                do {
-                    try await batch.append(stage, to: vault.engine)
-                    if vault.unlocked { input.nextCopy() }
-                } catch is CancellationError {
-                } catch { if vault.unlocked { importError = error.localizedDescription } }
+            guard ready, let file = input.backup, selectedKeyID == file.id,
+                  let stage = review.takeVerified(file: file) else { return }
+            compare([stage])
+        }
+        .onChange(of: input.backup?.id) { _, id in
+            key = ""; selectedKeyID = id; review.clear()
+            if input.selections.count > 1 { openSelection() }
+        }
+        .sheet(isPresented: $openingGroup) {
+            OpenBackupsView(files: input.selections, destination: .library) { opened in
+                guard vault.unlocked, !vault.busy, opened.count == input.selections.count else { return }
+                let stages: [VerifiedBackup] = opened.compactMap {
+                    if case .library(let verified) = $0 { return verified }
+                    return nil
+                }
+                guard stages.count == opened.count else { return }
+                compare(stages)
             }
         }
-        .onChange(of: input.backup?.url) { _, _ in key = ""; review.clear() }
-        .onChange(of: shared.entry?.url) { _, _ in receiveBackup() }
-        .onChange(of: vault.unlocked) { _, unlocked in if !unlocked { batch.clear(); review.clear(); key = ""; dismiss() } }
-        .onDisappear { if !input.isChoosing { key = ""; if vault.importing { vault.cancelImport() }; batch.clear(); review.clear() } }
+        .onChange(of: shared.entry?.url) { _, _ in
+            if !openingGroup && input.selections.isEmpty && !input.hasMissingParts { receiveBackup() }
+        }
+        .onChange(of: vault.unlocked) { _, unlocked in
+            if !unlocked { clearReview(); dismiss() }
+        }
+        .onDisappear {
+            if !input.isChoosing && !openingGroup {
+                if vault.importing { vault.cancelImport() }
+                clearReview()
+            }
+        }
         .confirmationDialog("Remove received copy?", isPresented: $removeReceived, titleVisibility: .visible) {
             Button("Remove Received Copy", role: .destructive) { input.clearSelection(); usedReceipt = nil; shared.discard() }
         } message: { Text("The original in Files is unchanged. You can choose it again with the Files picker.") }
@@ -257,6 +289,39 @@ struct BackupImportView: View {
             Button("Close", role: .cancel) { importError = nil }
         } message: { Text(importError ?? "") }
     }
+    private func openSelection() {
+        guard input.selections.count > 1 else { return }
+        guard input.selections.count + batch.files.count <= 32 else {
+            importError = BackupPartError.tooManyBackups.localizedDescription
+            return
+        }
+        openingGroup = true
+    }
+
+    private func compare(_ files: [VerifiedBackup]) {
+        let ticket = vault.generation
+        let selected = input.backup?.id
+        comparison?.cancel()
+        comparison = Task {
+            guard !Task.isCancelled, ticket == vault.generation, vault.unlocked else { return }
+            do {
+                try await batch.append(contentsOf: files, to: vault.engine)
+                guard !Task.isCancelled, ticket == vault.generation,
+                      vault.unlocked, input.backup?.id == selected else { return }
+                input.clearSelection()
+            } catch is CancellationError {
+            } catch {
+                if vault.unlocked && ticket == vault.generation { importError = error.localizedDescription }
+            }
+        }
+    }
+
+    private func clearReview() {
+        comparison?.cancel(); comparison = nil
+        openingGroup = false; key = ""; selectedKeyID = nil
+        batch.clear(); review.clear(); input.clearSelection()
+    }
+
     private func importPreparedBackup() {
         guard !vault.busy, let plan = batch.plan, !batch.selected.isEmpty else { return }
         let files = batch.files

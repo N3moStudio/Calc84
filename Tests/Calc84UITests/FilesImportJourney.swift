@@ -5,6 +5,17 @@ extension Calc84UITests {
         host.navigationBars["FullDocumentManagerViewControllerNavigationBar"]
     }
 
+    func openProviderRoot(_ files: XCUIApplication, from browse: XCUIElement) -> XCUIElement {
+        XCTAssertTrue(browse.waitForExistence(timeout: 60))
+        browse.tap()
+        browse.tap()
+        let location = files.staticTexts["On My iPhone"].firstMatch
+        XCTAssertTrue(location.waitForExistence(timeout: 30))
+        location.tap()
+        return files.navigationBars.firstMatch.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier != 'BackButton' AND (label == 'On My iPhone' OR label BEGINSWITH 'On My iPhone,')")).firstMatch
+    }
+
     private func openLocalRoot(_ host: XCUIApplication) {
         let bar = filesNavigation(host)
         XCTAssertTrue(bar.waitForExistence(timeout: 30), host.debugDescription)
@@ -54,14 +65,7 @@ extension Calc84UITests {
         let files = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
         files.activate()
         let browse = files.tabBars["DOC.browsingModeTabBar"].buttons["Browse"]
-        XCTAssertTrue(browse.waitForExistence(timeout: 60))
-        browse.tap()
-        browse.tap()
-        let location = files.staticTexts["On My iPhone"].firstMatch
-        XCTAssertTrue(location.waitForExistence(timeout: 30))
-        location.tap()
-        let title = files.navigationBars.firstMatch.descendants(matching: .any).matching(NSPredicate(
-            format: "identifier != 'BackButton' AND (label == 'On My iPhone' OR label BEGINSWITH 'On My iPhone,')")).firstMatch
+        let title = openProviderRoot(files, from: browse)
         XCTAssertTrue(title.waitForExistence(timeout: 30))
 
         let exporter = XCUIApplication(bundleIdentifier: "studio.n3mo.files-sample-exporter")
@@ -79,38 +83,12 @@ extension Calc84UITests {
         XCTAssertTrue(cell.waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(cell.isEnabled)
         if !atRoot { capture("files-select-" + name) }
-        // Files can reflow as previews arrive. Let the named cell settle
-        // clear of the navigation bar before selecting it.
         let picker = filesNavigation(app)
-        if !cell.isHittable { app.swipeUp() }
-        let ready = ProcessInfo.processInfo.systemUptime + 4
-        var previous = CGRect.zero
-        var settled = false
-        repeat {
-            let rect = cell.frame
-            if !rect.isEmpty, rect == previous, cell.isHittable, cell.isEnabled,
-               rect.midY > picker.frame.maxY, !picker.progressIndicators.firstMatch.exists {
-                settled = true
-                break
-            }
-            previous = rect
-            Thread.sleep(forTimeInterval: 0.15)
-        } while ProcessInfo.processInfo.systemUptime < ready
-        XCTAssertTrue(settled, "The sample did not settle in Files", line: line)
-        cell.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        tapSettledSample(cell, in: picker, line: line)
 
         // Single-file pickers may dismiss immediately. For multi-selection
         // prefer an actionable Open in Files over a hidden first match.
         let label = NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Open", "Open (")
-        func openButton() -> XCUIElement? {
-            for buttons in [picker.buttons, app.buttons] {
-                let matches = buttons.matching(label).allElementsBoundByIndex
-                if let button = matches.first(where: { $0.isEnabled && $0.isHittable }) {
-                    return button
-                }
-            }
-            return nil
-        }
         let deadline = Date().addingTimeInterval(65)
         var attempts = 0
         var confirmations = 0
@@ -129,7 +107,7 @@ extension Calc84UITests {
             }
             // Retry a missed tap once, only if the same disposable file is
             // still in the picker and the Open button is still actionable.
-            if confirmations < 2, picker.exists, cell.exists, let open = openButton(),
+            if confirmations < 2, picker.exists, cell.exists, let open = openFilesButton(in: picker, matching: label),
                !app.alerts.firstMatch.exists,
                confirmations == 0 || (cell.exists && !picker.progressIndicators.firstMatch.exists) {
                 open.tap()
@@ -144,6 +122,61 @@ extension Calc84UITests {
         }
         XCTAssertFalse(picker.exists, "Files did not dismiss after sample selection", line: line)
         XCTAssertTrue(destination.waitForExistence(timeout: 85), "Calc84 did not handle the selection", line: line)
+    }
+
+    private func openFilesButton(in picker: XCUIElement, matching label: NSPredicate) -> XCUIElement? {
+        for buttons in [picker.buttons, app.buttons] {
+            let matches = buttons.matching(label).allElementsBoundByIndex
+            if let button = matches.first(where: { $0.isEnabled && $0.isHittable }) {
+                return button
+            }
+        }
+        return nil
+    }
+
+    private func tapSettledSample(_ cell: XCUIElement, in picker: XCUIElement, line: UInt = #line) {
+        // Files can reflow as previews arrive. Let the named cell settle
+        // clear of the navigation bar before selecting it.
+        if !cell.isHittable { app.swipeUp() }
+        let ready = ProcessInfo.processInfo.systemUptime + 4
+        var previous = CGRect.zero
+        var settled = false
+        repeat {
+            let rect = cell.frame
+            if !rect.isEmpty, rect == previous, cell.isHittable, cell.isEnabled,
+               rect.midY > picker.frame.maxY, !picker.progressIndicators.firstMatch.exists {
+                settled = true
+                break
+            }
+            previous = rect
+            Thread.sleep(forTimeInterval: 0.15)
+        } while ProcessInfo.processInfo.systemUptime < ready
+        XCTAssertTrue(settled, "The sample did not settle in Files", line: line)
+        cell.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    }
+
+    /// A single trip through the real document picker. The caller must also
+    /// confirm the app received both backups before entering any passwords.
+    func selectBackupPair() {
+        openSampleDownloads(app)
+        let picker = filesNavigation(app)
+        let label = NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Open", "Open (")
+        for (index, name) in ["Family.calc84backup", "School.calc84backup"].enumerated() {
+            let cell = fileCell(name, in: app)
+            XCTAssertTrue(cell.waitForExistence(timeout: 15))
+            tapSettledSample(cell, in: picker)
+            XCTAssertTrue(observeUI {
+                guard picker.exists, let open = self.openFilesButton(in: picker, matching: label) else { return false }
+                // Some Files layouts include the count in the action title.
+                return open.label == "Open" || open.label.hasPrefix("Open (\(index + 1)")
+            })
+        }
+        guard let button = openFilesButton(in: picker, matching: label) else {
+            XCTFail("Files did not offer Open for the selected backups")
+            return
+        }
+        button.tap()
+        XCTAssertTrue(picker.waitForNonExistence(timeout: 60))
     }
 
     func verifyNativeFilesImport() throws {

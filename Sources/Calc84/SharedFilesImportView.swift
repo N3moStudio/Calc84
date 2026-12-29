@@ -209,6 +209,64 @@ final class SharedFilesModel: ObservableObject {
     }
 }
 
+/// Classify the complete selection before handing anything to the documents
+/// inbox. A renamed backup or one of its parts must never become a regular file.
+enum FilesImportSelection: Sendable {
+    case documents([BackupSelection])
+    case backups([BackupSelection])
+
+    static func inspect(_ selections: [BackupSelection], adding previous: BackupSelection.MissingParts? = nil) throws -> Self {
+        try Task.checkCancellation()
+        guard !selections.isEmpty else { throw VaultError.missing }
+        let limit = try BackupPartSet.partCount(for: Int64(VaultLimits.backupBytes)) * 32
+        guard selections.count <= limit else { throw BackupPartError.tooManyBackups }
+        var hasBackups = previous != nil
+        var hasDocuments = false
+        for selection in selections {
+            try Task.checkCancellation()
+            if try containsBackup(selection) { hasBackups = true }
+            else { hasDocuments = true }
+            if hasBackups && hasDocuments {
+                throw MediaBridge.failure("Choose documents and backups separately. Nothing was added.")
+            }
+        }
+        if hasBackups {
+            return .backups(try BackupSelection.prepareCopies(selections, adding: previous))
+        }
+        guard selections.count <= VaultLimits.itemCount else { throw VaultError.limit }
+        return .documents(selections)
+    }
+
+    private static func containsBackup(_ selection: BackupSelection) throws -> Bool {
+        func isBackup(_ url: URL) throws -> Bool {
+            let suffix = url.pathExtension.lowercased()
+            if BackupFileProbe.extensions.contains(suffix) || suffix == BackupPartSet.filenameExtension { return true }
+            if try BackupPartSet.hasSignature(url) { return true }
+            do { try BackupFileProbe.validate(url); return true }
+            catch VaultError.invalidBackup { return false }
+        }
+        var failure: NSError?, result: Result<Bool, Error>?
+        NSFileCoordinator().coordinate(readingItemAt: selection.url, options: [], error: &failure) { url in
+            result = Result {
+                try Task.checkCancellation()
+                if try url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true {
+                    for child in try ImportFileList.expand([url]) {
+                        try Task.checkCancellation()
+                        if try isBackup(child) {
+                            throw MediaBridge.failure("Open the folder and choose the backup files separately.")
+                        }
+                    }
+                    return false
+                }
+                return try isBackup(url)
+            }
+        }
+        if let failure { throw failure }
+        guard let result else { throw CocoaError(.fileReadUnknown) }
+        return try result.get()
+    }
+}
+
 struct SharedFilesImportView: View {
     let onViewLibrary: () -> Void
     @EnvironmentObject private var shared: SharedFilesModel
@@ -217,26 +275,34 @@ struct SharedFilesImportView: View {
     @State private var removing = false
     @State private var removingUnreadable = false
     @State private var choosing = false
+    @State private var pickerID: UUID?
     @State private var pickerDismissed = false
     @State private var pickedFiles: [BackupSelection] = []
-    @State private var backup: BackupSelection?
+    @State private var missing: BackupSelection.MissingParts?
+    @State private var backups = [BackupSelection]()
     @State private var showingBackup = false
     @State private var pickerError: String?
     @State private var inspection: Task<Void, Never>?
     var body: some View {
         ThemedForm {
             Section("Files") {
-                Button("Choose Files", systemImage: "folder") {
+                Button(missing == nil ? "Choose Files" : "Add Missing Parts", systemImage: "folder") {
                     pickerError = nil
+                    pickerID = UUID()
                     pickerDismissed = false
                     choosing = true
                 }
                 .buttonStyle(ImportButtonStyle())
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-                .accessibilityHint("Opens Files to choose documents or a backup.")
+                .accessibilityHint("Opens Files to choose documents or backups.")
                 .disabled(inspection != nil || shared.working || vault.busy)
-                if shared.entries.isEmpty && inspection == nil && !shared.working && shared.importedCount == nil {
-                    Text("Choose files to review before adding them to your library. Select a backup separately.")
+                if let missing {
+                    Text(missing.message).font(.subheadline).accessibilityIdentifier("backup.missingParts")
+                    Button("Start Over") {
+                        self.missing = nil; pickerError = nil; pickerID = nil
+                    }.disabled(inspection != nil)
+                } else if shared.entries.isEmpty && inspection == nil && !shared.working && shared.importedCount == nil {
+                    Text("Choose documents together or select backups and all their numbered parts.")
                         .font(.subheadline).foregroundStyle(Calc84Palette.color(.muted))
                 }
             }
@@ -245,7 +311,7 @@ struct SharedFilesImportView: View {
                 if let count = shared.importedCount, count > 0 { Label("\(count.formatted()) \(count == 1 ? "file imported" : "files imported")", systemImage: "checkmark.circle") }
                 ForEach(shared.entries, id: \.id) { entry in Text(entry.name) }
                 Button("Add to Library") { shared.importPending(vault: vault) }
-                    .accessibilityIdentifier("files.apply").buttonStyle(ImportButtonStyle()).disabled(shared.entries.isEmpty || inspection != nil || shared.working || vault.busy)
+                    .accessibilityIdentifier("files.apply").buttonStyle(ImportButtonStyle()).disabled(shared.entries.isEmpty || missing != nil || inspection != nil || shared.working || vault.busy)
             }
             if inspection != nil { Section { ProgressView("Reading selected files…") } }
             if shared.working {
@@ -274,22 +340,25 @@ struct SharedFilesImportView: View {
                 pickerDismissed = true
                 inspectPickedFiles()
             }) {
+                let request = pickerID
                 FilesImportPicker(allowsMultipleSelection: true) { copies in
-                    if copies.count <= VaultLimits.itemCount {
-                        pickedFiles = copies
-                    } else {
-                        pickerError = VaultError.limit.localizedDescription
-                    }
+                    guard let request, request == pickerID, vault.unlocked else { return }
+                    pickerID = nil
+                    pickedFiles = copies
                     choosing = false
                     if pickerDismissed { inspectPickedFiles() }
                 }
                 .ignoresSafeArea()
             }
             .navigationDestination(isPresented: $showingBackup) {
-                BackupImportView(preparedSelection: backup, onViewLibrary: onViewLibrary)
+                BackupImportView(preparedSelections: backups, onViewLibrary: onViewLibrary)
             }
             .onDisappear { inspection?.cancel() }
-            .onChange(of: showingBackup) { _, shown in if !shown { backup = nil } }
+            .onChange(of: showingBackup) { _, shown in if !shown { backups = [] } }
+            .onChange(of: vault.generation) { _, _ in
+                inspection?.cancel(); pickerID = nil; choosing = false
+                pickedFiles = []; backups = []; missing = nil; pickerError = nil
+            }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
             .confirmationDialog("Remove unreadable received copies?", isPresented: $removingUnreadable, titleVisibility: .visible) {
                 Button("Remove Unreadable Copies", role: .destructive) { shared.discard(unreadableOnly: true) }
@@ -306,42 +375,27 @@ struct SharedFilesImportView: View {
 
     private func inspect(_ selections: [BackupSelection]) {
         guard !selections.isEmpty, inspection == nil, vault.unlocked else { return }
-        let generation = vault.generation
+        let generation = vault.generation, previous = missing
         inspection = Task {
             defer { inspection = nil }
             do {
                 let classifier = Task.detached(priority: .userInitiated) {
-                    try selections.filter { selection in
-                        try Task.checkCancellation()
-                        if BackupFileProbe.extensions.contains(selection.url.pathExtension.lowercased()) { return true }
-                        var failure: NSError?
-                        var isBackup = false
-                        NSFileCoordinator().coordinate(readingItemAt: selection.url, options: [], error: &failure) { url in
-                            isBackup = (try? BackupFileProbe.validate(url)) != nil
-                        }
-                        if let failure { throw failure }
-                        return isBackup
-                    }
+                    try FilesImportSelection.inspect(selections, adding: previous)
                 }
-                let archives = try await withTaskCancellationHandler { try await classifier.value } onCancel: { classifier.cancel() }
+                let result = try await withTaskCancellationHandler { try await classifier.value } onCancel: { classifier.cancel() }
                 try Task.checkCancellation()
                 guard vault.unlocked, vault.generation == generation else { return }
-                if let archive = archives.first {
-                    guard selections.count == 1 else {
-                        pickerError = "Choose one encrypted backup at a time, separately from other files."
-                        return
-                    }
-                    let staging = Task.detached(priority: .userInitiated) {
-                        try BackupSelection.backupFile(archive)
-                    }
-                    let staged = try await withTaskCancellationHandler { try await staging.value } onCancel: { staging.cancel() }
-                    try Task.checkCancellation()
-                    guard vault.unlocked, vault.generation == generation else { return }
-                    backup = staged; showingBackup = true
-                } else {
-                    shared.receive(selections)
+                switch result {
+                case .backups(let groups):
+                    missing = nil; backups = groups; showingBackup = true
+                case .documents(let files):
+                    shared.receive(files)
                 }
-            } catch { if !Task.isCancelled { pickerError = error.localizedDescription } }
+            } catch {
+                guard !Task.isCancelled, vault.unlocked, vault.generation == generation else { return }
+                if let partial = error as? BackupSelection.MissingParts { missing = partial }
+                else { pickerError = error.localizedDescription }
+            }
         }
     }
 }

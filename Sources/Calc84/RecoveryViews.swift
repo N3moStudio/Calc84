@@ -3,16 +3,16 @@ import SwiftUI
 import CalcCore
 import UniformTypeIdentifiers
 
-// Every staged file has a fresh URL. Reject a stale field even before SwiftUI
-// delivers the selection change that clears its contents.
+// A provider can reuse a path. Bind the field to this selection even before
+// SwiftUI delivers the change that clears the old secret.
 struct BackupFileKey {
-    private let url: URL?
+    private let selectionID: UUID?
     var text = ""
 
-    init(_ url: URL? = nil) { self.url = url }
+    init(_ selectionID: UUID? = nil) { self.selectionID = selectionID }
 
     func key(for backup: BackupSelection?) -> String? {
-        guard let backup, backup.url == url, !text.isEmpty else { return nil }
+        guard let backup, backup.id == selectionID, !text.isEmpty else { return nil }
         return text
     }
 }
@@ -61,8 +61,8 @@ struct RecoveryTestView: View {
                     guard let backup = backupInput.backup, let key = secret.key(for: backup) else { return }
                     passed = false; secret.text = ""
                     Task {
-                        let verified = await vault.verifyBackup(url: backup.url, recovery: key)
-                        guard backupInput.backup?.url == backup.url else { return }
+                        let verified = await vault.verifyBackup(selection: backup, recovery: key)
+                        guard backupInput.backup?.id == backup.id else { return }
                         passed = verified && secret.text.isEmpty
                     }
                 }.buttonStyle(ImportButtonStyle())
@@ -80,7 +80,7 @@ struct RecoveryTestView: View {
             }
             Section { LabeledContent(AppBrand.name, value: AppBrand.version) }
         }.backupPicker(backupInput).navigationTitle("Check a Backup")
-            .onChange(of: backupInput.backup?.url) { _, url in passed = false; secret = BackupFileKey(url) }
+            .onChange(of: backupInput.backup?.id) { _, id in passed = false; secret = BackupFileKey(id) }
             .onChange(of: secret.text) { _, value in if !value.isEmpty { passed = false } }
             .alert("Couldn’t Test Backup", isPresented: Binding(get: { vault.message != nil }, set: { if !$0 { vault.message = nil } })) {
                 Button("Close", role: .cancel) { vault.message = nil }

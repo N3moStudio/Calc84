@@ -4,45 +4,190 @@ import CalcCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Owns provider access for the lifetime of a read, or a private staged archive.
-final class BackupSelection: @unchecked Sendable {
+/// Controls the lifetime of physical files, including every member of a logical backup.
+/// Keep this object alive until the last reader of `source` has finished.
+final class BackupSelection: Identifiable, Sendable {
+    let id = UUID()
+    let source: BackupArchiveSource
+    // Compatibility for individual files/folders. For backup IO always consume source.
     let url: URL
     let sourceURL: URL
     let displayName: String
     private let access: Bool
-    private let owned: Bool
+    private let ownedFile: OwnedFile?
+    private let retained: [BackupSelection]
+
     init(_ url: URL, owned: Bool = false, displayName: String? = nil, sourceURL: URL? = nil) {
+        self.url = url
         self.sourceURL = sourceURL ?? url
-        self.url = url; self.owned = owned; self.displayName = displayName ?? url.lastPathComponent
+        self.displayName = displayName ?? url.lastPathComponent
+        source = .single(url)
         access = url.startAccessingSecurityScopedResource()
+        // An asCopy callback alone doesn't authorize deletion of a provider URL.
+        ownedFile = owned ? OwnedFile(url, staged: false) : nil
+        retained = []
     }
+
+    private init(source: BackupArchiveSource, original: URL, name: String,
+                 members: [BackupSelection], staged: OwnedFile? = nil) {
+        self.source = source
+        url = source.urls[0]  // Both enum cases guarantee at least one URL.
+        sourceURL = original
+        displayName = name
+        access = false
+        ownedFile = staged
+        retained = members
+    }
+
     deinit {
+        if let ownedFile, ownedFile.matches(url) { try? FileManager.default.removeItem(at: url) }
         if access { url.stopAccessingSecurityScopedResource() }
-        if owned { try? FileManager.default.removeItem(at: url) }
     }
-    static func backupFile(_ scope: BackupSelection, displayName: String? = nil) throws -> BackupSelection {
-        let source = scope.url
-        defer { withExtendedLifetime(scope) {} }
-        let copy = try TemporaryFiles.fresh(extension: "calc84backup")
-        var succeeded = false
-        defer { if !succeeded { try? FileManager.default.removeItem(at: copy) } }
-        var coordinationError: NSError?
-        var result: Result<Void, Error>?
-        NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinationError) { url in
-            result = Result {
+
+    /// A path can be reused by the picker. Never protect or unlink its replacement.
+    private struct OwnedFile: Equatable, Sendable {
+        let staged: Bool
+        let device: UInt64
+        let inode: UInt64
+        let created: Date
+
+        init?(_ url: URL, staged: Bool) {
+            guard url.isFileURL else { return nil }
+            let fm = FileManager.default
+            let home = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().standardizedFileURL
+            let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+            let folder = staged ? TemporaryFiles.directory : fm.temporaryDirectory
+            let base = folder.resolvingSymlinksInPath().standardizedFileURL.path
+            guard base.hasPrefix(home.path + "/"), path.hasPrefix(base + "/"),
+                  let info = try? fm.attributesOfItem(atPath: url.path),
+                  info[.type] as? FileAttributeType == .typeRegular,
+                  (info[.referenceCount] as? NSNumber)?.intValue == 1,
+                  let device = info[.systemNumber] as? NSNumber, let inode = info[.systemFileNumber] as? NSNumber,
+                  let created = info[.creationDate] as? Date else { return nil }
+            self.staged = staged
+            self.device = device.uint64Value
+            self.inode = inode.uint64Value
+            self.created = created
+        }
+
+        func matches(_ url: URL) -> Bool { self == OwnedFile(url, staged: staged) }
+    }
+
+    /// Retain the validated picker copies until the missing numbers arrive or
+    /// the user cancels. Nothing is published to the restore engine yet.
+    struct MissingParts: LocalizedError, Sendable {
+        fileprivate let files: [BackupSelection]
+        fileprivate let id: UUID
+        let numbers: [Int]
+        let total: Int
+
+        var message: String {
+            let list = numbers.prefix(8).map(String.init).formatted(.list(type: .and))
+            let more = numbers.count > 8 ? " and \(numbers.count - 8) more" : ""
+            let label = numbers.count == 1 ? "Missing part" : "Missing parts"
+            return "\(label) \(list)\(more) of \(total). Your other selections are still here."
+        }
+        var errorDescription: String? { message }
+    }
+
+    static func prepareCopies(_ copies: [BackupSelection], adding previous: MissingParts? = nil) throws -> [BackupSelection] {
+        try Task.checkCancellation()
+        let additions = try copies.map { try $0.preparedMember() }
+        if let previous {
+            for member in additions {
                 try Task.checkCancellation()
-                try BackupFileProbe.validate(url)
-                let bytes = Int64(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
-                try StoragePreflight.require(bytes: bytes * 2)
-                try BackupCopy.copy(url, to: copy)
-                try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: copy.path)
-                try Task.checkCancellation()
+                guard let part = try BackupPartSet.partInfo(member.url), part.id == previous.id,
+                      part.count == previous.total, previous.numbers.contains(part.number) else {
+                    throw MediaBridge.failure("Choose only the missing parts of this backup.")
+                }
             }
         }
-        if let coordinationError { throw coordinationError }
+        let files = (previous?.files ?? []) + additions
+        do { return try group(files) }
+        catch BackupPartError.missing(let id, let numbers, let total) {
+            throw MissingParts(files: files, id: id, numbers: numbers, total: total)
+        }
+    }
+
+    static func groupedCopies(_ copies: [BackupSelection]) throws -> [BackupSelection] {
+        try Task.checkCancellation()
+        return try group(copies.map { try $0.preparedMember() })
+    }
+
+    /// Grouping reads headers only. CalcCore authenticates the full archive
+    /// with the entered key before restoring or importing anything.
+    private static func group(_ files: [BackupSelection]) throws -> [BackupSelection] {
+        for member in files {
+            try Task.checkCancellation()
+            guard member.ownedFile?.matches(member.url) == true else { throw VaultError.changed }
+        }
+        let groups = try BackupPartSet.group(files.map(\.url))
+        let lookup = Dictionary(grouping: files, by: \.url)
+        return try groups.map { source in
+            try Task.checkCancellation()
+            // If two callbacks describe the same single file, retain both owners.
+            let members = try source.urls.flatMap { url -> [BackupSelection] in
+                guard let owners = lookup[url] else { throw VaultError.changed }
+                return owners
+            }
+            guard let first = members.first else { throw VaultError.invalidBackup }
+            try StoragePreflight.require(bytes: source.size())
+            let name = source.urls.count == 1 ? first.displayName : "Library · \(source.urls.count) parts"
+            return BackupSelection(source: source, original: first.sourceURL, name: name, members: members)
+        }
+    }
+
+    /// Generic scoped URLs (including inbox and folder entries) always stage a private copy.
+    static func backupFile(_ scope: BackupSelection, displayName: String? = nil) throws -> BackupSelection {
+        let selections = try groupedCopies([scope])
+        guard let first = selections.first, selections.count == 1 else { throw VaultError.invalidBackup }
+        guard let displayName else { return first }
+        return BackupSelection(source: first.source, original: first.sourceURL, name: displayName, members: [first])
+    }
+
+    private func preparedMember() throws -> BackupSelection {
+        try Task.checkCancellation()
+        guard case .single(let file) = source else { throw VaultError.invalidBackup }
+        try BackupInbox.requireLocalFile(file)
+        guard try file.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
+            throw VaultError.invalidBackup
+        }
+        if let ownedFile {
+            guard ownedFile.matches(file) else { throw VaultError.changed }
+            // UIKit already copied this into private temporary storage. No second
+            // copy, no move, and no full-size joined file for a multipart selection.
+            try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: file.path)
+            guard ownedFile.matches(file) else { throw VaultError.changed }
+            return self
+        }
+        defer { withExtendedLifetime(self) {} }
+        var failure: NSError?
+        var result: Result<BackupSelection, Error>?
+        NSFileCoordinator().coordinate(readingItemAt: file, options: [], error: &failure) { coordinated in
+            result = Result {
+                try Task.checkCancellation()
+                let isPart = try BackupPartSet.hasSignature(coordinated)
+                if !isPart { try BackupFileProbe.validate(coordinated) }
+                let bytes = try BackupArchiveSource.single(coordinated).size()
+                guard bytes > 0, bytes <= Int64(VaultLimits.backupBytes) else { throw VaultError.limit }
+                try StoragePreflight.require(bytes: bytes * 2)
+                let copy = try TemporaryFiles.fresh(extension: isPart ? BackupPartSet.filenameExtension : "calc84backup")
+                // Exclusive creation applies complete protection before the first byte.
+                try BackupCopy.copyCancellable(coordinated, to: copy, expected: BackupCopy.digest(coordinated))
+                guard let local = OwnedFile(copy, staged: true) else {
+                    try? FileManager.default.removeItem(at: copy)
+                    throw VaultError.changed
+                }
+                let member = BackupSelection(source: .single(copy), original: self.sourceURL,
+                                             name: self.displayName, members: [self], staged: local)
+                try Task.checkCancellation()
+                return member
+            }
+        }
+        if let failure { throw failure }
+        try Task.checkCancellation()
         guard let result else { throw VaultError.invalidBackup }
-        try result.get(); succeeded = true
-        return BackupSelection(copy, owned: true, displayName: displayName ?? source.lastPathComponent, sourceURL: source)
+        return try result.get()
     }
 }
 

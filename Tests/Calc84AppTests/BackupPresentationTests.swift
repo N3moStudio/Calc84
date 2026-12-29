@@ -75,8 +75,9 @@ final class BackupPresentationTests: XCTestCase {
         let original = try archive()
         input.prepare(original); try await settle(input)
         let first = try XCTUnwrap(input.backup)
-        var field = BackupFileKey(first.url)
+        var field = BackupFileKey(first.id)
         field.text = secret
+        XCTAssertNil(field.key(for: BackupSelection(first.url)), "File path reuse must not carry the typed key")
         let queued = QueuedSetupBackup(backup: first, recovery: try XCTUnwrap(field.key(for: first)))
         input.clearSelection()
 
@@ -85,7 +86,7 @@ final class BackupPresentationTests: XCTestCase {
         let second = try XCTUnwrap(input.backup)
         XCTAssertNotEqual(first.url, second.url)
         XCTAssertTrue(field.key(for: second) == nil)
-        field = BackupFileKey(second.url)
+        field = BackupFileKey(second.id)
         XCTAssertTrue(field.key(for: second) == nil)
         field.text = "different entry"
         input.clearSelection()
@@ -95,7 +96,7 @@ final class BackupPresentationTests: XCTestCase {
         XCTAssertTrue(queued.recovery == secret)
 
         input.prepare(original); try await settle(input)
-        field = BackupFileKey(input.backup?.url)
+        field = BackupFileKey(input.backup?.id)
         field.text = secret
         let invalid = root.appendingPathComponent("broken.c84backup")
         try Data("not a backup".utf8).write(to: invalid)
