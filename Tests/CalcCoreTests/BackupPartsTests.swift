@@ -53,6 +53,12 @@ final class BackupPartsTests: XCTestCase {
         }
         XCTAssertTrue(try BackupPartSet.hasSignature(renamed[1]))
         XCTAssertFalse(try BackupPartSet.hasSignature(file))
+        XCTAssertNil(try BackupPartSet.partInfo(file))
+        let info = try XCTUnwrap(BackupPartSet.partInfo(renamed[1]))
+        XCTAssertEqual(info.number, 2)
+        XCTAssertEqual(info.count, 3)
+        XCTAssertEqual(info.id, try BackupPartSet.partInfo(renamed[0])?.id)
+        XCTAssertNotEqual(info.id, second.id)
         let sources = try BackupPartSet.group([renamed[2], file, second.urls[1], renamed[0],
                                                second.urls[2], second.urls[0], renamed[1]])
         XCTAssertEqual(sources.map(\.urls), [renamed, [file], second.urls])

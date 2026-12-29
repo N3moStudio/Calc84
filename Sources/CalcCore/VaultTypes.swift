@@ -120,6 +120,21 @@ public struct SetupBackupSource: Sendable {
     public init(archive: BackupArchiveSource, recovery: String) { self.archive = archive; self.recovery = recovery }
 }
 
+/// Private, authenticated scratch library retained by the setup screen.
+/// No file password, unencrypted content or persistent bookmark is kept here.
+public struct StagedSetupBackup: Sendable {
+    let root: URL
+    let credential: VaultCredential
+    let indexDigest: Data
+    let headerDigest: Data
+    public let byteCount: Int64
+}
+
+public enum SetupInput: Sendable {
+    case file(SetupBackupSource)
+    case staged(StagedSetupBackup)
+}
+
 public enum VaultCode {
     public static let starter = "160160"
     public static func valid(_ code: String) -> Bool {

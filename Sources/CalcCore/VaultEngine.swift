@@ -132,6 +132,16 @@ public actor VaultEngine {
         try repository.restoreRecoverable(from: from, password: password)
     }
     public func restorationRecoveredMetadata() -> Bool { repository.restorationRecoveredMetadata }
+    public func stageForSetup(from source: BackupArchiveSource, password: String) throws -> StagedSetupBackup {
+        try repository.stageForSetup(from: source, password: password)
+    }
+
+    public func initializeFromSources(_ sources: [SetupInput], recovery: String,
+                                      progress: @Sendable (Int, Int) -> Void = { _, _ in }) throws -> [VaultItem] {
+        try repository.initializeFromSources(sources, recovery: recovery, progress: progress)
+        return repository.items
+    }
+
     public func initializeFromBackups(_ sources: [SetupBackupSource], recovery: String,
                                       progress: @Sendable (Int, Int) -> Void = { _, _ in }) throws -> [VaultItem] {
         try repository.initializeFromBackups(sources, recovery: recovery, progress: progress)

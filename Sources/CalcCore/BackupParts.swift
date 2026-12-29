@@ -146,6 +146,15 @@ public struct BackupPartSet: Sendable {
         return true
     }
 
+    /// Check the transport header before adding a picker retry to a retained
+    /// selection. This identifies a piece, it does not authenticate its payload.
+    public static func partInfo(_ url: URL) throws -> (id: UUID, number: Int, count: Int)? {
+        guard let input = try partFile(url) else { return nil }
+        defer { try? input.close() }
+        let header = try Header.read(input)
+        return (header.id, header.number, header.count)
+    }
+
     /// Read only the headers. Preserve the first selection order across backups,
     /// and order the parts of each backup by ordinal regardless of filenames.
     public static func group(_ urls: [URL]) throws -> [BackupArchiveSource] {

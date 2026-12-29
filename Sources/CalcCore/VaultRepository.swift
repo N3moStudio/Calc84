@@ -1017,10 +1017,38 @@ public final class VaultRepository {
     /// Nothing is published at root until every source has authenticated and copied.
     public func initializeFromBackups(_ sources: [SetupBackupSource], recovery: String,
                                       progress: @Sendable (Int, Int) -> Void = { _, _ in }) throws {
+        try initializeFromSources(sources.map(SetupInput.file), recovery: recovery, progress: progress)
+    }
+
+    /// Open each selected backup once. After this succeeds the Files copy can
+    /// be released. Reuse only this exact encrypted catalog during setup.
+    func stageForSetup(from source: BackupArchiveSource, password: String) throws -> StagedSetupBackup {
+        let bytes = try source.size()
+        try restore(from: source, password: password)
+        defer { lock() }
+        return try StagedSetupBackup(root: root, credential: credential(),
+                                     indexDigest: reviewRevision(validatingIndex: true),
+                                     headerDigest: storedHeaderDigest(), byteCount: bytes)
+    }
+
+    private func storedHeaderDigest() throws -> Data {
+        Data(SHA256.hash(data: try Self.read(root.appendingPathComponent("header.json"), limit: 4096)))
+    }
+
+    private func checkSetupStage(_ stage: StagedSetupBackup) throws {
+        guard try storedHeaderDigest() == stage.headerDigest,
+              try reviewRevision() == stage.indexDigest else { throw VaultError.changed }
+    }
+
+    func initializeFromSources(_ sources: [SetupInput], recovery: String,
+                               progress: @Sendable (Int, Int) -> Void = { _, _ in }) throws {
         guard !exists else { throw VaultError.exists }
         guard !sources.isEmpty, sources.count <= 32 else { throw VaultError.invalidBackup }
-        guard VaultCode.validRecovery(recovery), sources.allSatisfy({
-            VaultCode.normalizeRecovery($0.recovery) != VaultCode.normalizeRecovery(recovery)
+        guard VaultCode.validRecovery(recovery), sources.allSatisfy({ entry in
+            if case .file(let file) = entry {
+                return VaultCode.normalizeRecovery(file.recovery) != VaultCode.normalizeRecovery(recovery)
+            }
+            return true
         }) else { throw VaultError.invalidRecovery }
         try Task.checkCancellation()
         let transaction = try stagingDirectory()
@@ -1032,9 +1060,28 @@ public final class VaultRepository {
         var folders = AlbumDirectory()
         for (index, input) in sources.enumerated() {
             try Task.checkCancellation()
-            let source = VaultRepository(root: transaction.appendingPathComponent("source-\(index)"))
-            defer { source.lock(); try? fm.removeItem(at: source.root) }
-            try source.restore(from: input.archive, password: input.recovery)
+            let source: VaultRepository
+            switch input {
+            case .file(let file):
+                source = VaultRepository(root: transaction.appendingPathComponent("source-\(index)"))
+                try source.restore(from: file.archive, password: file.recovery)
+            case .staged(let stage):
+                guard stage.root.standardizedFileURL != root.standardizedFileURL else { throw VaultError.invalidBackup }
+                source = VaultRepository(root: stage.root)
+                try source.checkSetupStage(stage)
+                try source.unlock(credential: stage.credential)
+                // Preserve the original rule that setup must issue a new key.
+                // This uses the existing vault unlock path even for old headers.
+                let header = try source.readHeader()
+                if let old = try? Self.recoveryKey(recovery, header: header),
+                   old.withUnsafeBytes({ Data($0) }) == stage.credential.key { throw VaultError.invalidRecovery }
+            }
+            defer {
+                source.lock()
+                // The setup session owns a staged library and may retry after
+                // low space or a later failure. Never remove a caller's file.
+                if case .file = input { try? fm.removeItem(at: source.root) }
+            }
             let eligible = source.items.filter { $0.pendingImport != true }
             let roots = eligible.filter(\.visible)
             let covered = try Set(roots.flatMap { try source.importResources(for: $0).map(\.id) })
@@ -1050,6 +1097,7 @@ public final class VaultRepository {
                 emptyAlbums[name] = preference
             }
             try folders.merge(source.albumDirectory())
+            if case .staged(let stage) = input { try source.checkSetupStage(stage) }
             progress(index + 1, sources.count)
         }
         try Task.checkCancellation()
