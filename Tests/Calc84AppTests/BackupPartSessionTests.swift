@@ -18,7 +18,8 @@ final class BackupPartSessionTests: XCTestCase {
         try fm.createDirectory(at: home, withIntermediateDirectories: true)
         try fm.createDirectory(at: folder, withIntermediateDirectories: false)
         let keys = ["lastEncryptedExport", "libraryNeedsBackup", "lastBackupFilename", "lastBackupFolder",
-                    "lastBackupDigest", "lastBackupLibraryID"]
+                    "lastBackupDigest", "lastBackupLibraryID", "lastRecoveryTest",
+                    "lastRecoveryTestIdentity", RecoveryEvidenceStore.key]
         let defaults = UserDefaults.standard
         let prior = keys.map { defaults.object(forKey: $0) }
         addTeardownBlock { [root] in
@@ -86,8 +87,36 @@ final class BackupPartSessionTests: XCTestCase {
         XCTAssertEqual(groups.count, 1)
         let group = try XCTUnwrap(groups.first)
         XCTAssertEqual(group.urls.first?.lastPathComponent, defaults.string(forKey: "lastBackupFilename"))
+        // Check a Backup accepts one logical backup. Reversed parts should
+        // open with a single password and match the digest of the whole file.
+        let digest = try XCTUnwrap(defaults.string(forKey: "lastBackupDigest"))
+        func step() -> BackupUpdateStep {
+            BackupUpdateStep(currentFilesCopy: true, digest: digest,
+                             evidence: defaults.data(forKey: RecoveryEvidenceStore.key) ?? Data())
+        }
+        XCTAssertEqual(step(), .check)
+        let input = BackupInputModel()
+        defer { input.invalidate() }
+        input.choose(.file)
+        let picker = try XCTUnwrap(input.request)
+        input.pickedCopies(files.reversed().map { BackupSelection($0) }, for: picker, multiple: false)
+        input.fileSheetClosed()
+        for _ in 0..<400 where input.working { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertNil(input.error)
+        XCTAssertEqual(input.selections.count, 1)
+        let selection = try XCTUnwrap(input.backup)
+        XCTAssertEqual(selection.source.urls.count, 3)
+        let verified = await vault.verifyBackup(selection: selection, recovery: password)
+        XCTAssertTrue(verified)
+        XCTAssertTrue(vault.status.hasPrefix("This file matches your latest Files export."))
+        XCTAssertEqual(step(), .checked)
+        let evidence = try XCTUnwrap(RecoveryEvidenceStore.load().last)
+        XCTAssertTrue(evidence.matchesFiles(digest: digest))
+        XCTAssertEqual(evidence.items, 1)
+        XCTAssertEqual(defaults.string(forKey: "lastBackupDigest"), digest)
+        XCTAssertTrue(files.allSatisfy { fm.fileExists(atPath: $0.path) })
         let restored = VaultRepository(root: home.appendingPathComponent("Restored"))
-        try restored.restore(from: group, password: password)
+        try restored.restore(from: selection.source, password: password)
         let item = try XCTUnwrap(restored.items.first)
         XCTAssertEqual(try restored.contents(of: item.id), sample)
         XCTAssertNotEqual(try restored.identifier(), request.archive.libraryID)
