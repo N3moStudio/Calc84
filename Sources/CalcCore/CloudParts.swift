@@ -16,6 +16,7 @@ extension CloudTransfer {
             let length = min(partBytes, record.bytes - offset)
             let remote = path + ".part-\(offset / partBytes)"
             let size = try await store.size(path: remote)
+            try Task.checkCancellation()
             // A receipt is valid only after every part of this object was
             // verified. For interrupted objects compare existing bytes too.
             if size == length, trusted {
@@ -42,6 +43,7 @@ extension CloudTransfer {
             let part = scratch.appendingPathComponent(UUID().uuidString)
             defer { try? FileManager.default.removeItem(at: part) }
             try chunk.write(to: part, options: .withoutOverwriting)
+            try Task.checkCancellation()
             try await store.upload(file: part, path: remote)
             try await readPublished(remote, store: store, to: check, maximum: length)
             guard try Data(contentsOf: check) == chunk else { throw VaultError.invalidBackup }

@@ -71,10 +71,32 @@ Removing them still requires your confirmation and the iOS Photos prompt.
 
 ## Resume a large backup
 
-Retry **Back Up** after a disconnect. For new encrypted objects larger than
-16 MiB, Calc84 checks completed parts and sends missing or damaged parts.
-The current part can start over. Previously uploaded whole objects stay in
-place. Checking an older whole object can require space for a full download.
+Switching away, opening the app switcher or locking the screen locks the
+library and cancels direct transfers. A request that already reached the
+provider can finish. Swiping Calc84 away stops the app until you open it
+again. Your phone keeps the originals, and earlier recovery points remain
+available.
+
+Open Calc84 and unlock the library. For a manual transfer, tap **Back Up Now**.
+Approved automatic transfers are scheduled after unlock when Calc84 is active
+and idle. Low Power Mode, high device temperature and pending import reviews
+can defer them. Keep the app open until it confirms the transfer.
+
+Calc84 checks what arrived. For new encrypted objects larger than 16 MiB,
+it checks completed parts and sends missing or damaged parts. The current
+part can start over. Checking an older whole object can require space for a
+full download.
+
+If the provider accepted a recovery catalog just before a disconnect, the
+next attempt can verify the same recovery point. It checks the account,
+library, selection, item details, uploaded objects and exact catalog bytes.
+A changed selection or another account starts a separate backup. A partial
+upload alone never counts as a checked backup.
+
+**Save to Files** uses a different path. An explicit file export can continue
+after you switch apps if iOS grants time. Force quitting ends that work.
+After a file reaches a provider such as iCloud Drive, check its sync status
+in Files. Use **Check a Backup** on the saved copy before relying on it.
 
 Keep the complete provider folder, including files ending in `.part-0`,
 `.part-1` and so on. Cloud catalogs that reference parts use version 3.

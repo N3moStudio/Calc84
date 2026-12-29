@@ -166,6 +166,18 @@ public enum CloudTransfer {
                               requireSpace: @Sendable (Int64) async throws -> Void = { _ in },
                               verified: @Sendable (String) async -> Void = { _ in },
                               progress: @Sendable (CloudTransferProgress) async -> Void) async throws -> String {
+        try await publish(plan, store: store, scratch: scratch, retry: nil, previouslyVerified: previouslyVerified,
+                          requireSpace: requireSpace, verified: verified, progress: progress).catalogSHA256
+    }
+
+    /// A resumed publication can confirm the previous attempt's ID. Always use
+    /// the returned ID and digest together when updating the checked receipt.
+    public static func publish(_ plan: CloudPlan, store: any CloudStore, scratch: URL, retry: CloudCatalogRetry?,
+                               previouslyVerified: Set<String> = [],
+                               requireSpace: @Sendable (Int64) async throws -> Void = { _ in },
+                               verified: @Sendable (String) async -> Void = { _ in },
+                               progress: @Sendable (CloudTransferProgress) async -> Void)
+        async throws -> (snapshotID: UUID, catalogSHA256: String) {
         try Task.checkCancellation()
         try plan.snapshot.validate()
         // Parts, readback and catalog use bounded space even for long videos.
@@ -218,6 +230,7 @@ public enum CloudTransfer {
                 // A failed readback may be a damaged response. An older catalog
                 // can reference this path, so never repair it from a changed file.
                 if remoteSize != nil, try CloudBackup.hash(source) != record.sha256 { throw VaultError.changed }
+                try Task.checkCancellation()
                 try await store.upload(file: source, path: path)
                 try Task.checkCancellation()
                 let check = scratch.appendingPathComponent(UUID().uuidString)
@@ -242,14 +255,24 @@ public enum CloudTransfer {
             published.segmentedIDs = segmented
         }
         try published.validate()
+        await progress(.init(completed: total - 1, total: total, phase: "Saving recovery catalog", completedBytes: totalBytes, totalBytes: totalBytes))
+        try Task.checkCancellation()
+        if let previous = try await retry?.confirmed(plan, published: published, store: store, scratch: scratch) {
+            try Task.checkCancellation()
+            await progress(.init(completed: total, total: total, phase: "Backup verified", completedBytes: totalBytes, totalBytes: totalBytes))
+            return previous
+        }
+        try Task.checkCancellation()
         let data = try encoder.encode(published)
         guard data.count <= CloudSnapshot.maximumBytes else { throw VaultError.limit }
-        await progress(.init(completed: total - 1, total: total, phase: "Saving recovery catalog", completedBytes: totalBytes, totalBytes: totalBytes))
+        let digest = CloudBackup.catalogSHA256(data)
         try Task.checkCancellation()
         if let existing = try await store.size(path: plan.snapshot.path) {
             guard existing == data.count else { throw VaultError.invalidBackup }
         } else {
+            try Task.checkCancellation()
             try data.write(to: catalog, options: .withoutOverwriting)
+            try retry?.remember(plan, bytes: data.count, digest: digest)
             try Task.checkCancellation()
             try await store.upload(file: catalog, path: plan.snapshot.path)
         }
@@ -257,7 +280,7 @@ public enum CloudTransfer {
         guard try Data(contentsOf: readBack) == data else { throw VaultError.invalidBackup }
         try Task.checkCancellation()
         await progress(.init(completed: total, total: total, phase: "Backup verified", completedBytes: totalBytes, totalBytes: totalBytes))
-        return CloudBackup.catalogSHA256(data)
+        return (published.id, digest)
     }
     public static func download(_ snapshot: CloudSnapshot, store: any CloudStore, scratch: URL,
                                 destination: URL, progress: @Sendable (CloudTransferProgress) async -> Void) async throws {

@@ -33,13 +33,16 @@ final class CloudBackupModel: ObservableObject {
     private var operation: Task<Void, Never>?
     private let credentials: CloudCredentials
     private let defaults: UserDefaults
+    private let retryDirectory: URL
     private var cleanedRetiredConnection = false
     private var stores: [CloudProvider: (id: UUID?, store: any CloudStore)] = [:]
     private var operationID = UUID()
     var wifiOnly: Bool { !AppPreferences.cellular() }
-    init(credentials: CloudCredentials = .init(), defaults: UserDefaults = .standard) {
+    init(credentials: CloudCredentials = .init(), defaults: UserDefaults = .standard,
+         retryDirectory: URL = URL.applicationSupportDirectory.appendingPathComponent("CloudAttempts", isDirectory: true)) {
         self.credentials = credentials
         self.defaults = defaults
+        self.retryDirectory = retryDirectory
     }
 
     func destinationForReview(_ provider: CloudProvider) -> CloudUploadDestination? {
@@ -86,11 +89,13 @@ final class CloudBackupModel: ObservableObject {
     func resetReceipts() {
         receipts = [:]
         for provider in CloudProvider.allCases {
+            CloudCatalogRetry.discard(in: retryDirectory, provider: provider)
             defaults.removeObject(forKey: "cloudReceipt." + provider.rawValue)
         }
         refresh()
     }
     func refresh() {
+        let activeConnection = activeProvider.flatMap { connectionIDs[$0] }
         if !cleanedRetiredConnection {
             do {
                 try credentials.removeRetiredConnection(defaults: defaults)
@@ -117,6 +122,11 @@ final class CloudBackupModel: ObservableObject {
                 connectionIDs[provider] = nil; receipts[provider] = nil
                 self.error = "Unlock your phone to access saved cloud connections."
             }
+        }
+        // The credentials check can fail while a provider response is pending.
+        // Never apply that operation's object checks or failures to a new sign-in.
+        if let activeProvider, connectionIDs[activeProvider] != activeConnection || !backupConnections.contains(activeProvider) {
+            operation?.cancel()
         }
         if !running, error == nil {
             if !connected.intersection(CloudProvider.backupProviders).isSubset(of: backupConnections) {
@@ -154,6 +164,7 @@ final class CloudBackupModel: ObservableObject {
             backupConnections.remove(provider)
             if listingProvider == provider { clearListing() }
             stores[provider] = nil; receipts[provider] = nil; connected.remove(provider)
+            CloudCatalogRetry.discard(in: retryDirectory, provider: provider)
             defaults.removeObject(forKey: "cloudReceipt." + provider.rawValue)
             phase = "Disconnected. Existing cloud backups are still there."
         } catch { self.error = error.localizedDescription }
@@ -180,6 +191,7 @@ final class CloudBackupModel: ObservableObject {
             self.backupConnections.remove(provider)
             self.clearListing()
             // Reconnecting may select another account. Never reuse the old receipts.
+            CloudCatalogRetry.discard(in: self.retryDirectory, provider: provider)
             self.receipts[provider] = .init(); self.persist(provider)
             self.stores[provider] = (login.connectionID, store); self.connected.insert(provider)
             self.phase = "\(provider.title) connected. Review this account to allow backups."
@@ -307,6 +319,10 @@ final class CloudBackupModel: ObservableObject {
                     let scratch = try Self.scratch()
                     defer { try? FileManager.default.removeItem(at: scratch) }
                     let store = try await self.store(provider, uploading: plan.snapshot.vaultID)
+                    try Task.checkCancellation()
+                    guard let connection = self.connectionIDs[provider] else { throw CloudError.configuration }
+                    let retry = CloudCatalogRetry(directory: self.retryDirectory, provider: provider,
+                                                 connectionID: connection, confirmedSnapshotID: previous.snapshotID)
                     var owners: [UUID: UUID] = [:]
                     for item in vault.items where plan.itemIDs.contains(item.id) {
                         owners[item.id] = item.id
@@ -314,20 +330,23 @@ final class CloudBackupModel: ObservableObject {
                         if let motion = item.companionID { owners[motion] = item.id }
                     }
                     let transferOrder = plan.snapshot.records.map { owners[$0.id] }
-                    let catalogSHA256 = try await CloudTransfer.upload(plan, store: store, scratch: scratch,
+                    let publication = try await CloudTransfer.publish(plan, store: store, scratch: scratch, retry: retry,
                         previouslyVerified: verifyAll || previous.vaultID != plan.snapshot.vaultID ? [] : previous.objects,
                         requireSpace: { bytes in try await MainActor.run { try StoragePreflight.require(bytes: bytes) } },
                         verified: { name in await self.recordObject(name, provider: provider) },
                         progress: { value in await self.showProgress(value, provider: provider, order: transferOrder) })
                     try Task.checkCancellation()
+                    guard vault.unlocked, self.libraryID == plan.snapshot.vaultID,
+                          self.connectionIDs[provider] == connection, self.backupConnections.contains(provider)
+                    else { throw CancellationError() }
                     var receipt = self.receipts[provider] ?? .init()
                     receipt.objects.formIntersection(plan.snapshot.records.flatMap { [$0.filename, $0.partsReceipt] })
                     receipt.itemIDs = plan.itemIDs
                     receipt.vaultID = plan.snapshot.vaultID; receipt.saved = Date(); receipt.needsBackup = false
-                    receipt.snapshotID = plan.snapshot.id
-                    receipt.catalogSHA256 = catalogSHA256
+                    receipt.snapshotID = publication.snapshotID
+                    receipt.catalogSHA256 = publication.catalogSHA256
                     receipt.revision = plan.revision
-                    receipt.connectionID = self.connectionIDs[provider]
+                    receipt.connectionID = connection
                     receipt.failedItemIDs = nil
                     self.receipts[provider] = receipt; self.persist(provider); completed += 1
                     if verifyAll { vault.recordVerifiedPhotoBackup(provider: provider, receipt: receipt) }

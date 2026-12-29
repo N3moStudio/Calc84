@@ -9,6 +9,8 @@ private actor MemoryCloud: CloudStore {
     var reportedSizes: [String: Int] = [:]
     var failAfter: Int?
     var corruptDownload = false
+    var loseCatalogReply = false
+    func loseNextCatalogReply() { loseCatalogReply = true }
     func configure(failAfter: Int? = nil, corruptDownload: Bool = false) {
         self.failAfter = failAfter; self.corruptDownload = corruptDownload
     }
@@ -23,10 +25,15 @@ private actor MemoryCloud: CloudStore {
     func upload(file: URL, path: String) async throws {
         if let failAfter, uploaded.count >= failAfter { throw CloudError.retry }
         files[path] = try Data(contentsOf: file); uploaded.append(path)
+        if loseCatalogReply && path.hasSuffix(".c84cloud") {
+            loseCatalogReply = false
+            throw URLError(.networkConnectionLost)
+        }
     }
     func download(path: String, to: URL, maximum: Int) async throws {
         downloaded.append(path)
-        guard var bytes = files[path], bytes.count <= maximum else { throw CloudError.missing }
+        guard var bytes = files[path] else { throw CloudError.missing }
+        guard bytes.count <= maximum else { throw VaultError.limit }
         if var errors = readErrors[path], !errors.isEmpty {
             let error = errors.removeFirst()
             readErrors[path] = errors
@@ -220,6 +227,123 @@ final class CloudBackupTests: XCTestCase {
         let reads = await store.downloaded, writes = await store.uploads()
         XCTAssertEqual(reads, [path])
         XCTAssertEqual(writes, [path])
+    }
+
+    func testRelaunchAfterLostPublicationReplyReusesOneCheckedCatalog() async throws {
+        let repo = try library(), store = MemoryCloud(), account = UUID()
+        let folder = root.appendingPathComponent("retry")
+        let item = try repo.add(data: Data([2, 3]), name: "local name.txt", contentType: "public.data")
+        let plan = try repo.cloudPlanIncludingAllForTest()
+        func attempt(_ confirmed: UUID? = nil) -> CloudCatalogRetry {
+            .init(directory: folder, provider: .mega, connectionID: account, confirmedSnapshotID: confirmed)
+        }
+        await store.loseNextCatalogReply()
+        do {
+            _ = try await CloudTransfer.publish(plan, store: store, scratch: root, retry: attempt(), progress: { _ in })
+            XCTFail("Lost reply cannot authorize a completed receipt")
+        } catch let error as URLError { XCTAssertEqual(error.code, .networkConnectionLost) }
+        let pending = try Data(contentsOf: folder.appendingPathComponent("mega.json"))
+        XCTAssertLessThan(pending.count, 1024)
+        let text = String(decoding: pending, as: UTF8.self)
+        for value in [password, item.name, item.id.uuidString, plan.snapshot.records[0].filename] {
+            XCTAssertFalse(text.contains(value))
+        }
+        repo.lock()
+        let reopened = VaultRepository(root: repo.root)
+        try reopened.unlock(password: password)
+        let fresh = try XCTUnwrap(reopened.automaticCloudPlan(provider: .mega, receipt: nil))
+        XCTAssertNotEqual(fresh.snapshot.id, plan.snapshot.id)
+        let confirmed = try await CloudTransfer.publish(fresh, store: store, scratch: root,
+                                                        retry: attempt(), progress: { _ in })
+        let bytes = await store.raw(plan.snapshot.path)
+        XCTAssertEqual(confirmed.snapshotID, plan.snapshot.id)
+        XCTAssertEqual(confirmed.catalogSHA256, CloudBackup.catalogSHA256(try XCTUnwrap(bytes)))
+        let object = plan.snapshot.objectPath(plan.snapshot.records[0])
+        let writes = await store.uploads(), reads = await store.downloaded
+        XCTAssertEqual(writes, [object, plan.snapshot.path])
+        XCTAssertEqual(reads, [object, object, plan.snapshot.path])
+        // A deliberate manual save after a receipt is a new recovery point.
+        let manual = try reopened.cloudPlan(provider: .mega)
+        let next = try await CloudTransfer.publish(manual, store: store, scratch: root,
+                                                   retry: attempt(confirmed.snapshotID), progress: { _ in })
+        XCTAssertEqual(next.snapshotID, manual.snapshot.id)
+    }
+
+    func testRetryCannotAdoptAnotherAccountsOrAnotherSelectionsCatalog() async throws {
+        let repo = try library(), store = MemoryCloud(), account = UUID()
+        let folder = root.appendingPathComponent("retry")
+        let item = try repo.add(data: Data([1]), name: "a", contentType: "public.data")
+        _ = try repo.add(data: Data([2]), name: "b", contentType: "public.data")
+        let initial = try repo.cloudPlanIncludingAllForTest()
+        let retry = CloudCatalogRetry(directory: folder, provider: .mega, connectionID: account, confirmedSnapshotID: nil)
+        _ = try await CloudTransfer.publish(initial, store: store, scratch: root, retry: retry, progress: { _ in })
+        let path = folder.appendingPathComponent("mega.json")
+        let marker = try Data(contentsOf: path)
+        let other = CloudCatalogRetry(directory: folder, provider: .mega, connectionID: UUID(), confirmedSnapshotID: nil)
+        let next = try repo.cloudPlan(provider: .mega)
+        let switched = try await CloudTransfer.publish(next, store: store, scratch: root, retry: other, progress: { _ in })
+        XCTAssertEqual(switched.snapshotID, next.snapshot.id)
+        try marker.write(to: path)
+        try repo.organize(ids: [item.id], albums: ["Summer"], tags: ["Lake"], mode: .add)
+        let edited = try repo.cloudPlan(provider: .mega)
+        XCTAssertEqual(edited.snapshot.records, initial.snapshot.records)
+        let updated = try await CloudTransfer.publish(edited, store: store, scratch: root, retry: retry, progress: { _ in })
+        XCTAssertEqual(updated.snapshotID, edited.snapshot.id)
+        _ = try repo.setCloudLock(ids: [item.id], enabled: true)
+        let excluded = try repo.cloudPlan(provider: .mega)
+        let newest = try await CloudTransfer.publish(excluded, store: store, scratch: root, retry: retry, progress: { _ in })
+        XCTAssertEqual(newest.snapshotID, excluded.snapshot.id)
+        let bytes = await store.raw(excluded.snapshot.path)
+        let selected = try CloudSnapshot.decode(XCTUnwrap(bytes))
+        XCTAssertEqual(try VaultRepository.validateCloudRecovery(selected, password: password), 1)
+        XCTAssertFalse(selected.records.contains { $0.id == item.id })
+        let reads = await store.downloaded
+        XCTAssertEqual(reads.filter { $0 == initial.snapshot.path }.count, 1)
+        CloudCatalogRetry.discard(in: folder, provider: .mega)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path.path))
+    }
+
+    func testUnacknowledgedCatalogMustMatchAndNetworkErrorsCannotCreateDuplicates() async throws {
+        let repo = try library(), store = MemoryCloud()
+        _ = try repo.add(data: Data([1]), name: "a", contentType: "public.data")
+        let plan = try repo.cloudPlanIncludingAllForTest()
+        let retry = CloudCatalogRetry(directory: root.appendingPathComponent("retry"), provider: .mega,
+                                      connectionID: UUID(), confirmedSnapshotID: nil)
+        _ = try await CloudTransfer.publish(plan, store: store, scratch: root, retry: retry, progress: { _ in })
+        let fresh = try repo.cloudPlan(provider: .mega)
+        await store.failReads(plan.snapshot.path, errors: [.authentication])
+        do {
+            _ = try await CloudTransfer.publish(fresh, store: store, scratch: root, retry: retry, progress: { _ in })
+            XCTFail("A failed connection must not count as a missing publication")
+        } catch CloudError.authentication {}
+        let before = await store.uploads(), bytes = await store.raw(plan.snapshot.path)
+        XCTAssertEqual(before.count, 2)
+        var changed = try XCTUnwrap(bytes)
+        changed[0] ^= 1
+        await store.replace(plan.snapshot.path, with: changed)
+        let result = try await CloudTransfer.publish(fresh, store: store, scratch: root, retry: retry, progress: { _ in })
+        XCTAssertEqual(result.snapshotID, fresh.snapshot.id)
+        let after = await store.uploads(), untouched = await store.raw(plan.snapshot.path)
+        XCTAssertEqual(untouched, changed)
+        XCTAssertEqual(after, before + [fresh.snapshot.path])
+    }
+
+    func testRetrySkipsChangedLengthCatalogWithoutRequestingOversizeDownload() async throws {
+        let repo = try library(), store = MemoryCloud()
+        _ = try repo.add(data: Data([7]), name: "a", contentType: "public.data")
+        let plan = try repo.cloudPlanIncludingAllForTest()
+        let retry = CloudCatalogRetry(directory: root.appendingPathComponent("retry"), provider: .mega,
+                                      connectionID: UUID(), confirmedSnapshotID: nil)
+        _ = try await CloudTransfer.publish(plan, store: store, scratch: root, retry: retry, progress: { _ in })
+        let bytes = await store.raw(plan.snapshot.path)
+        let oversized = try XCTUnwrap(bytes) + Data([0])
+        await store.replace(plan.snapshot.path, with: oversized)
+        let fresh = try repo.cloudPlan(provider: .mega)
+        let confirmed = try await CloudTransfer.publish(fresh, store: store, scratch: root, retry: retry, progress: { _ in })
+        XCTAssertEqual(confirmed.snapshotID, fresh.snapshot.id)
+        let reads = await store.downloaded, previous = await store.raw(plan.snapshot.path)
+        XCTAssertEqual(reads.filter { $0 == plan.snapshot.path }.count, 1, "No read of the enlarged copy")
+        XCTAssertEqual(previous, oversized)
     }
     func testPauseAtPublishBoundaryLeavesOnlyVerifiedObjects() async throws {
         let repo = try library()

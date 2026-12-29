@@ -31,6 +31,39 @@ final class CloudConsentTests: XCTestCase {
         cloud.refresh()
     }
 
+    func testRefreshCancelsOnlyWhenActiveUploadApprovalChanges() async throws {
+        enum Change: CaseIterable { case unavailable, replaced, revoked }
+        for change in Change.allCases {
+            let target = CloudProvider.koofr
+            try signIn(target, "one@example.invalid")
+            cloud.approve(try XCTUnwrap(cloud.destinationForReview(target)), vault: vault)
+            XCTAssertTrue(cloud.backupConnections.contains(target))
+            let done = expectation(description: "Checked a pending response")
+            cloud.start(vault) {
+                defer { done.fulfill() }
+                self.cloud.activeProvider = target
+                self.cloud.refresh()
+                XCTAssertFalse(Task.isCancelled, "Reopening the cloud screen must not interrupt the same upload")
+                var login = try XCTUnwrap(self.credentials.load(target))
+                switch change {
+                case .unavailable:
+                    try self.credentials.remove(target)
+                case .replaced:
+                    login.connectionID = UUID()
+                    try self.credentials.save(login, for: target)
+                case .revoked:
+                    login.approvedLibraryID = nil
+                    try self.credentials.save(login, for: target)
+                }
+                self.cloud.refresh()
+                XCTAssertTrue(Task.isCancelled, "An old provider callback must not change the newly loaded status")
+            }
+            await fulfillment(of: [done], timeout: 5)
+            XCTAssertFalse(vault.busy || cloud.running)
+            XCTAssertNil(cloud.error)
+        }
+    }
+
     func testChangingAccountsBlocksAllUploadPathsWithoutChangingExclusions() throws {
         for provider in CloudProvider.backupProviders {
             try signIn(provider, "one@example.invalid")
