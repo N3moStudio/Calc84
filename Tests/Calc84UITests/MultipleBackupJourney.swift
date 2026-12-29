@@ -5,7 +5,7 @@ extension Calc84UITests {
     private var familyKey: String { "orchard-family-test" }
     private var schoolKey: String { "orchard-school-test" }
 
-    private func prepareBackupPair() {
+    private func prepareBackupPair(includeParts: Bool = false) {
         let files = XCUIApplication(bundleIdentifier: "com.apple.DocumentsApp")
         files.activate()
         let browse = files.tabBars["DOC.browsingModeTabBar"].buttons["Browse"]
@@ -13,6 +13,7 @@ extension Calc84UITests {
         XCTAssertTrue(title.waitForExistence(timeout: 30))
 
         let exporter = XCUIApplication(bundleIdentifier: "studio.n3mo.files-sample-exporter")
+        if includeParts { exporter.launchArguments.append("--numbered-backup") }
         exporter.launch()
         waitForInteractive(exporter.buttons["Prepare backup pair"])
         exporter.buttons["Prepare backup pair"].tap()
@@ -79,21 +80,22 @@ extension Calc84UITests {
         XCTAssertFalse(app.buttons["View Library"].exists)
     }
 
+    private func libraryFile(_ name: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "File, \(name),")).firstMatch
+    }
+
     private func checkPairInLibraryAfterRelaunch() {
-        func file(_ name: String) -> XCUIElement {
-            app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "File, \(name),")).firstMatch
-        }
         func checkLibrary() {
             XCTAssertTrue(app.buttons["2 Snaps"].waitForExistence(timeout: 15))
-            XCTAssertTrue(file("Picnic.txt").waitForExistence(timeout: 8))
-            XCTAssertTrue(file("Timetable.txt").waitForExistence(timeout: 8))
+            XCTAssertTrue(libraryFile("Picnic.txt").waitForExistence(timeout: 8))
+            XCTAssertTrue(libraryFile("Timetable.txt").waitForExistence(timeout: 8))
         }
         checkLibrary()
         app.terminate()
         app.launch()
         XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 15))
-        XCTAssertFalse(file("Picnic.txt").exists)
-        XCTAssertFalse(file("Timetable.txt").exists)
+        XCTAssertFalse(libraryFile("Picnic.txt").exists)
+        XCTAssertFalse(libraryFile("Timetable.txt").exists)
         enter("963852"); holdEquals()
         checkLibrary()
     }
@@ -111,7 +113,7 @@ extension Calc84UITests {
         revealSetup(choose)
         XCTAssertEqual(choose.label, "Choose Backup Files")
         choose.tap()
-        selectBackupPair()
+        selectBackupSamples()
         let next = app.buttons["backup.openMultiple"]
         revealSetup(next)
         XCTAssertFalse(app.secureTextFields["Source recovery key or file password"].exists)
@@ -134,7 +136,7 @@ extension Calc84UITests {
         prepareBackupPair()
         openDisposableLibrary()
         tap("Add to Library"); tap("From a Backup"); tap("Choose Backup Files")
-        selectBackupPair()
+        selectBackupSamples()
         checkPairForm()
         app.buttons["backup.priority.1"].tap()
         let choices = [app.buttons["backup.priorityChoice.1"], app.buttons["backup.priorityChoice.2"]]
@@ -178,10 +180,10 @@ extension Calc84UITests {
     }
 
     func testMultipleBackupsFromFilesCancelBeforeImport() throws {
-        prepareBackupPair()
+        prepareBackupPair(includeParts: true)
         openDisposableLibrary()
         tap("Add to Library"); tap("Import from Files"); tap("Choose Files")
-        selectBackupPair()
+        selectBackupSamples()
         checkPairForm()
         // Automatic must work even when keys are entered in reverse order.
         openPair(schoolKey, familyKey)
@@ -196,5 +198,44 @@ extension Calc84UITests {
         XCTAssertFalse(app.buttons["files.apply"].isEnabled)
         tap("Close")
         XCTAssertTrue(app.buttons["0 Snaps"].waitForExistence(timeout: 10))
+        verifyNumberedBackupRetry()
+    }
+
+    private func verifyNumberedBackupRetry() {
+        // The cancelled pair must not carry over. Choose only Family's outer
+        // parts, in reverse order, then supply the missing middle part alone.
+        func part(_ ordinal: Int) -> String {
+            String(format: "Library %03d of 3 - 84C0FFEE.calc84part", ordinal)
+        }
+        tap("Add to Library"); tap("From a Backup"); tap("Choose Backup Files")
+        selectBackupSamples([part(3), part(1)])
+        let missing = app.staticTexts["backup.missingParts"]
+        XCTAssertTrue(missing.waitForExistence(timeout: 30))
+        XCTAssertEqual(missing.label, "Missing part 2 of 3. Your other selections are still here.")
+        let key = app.secureTextFields["Backup key or file password"]
+        XCTAssertFalse(key.exists || app.buttons["backup.openMultiple"].exists)
+        XCTAssertFalse(app.buttons["Review Backup"].exists || app.buttons["backup.apply"].exists)
+        tap("Add Missing Parts")
+        selectBackupSamples([part(2)])
+        XCTAssertTrue(app.staticTexts["Library · 3 parts"].waitForExistence(timeout: 30))
+        XCTAssertFalse(missing.exists || app.buttons["Add Missing Parts"].exists)
+        XCTAssertFalse(app.buttons["backup.openMultiple"].exists || app.buttons["backup.openAll"].exists)
+        waitForInteractive(key)
+        XCTAssertFalse(app.buttons["Review Backup"].isEnabled)
+        key.tap(); key.typeText(familyKey)
+        tap("Review Backup")
+        let apply = app.buttons["backup.apply"]
+        XCTAssertTrue(apply.waitForExistence(timeout: 45))
+        waitForInteractive(apply)
+        XCTAssertEqual(apply.label, "Import 1 item")
+        XCTAssertEqual(app.buttons["backup.more"].label, "1 backup")
+        XCTAssertTrue(app.staticTexts["Picnic.txt"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["Timetable.txt"].exists || app.buttons["View Library"].exists)
+        apply.tap()
+        XCTAssertTrue(app.buttons["View Library"].waitForExistence(timeout: 45))
+        tap("View Library")
+        XCTAssertTrue(app.buttons["1 Snap"].waitForExistence(timeout: 15))
+        XCTAssertTrue(libraryFile("Picnic.txt").waitForExistence(timeout: 8))
+        XCTAssertFalse(libraryFile("Timetable.txt").exists)
     }
 }

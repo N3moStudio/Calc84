@@ -155,13 +155,16 @@ extension Calc84UITests {
         cell.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
 
-    /// A single trip through the real document picker. The caller must also
-    /// confirm the app received both backups before entering any passwords.
-    func selectBackupPair() {
+    /// Pick one or two named files in one trip. The caller checks which
+    /// logical archives reached Calc84 before entering any credentials.
+    func selectBackupSamples(_ names: [String] = ["Family.calc84backup", "School.calc84backup"]) {
+        guard (1...2).contains(names.count), Set(names).count == names.count else {
+            return XCTFail("Expected one or two distinct sample names")
+        }
         openSampleDownloads(app)
         let picker = filesNavigation(app)
         let label = NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Open", "Open (")
-        let samples = ["Family.calc84backup", "School.calc84backup"].map { fileCell($0, in: app) }
+        let samples = names.map { fileCell($0, in: app) }
         // Some versions expose a count, some expose selected cells, others
         // only expose an enabled Open. Never toggle a selection on a guess.
         func selectedCount() -> Int? {
@@ -197,11 +200,11 @@ extension Calc84UITests {
             }
         }
         for _ in 0..<2 {
-            guard ready(2), let button = openFilesButton(in: picker, matching: label) else { break }
+            guard ready(samples.count), let button = openFilesButton(in: picker, matching: label) else { break }
             button.tap()
             if picker.waitForNonExistence(timeout: 8) { return }
         }
-        XCTAssertTrue(picker.waitForNonExistence(timeout: 45), "Files did not return the two selected samples")
+        XCTAssertTrue(picker.waitForNonExistence(timeout: 45), "Files did not return the selected sample files")
     }
 
     func verifyNativeFilesImport() throws {

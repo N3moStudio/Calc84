@@ -1,5 +1,5 @@
 import SwiftUI
-import CalcCore
+@testable import CalcCore
 
 /// Only this disposable simulator app exposes its Documents folder in Files.
 @main
@@ -30,6 +30,17 @@ private struct SampleView: View {
                 try repo.create(password: password)
                 _ = try repo.add(data: Data("Sample for \(name)".utf8), name: file, contentType: "public.plain-text")
                 try repo.exportBackup(to: downloads.appendingPathComponent(name + ".calc84backup"))
+            }
+            if CommandLine.arguments.contains("--numbered-backup") {
+                // Keep both originals. Exercise the production splitter with a
+                // tiny test-only part size and predictable names in Files.
+                let archive = downloads.appendingPathComponent("Family.calc84backup")
+                let size = try BackupArchiveSource.single(archive).size()
+                guard let id = UUID(uuidString: "84C0FFEE-0000-4000-8000-000000000001") else {
+                    throw VaultError.invalidBackup
+                }
+                let parts = try BackupPartSet.split(archive, into: downloads, partBytes: (size + 2) / 3, id: id)
+                guard parts.urls.count == 3 else { throw VaultError.invalidBackup }
             }
             status = "Saved two backups to Downloads"
         } catch { status = error.localizedDescription }
