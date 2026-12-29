@@ -1,0 +1,47 @@
+name: Calc84 large Files backup
+on:
+  push:
+    branches: [codex/calc84-finish-41]
+    paths: [.github/workflows/large-backup.yml]
+permissions:
+  contents: read
+jobs:
+  transfer:
+    if: >-
+      github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' &&
+      github.ref == 'refs/heads/codex/calc84-finish-41' &&
+      github.event.head_commit.message == 'QA one 25 GB encrypted transfer'
+    runs-on: macos-26-intel
+    timeout-minutes: 95
+    env:
+      CALC84_CORE_ONLY: '1'
+      C84_LARGE_BYTES: '25000000000'
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check current revision and scratch capacity
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          kib=$(df -Pk "$RUNNER_TEMP" | awk 'END {print $4}')
+          echo "Scratch capacity in KiB $kib"
+          if (( kib * 1024 < C84_LARGE_BYTES * 2 + 5 * 1024 * 1024 * 1024 )); then
+            echo "::error::Insufficient scratch space for the 25 GB test. No transfer started."
+            exit 1
+          fi
+      - name: Verify a synthetic library before and after transfer
+        run: |
+          set -euo pipefail
+          python3 Scripts/prepare_math.py
+          test ! -e Tests/CalcCoreTests/LargeBackupRoundTrip.swift
+          cp Scripts/QA/LargeBackupRoundTrip.swift Tests/CalcCoreTests/
+          report="$RUNNER_TEMP/transfer.log"
+          if ! swift test --filter LargeBackupRoundTrip/testFilesRoundTrip >"$report" 2>&1; then
+            grep '^CALC84_LARGE ' "$report" || true
+            echo "::error::Large backup check failed."
+            exit 1
+          fi
+          grep '^CALC84_LARGE ' "$report"
+          grep -Fxq 'CALC84_LARGE PASS originalBytes=25000000000 parts=13 repeatSuggested=0 cleanup=true' "$report"
