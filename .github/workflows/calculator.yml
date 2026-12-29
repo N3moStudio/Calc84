@@ -155,7 +155,7 @@ jobs:
       - name: Verify Appearance, icons, albums, search and unlocked settings
         if: env.CHECKS == 'studio'
         run: python3 -u Scripts/review_native.py --phase studio
-      - name: Verify menu focus, outside taps, Equals and calculator Settings
+      - name: Check Camera, Done, mode, Equals and calculator Settings
         if: env.CHECKS == 'menu'
         run: python3 -u Scripts/review_native.py --phase menu
       - name: Check mode changes, keypad reactivation, calculator screens and backup reminders
