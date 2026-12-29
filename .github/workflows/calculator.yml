@@ -9,8 +9,8 @@ concurrency:
   group: calculator-${{ github.sha }}
   cancel-in-progress: false
 jobs:
-  # Check the shared multi-backup picker and the ARM64 simulator targets when the Apple
-  # silicon queue is backed up. This never counts as a simulator test.
+  # Compile camera, Photos recovery and backup flows with the pinned SDK.
+  # This is an ARM64 simulator build only. Each user journey runs separately.
   compile:
     if: github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' && github.ref == 'refs/heads/codex/calc84-finish-41' && github.event.head_commit.message == 'QA compile simulator targets'
     runs-on: macos-26-intel
