@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  # Run one current suite for the approved screens and verified import and export fixes.
+  # Only the newest current-app suite needs the Mac simulator pool.
   group: candidate-${{ github.event.head_commit.message == 'QA current app only' && github.ref || github.sha }}
   cancel-in-progress: true
 
@@ -180,6 +180,8 @@ jobs:
           }.items():
               if set(report['extraScreens'].get(group, {})) != states:
                   raise SystemExit('Missing ' + group + ' screenshots')
+          if len(set(report['extraScreens']['photos-recovery'].values())) != 2:
+              raise SystemExit('Photos must show distinct pending and completed states')
           PY
           python3 Scripts/review_gallery.py .build/phases/screens .build/review/native-review.json "$RUNNER_TEMP/Calc84-Comparison"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
