@@ -19,6 +19,47 @@ final class PasswordBackupModelTests: XCTestCase {
         XCTFail("Backup did not release its operation gate")
     }
 
+    func testCrashAfterCommitInvalidatesOlderFilesReceiptEvenWithFutureTimestamp() async throws {
+        let root = try workingDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let suite = "Calc84.receipt." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let recovery = VaultCode.generateRecovery()
+        let library = root.appendingPathComponent("library")
+        let engine = VaultEngine(root: library)
+        _ = try await engine.create(password: recovery)
+        let first = try await engine.add(data: Data([1]), name: "first", contentType: "public.data")
+        let vault = VaultModel(engine: engine)
+        let id = try await engine.identifier()
+        let copy = try await engine.backupExport(password: "our test file password")
+        let digest = try copy.writeWithDigest(to: root.appendingPathComponent("original.c84backup")) { _ in }
+        defaults.set(id.uuidString, forKey: "lastBackupLibraryID")
+        defaults.set(false, forKey: "libraryNeedsBackup")
+        defaults.set(Date.distantFuture.timeIntervalSince1970, forKey: "lastEncryptedExport")
+        defaults.set(digest.map { String(format: "%02x", $0) }.joined(), forKey: "lastBackupDigest")
+        defaults.set(copy.sourceRevision, forKey: "lastBackupRevision")
+        let current = await vault.savedCopyIsStale(libraryID: id, items: first, defaults: defaults)
+        XCTAssertFalse(current)
+        // The engine wrote the new document. No view-model callback ran.
+        _ = try await engine.add(data: Data([2]), name: "second", contentType: "public.data")
+        await engine.lock()
+        let clean = VaultEngine(root: library)
+        let restored = try await clean.unlock(password: recovery)
+        let reopened = VaultModel(engine: clean)
+        let stale = await reopened.savedCopyIsStale(libraryID: id, items: restored, defaults: defaults)
+        XCTAssertTrue(stale)
+        defaults.set(Data([0]), forKey: "lastBackupRevision")
+        let damaged = await reopened.savedCopyIsStale(libraryID: id, items: restored, defaults: defaults)
+        XCTAssertTrue(damaged)
+        defaults.removeObject(forKey: "lastBackupRevision")
+        let legacyCurrent = await reopened.savedCopyIsStale(libraryID: id, items: restored, defaults: defaults)
+        XCTAssertFalse(legacyCurrent)
+        defaults.set(1.0, forKey: "lastEncryptedExport")
+        let legacyStale = await reopened.savedCopyIsStale(libraryID: id, items: restored, defaults: defaults)
+        XCTAssertTrue(legacyStale)
+    }
+
     func testPasswordFileChecksOnlyWithItsPasswordAndRecordsItsExactDigest() async throws {
         let root = try workingDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

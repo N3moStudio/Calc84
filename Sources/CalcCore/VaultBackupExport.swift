@@ -11,6 +11,20 @@ import Crypto
 public struct VaultBackupExport: Sendable {
     /// The live library that owns this operation, even for an independent archive.
     public let libraryID: UUID
+    /// Describes the live library at snapshot time, before a file password
+    /// gives the archive its own identity. Contains no names or clear media.
+    public var sourceRevision: Data {
+        Self.revision(header: header, indexDigest: Data(SHA256.hash(data: index)))
+    }
+
+    static func revision(header: VaultHeader, indexDigest: Data) -> Data {
+        // Both the encrypted index and the recovery key wrapper can change.
+        var hash = SHA256()
+        hash.update(data: header.salt)
+        if let wrapper = header.wrappedKey { hash.update(data: wrapper) }
+        hash.update(data: indexDigest)
+        return Data(hash.finalize())
+    }
     private let header: VaultHeader
     private let key: SymmetricKey
     private let index: Data

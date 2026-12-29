@@ -19,6 +19,38 @@ final class VaultBackupExportTests: XCTestCase {
         XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: root.path).contains { $0.hasPrefix("snapshot-") }, file: file, line: line)
     }
 
+    func testFilesRevisionBelongsToTheCapturedIndexAcrossUnlockAndLateMutation() async throws {
+        let folder = root.appendingPathComponent("live")
+        let engine = VaultEngine(root: folder)
+        _ = try await engine.create(password: password)
+        let items = try await engine.add(data: Data([1, 2]), name: "first.jpg", contentType: "public.jpeg")
+        let first = try XCTUnwrap(items.first)
+        let original = try await engine.backupRevision()
+        XCTAssertEqual(original.count, 32)
+        let prepared = try await engine.backupExport(password: "separate file password")
+        XCTAssertEqual(prepared.sourceRevision, original)
+        let folderCopy = try await engine.exportWithRevision(to: root.appendingPathComponent("file.c84backup"))
+        XCTAssertEqual(folderCopy, original)
+        await engine.lock()
+        do {
+            _ = try await engine.backupRevision()
+            XCTFail("A locked library cannot attest to a backup")
+        } catch VaultError.locked {}
+        let next = VaultEngine(root: folder)
+        _ = try await next.unlock(password: password)
+        let unchanged = try await next.backupRevision()
+        XCTAssertEqual(unchanged, original)
+        _ = try await next.organize(ids: [first.id], albums: ["Garden"], tags: ["Spring"], mode: .add)
+        let edited = try await next.backupRevision()
+        XCTAssertNotEqual(edited, original)
+        _ = try await next.add(data: Data([3, 4]), name: "next.jpg", contentType: "public.jpeg")
+        let current = try await next.backupRevision()
+        XCTAssertNotEqual(current, edited)
+        XCTAssertEqual(prepared.sourceRevision, original)
+        let latest = try await next.backupExport()
+        XCTAssertEqual(latest.sourceRevision, current)
+    }
+
     func testCapturedExportFinishesAfterEngineLockAndRestoresExactBytes() async throws {
         let engine = VaultEngine(root: root.appendingPathComponent("engine"))
         _ = try await engine.create(password: password)

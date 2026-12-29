@@ -1041,8 +1041,10 @@ public final class VaultRepository {
               test.manifest?.albumDirectory == manifest.albumDirectory,
               test.manifest?.albumPreferences == manifest.albumPreferences,
               test.manifest?.cloudPreferences == manifest.cloudPreferences else { throw VaultError.invalidBackup }
+        let indexDigest = Data(SHA256.hash(data: index))
         return RecoveryReplacement(libraryID: header.id, digest: try BackupCopy.digest(archive),
-            original: original, indexDigest: Data(SHA256.hash(data: index)), replacement: replacement)
+            sourceRevision: VaultBackupExport.revision(header: candidate, indexDigest: indexDigest),
+            original: original, indexDigest: indexDigest, replacement: replacement)
     }
 
     func finishReplacement(_ proposal: RecoveryReplacement, saved: URL) throws {
@@ -1079,6 +1081,15 @@ public final class VaultRepository {
     }
 
     public func exportBackup(to url: URL, progress: @Sendable (BackupProgress) -> Void = { _ in }) throws {
+        _ = try exportWithRevision(to: url, progress: progress)
+    }
+
+    func backupRevision() throws -> Data {
+        guard let header, key != nil, manifest != nil else { throw VaultError.locked }
+        return try VaultBackupExport.revision(header: header, indexDigest: reviewRevision())
+    }
+
+    func exportWithRevision(to url: URL, progress: @Sendable (BackupProgress) -> Void) throws -> Data {
         guard let header, let key, manifest != nil else { throw VaultError.locked }
         let index = try committedIndex()
         var resources: [UUID: URL] = [:]
@@ -1092,6 +1103,7 @@ public final class VaultRepository {
         let prepared = try Calc84BackupArchive.prepare(header: JSONEncoder().encode(header),
             index: index, resources: resources, orderedIDs: items.map(\.id), key: key, progress: progress)
         try Calc84BackupArchive.write(prepared, sources: resources, to: url, progress: progress)
+        return VaultBackupExport.revision(header: header, indexDigest: Data(SHA256.hash(data: index)))
     }
 
     /// Capture authenticated metadata and read-only export authority without
