@@ -463,11 +463,17 @@ struct AlbumLibraryView: View {
                             LinearGradient(colors: [.clear, .black.opacity(0.85)], startPoint: .center, endPoint: .bottom)
                         }
                         .overlay(alignment: .bottomLeading) {
-                            Text(name).font(.subheadline.weight(.semibold))
-                                .multilineTextAlignment(.leading)
-                                .lineLimit(textSize.isAccessibilitySize ? 3 : 2)
-                                .foregroundStyle(.white).shadow(color: .black.opacity(0.8), radius: 2)
-                                .padding(10)
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text(name).multilineTextAlignment(.leading)
+                                    .lineLimit(textSize.isAccessibilitySize ? 3 : 2)
+                                if allAlbums && pinned {
+                                    Image(systemName: "pin.fill").font(.caption)
+                                        .fixedSize().accessibilityHidden(true)
+                                }
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white).shadow(color: .black.opacity(0.8), radius: 2)
+                            .padding(10)
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
