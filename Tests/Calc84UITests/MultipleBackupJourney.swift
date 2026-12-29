@@ -40,7 +40,7 @@ extension Calc84UITests {
         XCTAssertFalse(app.buttons["Add Backup to Setup"].exists)
     }
 
-    private func enterBackupKey(_ key: String, in id: String) {
+    func enterBackupKey(_ key: String, in id: String) {
         let field = app.secureTextFields[id]
         waitForInteractive(field)
         field.tap()

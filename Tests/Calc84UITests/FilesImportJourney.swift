@@ -432,11 +432,10 @@ extension Calc84UITests {
         tap("Choose Backup Files")
         let archive = "\(name)-sample.calc84backup"
         selectSample(archive, until: app.staticTexts[archive])
-        let key = app.secureTextFields["Backup key or file password"]
-        XCTAssertTrue(key.waitForExistence(timeout: 8))
-        key.tap()
-        key.typeText("orchard-rain-test-key")
-        tap("Review Backup")
+        enterBackupKey("orchard-rain-test-key", in: "Backup key or file password")
+        let review = app.buttons["Review Backup"]
+        waitForStableControl(review)
+        review.tap()
     }
 
     private func document(_ name: String) -> XCUIElement {
@@ -563,15 +562,19 @@ extension Calc84UITests {
         }
         choose("Orchard")
         typeSourceKey("orchard-rain-test-key")
+        waitForStableControl(add)
         add.tap()
-        XCTAssertTrue(add.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(observeUI(timeout: 30) { !add.exists || self.app.alerts.firstMatch.exists })
+        XCTAssertFalse(app.alerts.firstMatch.exists || add.exists)
+        let queued = app.staticTexts["Orchard-sample.calc84backup"].firstMatch
+        revealSetup(queued)
+        XCTAssertTrue(queued.exists)
         choose("Meadow")
         typeSourceKey("unused-test-key")
         choose("Harbor")
         revealSetup(clear)
         clear.tap()
         XCTAssertTrue(sourceKey.waitForNonExistence(timeout: 5))
-        let queued = app.staticTexts["Orchard-sample.calc84backup"].firstMatch
         revealSetup(queued)
         XCTAssertTrue(queued.exists)
         createDisposableLibrary(fromBackups: true)

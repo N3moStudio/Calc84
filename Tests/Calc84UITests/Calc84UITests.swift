@@ -495,25 +495,25 @@ final class Calc84UITests: XCTestCase {
         XCTFail("Control did not become interactive", file: file, line: line)
     }
 
-    // A moving form can expose a switch before its final tap location.
+    // A moving form can expose a control before its final tap location.
     // Even on a busy host, obtain both samples without tapping twice.
-    func waitForStableSwitch(_ toggle: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+    func waitForStableControl(_ control: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         var previous: CGRect?
         let stable = observeUI(minimumSamples: 2) {
-            guard toggle.exists, toggle.isEnabled, toggle.isHittable else {
+            guard control.exists, control.isEnabled, control.isHittable else {
                 previous = nil
                 return false
             }
-            let frame = toggle.frame
+            let frame = control.frame
             defer { previous = frame.isEmpty ? nil : frame }
             guard let before = previous, !frame.isEmpty else { return false }
             return abs(frame.midX - before.midX) <= 1 && abs(frame.midY - before.midY) <= 1 &&
                 abs(frame.width - before.width) <= 1 && abs(frame.height - before.height) <= 1
         }
         guard !stable else { return }
-        let exists = toggle.exists
-        print("QA_TARGET line=\(line) exists=\(exists) enabled=\(exists && toggle.isEnabled) hit=\(exists && toggle.isHittable)")
-        XCTFail("Switch did not settle in a tappable position", file: file, line: line)
+        let exists = control.exists
+        print("QA_TARGET line=\(line) exists=\(exists) enabled=\(exists && control.isEnabled) hit=\(exists && control.isHittable)")
+        XCTFail("Control did not settle in a tappable position", file: file, line: line)
     }
 
     private func acknowledgeSavedKey() {
@@ -522,7 +522,7 @@ final class Calc84UITests: XCTestCase {
         let thumb = saved.switches.firstMatch
         let toggle = thumb.exists && thumb.isEnabled && thumb.isHittable ? thumb : saved
         revealSetup(toggle)
-        waitForStableSwitch(toggle)
+        waitForStableControl(toggle)
         XCTAssertEqual(saved.value as? String, "0")
         // SwiftUI sometimes exposes only the whole Form row, whose center
         // can land in the space between the key acknowledgement and its switch.
@@ -653,9 +653,20 @@ final class Calc84UITests: XCTestCase {
         }
         let create = app.buttons[fromBackups ? "Create Library from Backups" : "Create Library"]
         revealSetup(create)
+        waitForStableControl(create)
         XCTAssertTrue(create.isEnabled)
         create.tap()
-        XCTAssertTrue(app.buttons["Add to Library"].waitForExistence(timeout: 30))
+        guard app.buttons["Add to Library"].waitForExistence(timeout: 30) else {
+            // A form can contain a recovery key. Diagnose transitions only.
+            let state = [
+                fromBackups, create.exists && create.isEnabled,
+                app.navigationBars["Welcome"].exists, app.alerts.firstMatch.exists,
+                app.progressIndicators.firstMatch.exists, app.buttons["Equals"].exists && app.buttons["Equals"].isHittable,
+                app.staticTexts["setup.remainingRequirement"].exists
+            ].map { $0 ? "1" : "0" }.joined()
+            print("QA_SETUP state=\(state)")
+            return XCTFail("One confirmed Create Library tap did not open Library")
+        }
     }
 
     private func verifyPreparedBackupSurvivesBackground(resumeFromLibrary: Bool = false) throws {
@@ -828,26 +839,20 @@ final class Calc84UITests: XCTestCase {
         XCTAssertTrue(toggle.isEnabled && toggle.isHittable)
         toggle.tap()
         let covered = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Hidden photo'")).firstMatch
-        func waitForControl(_ control: XCUIElement) {
-            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                control.exists && control.isHittable && control.isEnabled
-            }, object: nil)
-            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
-        }
         func resumeAfterLock() {
-            waitForControl(app.buttons["Equals"])
+            waitForInteractive(app.buttons["Equals"])
             let display = app.descendants(matching: .any).matching(identifier: "Calculator display").firstMatch
             XCTAssertEqual(display.value as? String, "0")
             XCTAssertFalse(app.buttons["Snap Options"].exists)
             XCTAssertFalse(covered.exists)
             enter("963852"); holdEquals()
-            waitForControl(covered)
+            waitForInteractive(covered)
         }
-        waitForControl(covered)
+        waitForInteractive(covered)
         capture("review-concealed")
         XCTAssertFalse(app.buttons["library.hidden"].exists)
         let add = app.buttons["Add to Library"].firstMatch
-        waitForControl(add)
+        waitForInteractive(add)
         XCTAssertGreaterThanOrEqual(add.frame.height, 43.9)
         XCTAssertGreaterThanOrEqual(add.frame.width, 43.9)
 
@@ -855,20 +860,20 @@ final class Calc84UITests: XCTestCase {
         // with the same consent and selection protections as the manager.
         libraryTabBar.buttons["Collections"].tap()
         let hiddenShortcut = app.buttons["Hidden"].firstMatch
-        waitForControl(hiddenShortcut)
+        waitForInteractive(hiddenShortcut)
         hiddenShortcut.tap()
         let hiddenManager = app.navigationBars["Hide Preview"]
         XCTAssertTrue(hiddenManager.waitForExistence(timeout: 8))
         let segment = app.segmentedControls.buttons["Hidden"].firstMatch
-        waitForControl(segment)
+        waitForInteractive(segment)
         XCTAssertTrue(segment.isSelected)
-        waitForControl(covered)
+        waitForInteractive(covered)
         XCTAssertFalse(photo.exists)
         XCTAssertFalse(app.buttons["preview.apply"].firstMatch.isEnabled)
         let hiddenSort = app.buttons["hidden.sortMenu"].firstMatch
-        waitForControl(hiddenSort)
+        waitForInteractive(hiddenSort)
         hiddenSort.tap()
-        waitForControl(app.buttons["Date Imported"].firstMatch)
+        waitForInteractive(app.buttons["Date Imported"].firstMatch)
         XCTAssertTrue(app.buttons["Custom Order"].exists)
         XCTAssertFalse(app.buttons["Custom Order"].isEnabled)
         try captureCalculator("hidden-sort")
@@ -881,41 +886,48 @@ final class Calc84UITests: XCTestCase {
         openLibrarySettings()
         let manager = app.buttons["settings.hidePreview"].firstMatch
         reveal(manager)
-        waitForControl(manager)
+        waitForStableControl(manager)
         manager.tap()
+        XCTAssertTrue(app.navigationBars["Hide Preview"].waitForExistence(timeout: 8))
+        let noneVisible = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS %@", "No Visible Items")).firstMatch
+        XCTAssertTrue(noneVisible.waitForExistence(timeout: 8))
         let visible = app.segmentedControls.buttons["Visible"].firstMatch
-        waitForControl(visible)
+        waitForInteractive(visible)
         XCTAssertTrue(visible.isSelected)
-        waitForControl(segment)
-        segment.tap()
-        XCTAssertTrue(segment.isSelected)
+        let hidden = app.segmentedControls.buttons["Hidden"].firstMatch
+        waitForStableControl(hidden)
+        hidden.tap()
+        XCTAssertTrue(observeUI { hidden.exists && hidden.isSelected })
+        XCTAssertTrue(noneVisible.waitForNonExistence(timeout: 8))
         let apply = app.buttons["preview.apply"].firstMatch
         XCTAssertTrue(apply.waitForExistence(timeout: 6))
         XCTAssertFalse(apply.isEnabled)
-        waitForControl(hiddenSort)
-        XCTAssertEqual(hiddenSort.value as? String, "Date Imported, newest first")
+        let savedSort = app.buttons["hidden.sortMenu"].firstMatch
+        waitForInteractive(savedSort)
+        XCTAssertEqual(savedSort.value as? String, "Date Imported, newest first")
         try captureCalculator("hidden-manager")
-        waitForControl(covered)
+        waitForInteractive(covered)
         covered.tap()
-        waitForControl(apply)
+        waitForInteractive(apply)
         apply.tap()
         XCTAssertTrue(app.staticTexts["Show Selected Previews?"].waitForExistence(timeout: 6))
         tap("Cancel")
         back()
         let lockManager = app.buttons["settings.photoLock"].firstMatch
         reveal(lockManager)
-        waitForControl(lockManager)
+        waitForInteractive(lockManager)
         lockManager.tap()
         let unlocked = app.segmentedControls.buttons["Unlocked"].firstMatch
-        waitForControl(unlocked)
+        waitForInteractive(unlocked)
         XCTAssertTrue(unlocked.isSelected)
         back()
         closeLibrarySettings()
-        waitForControl(covered)
+        waitForInteractive(covered)
         let question = app.staticTexts["View hidden photo?"]
         let checkbox = app.buttons["Don’t ask again for this session"]
         func ask() {
-            waitForControl(covered)
+            waitForInteractive(covered)
             covered.tap()
             XCTAssertTrue(question.waitForExistence(timeout: 8))
             XCTAssertEqual(checkbox.value as? String, "Unchecked")
@@ -925,7 +937,7 @@ final class Calc84UITests: XCTestCase {
         let yes = app.buttons["Yes"].firstMatch
         let no = app.buttons["No"].firstMatch
         for control in [checkbox, yes, no] {
-            waitForControl(control)
+            waitForInteractive(control)
             XCTAssertGreaterThanOrEqual(control.frame.height, 43.9)
             XCTAssertGreaterThanOrEqual(control.frame.width, 43.9)
         }
@@ -935,17 +947,17 @@ final class Calc84UITests: XCTestCase {
         checkbox.tap(); tap("No")
         XCTAssertTrue(question.waitForNonExistence(timeout: 8))
         ask(); tap("Yes")
-        waitForControl(app.buttons["Snap Options"])
+        waitForInteractive(app.buttons["Snap Options"])
         let center = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         center.press(forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: 0, dy: 130)),
                      withVelocity: .slow, thenHoldForDuration: 0.2)
         XCTAssertTrue(app.buttons["Snap Options"].waitForNonExistence(timeout: 8))
-        waitForControl(covered)
+        waitForInteractive(covered)
         ask(); checkbox.tap(); tap("Yes")
         tap("Close")
-        waitForControl(covered)
+        waitForInteractive(covered)
         covered.tap()
-        waitForControl(app.buttons["Snap Options"])
+        waitForInteractive(app.buttons["Snap Options"])
         XCTAssertFalse(question.exists)
         tap("Lock & Return to Calculator")
         resumeAfterLock()
@@ -954,22 +966,22 @@ final class Calc84UITests: XCTestCase {
         app.activate()
         resumeAfterLock()
         ask(); checkbox.tap(); tap("Yes")
-        waitForControl(app.buttons["Snap Options"])
+        waitForInteractive(app.buttons["Snap Options"])
         XCUIDevice.shared.press(.home)
         app.activate()
         resumeAfterLock()
         ask(); tap("No")
-        waitForControl(covered)
+        waitForInteractive(covered)
         app.terminate()
         app.launch()
         resumeAfterLock()
         XCTAssertEqual(app.buttons["library.filterMenu"].firstMatch.value as? String, "All, Date Captured, newest first")
         libraryTabBar.buttons["Collections"].tap()
-        waitForControl(hiddenShortcut)
+        waitForInteractive(hiddenShortcut)
         hiddenShortcut.tap()
-        waitForControl(hiddenSort)
+        waitForInteractive(hiddenSort)
         XCTAssertEqual(hiddenSort.value as? String, "Date Imported, newest first")
-        waitForControl(covered)
+        waitForInteractive(covered)
         XCTAssertFalse(photo.exists)
     }
 

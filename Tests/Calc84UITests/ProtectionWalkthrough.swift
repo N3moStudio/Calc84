@@ -124,7 +124,7 @@ extension Calc84UITests {
 
     func hideSelectedPreviews(file: StaticString = #filePath, line: UInt = #line) throws {
         let toggle = protectionControl("preview", false)
-        waitForStableSwitch(toggle, file: file, line: line)
+        waitForStableControl(toggle, file: file, line: line)
         try checkSwitchThumb(toggle, file: file, line: line)
         toggle.tap()
         let on = protectionControl("preview", true, line: line)

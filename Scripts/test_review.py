@@ -554,11 +554,16 @@ class ReviewTests(unittest.TestCase):
         with patch('review_native.simctl'), patch('review_native.verify_screens') as verify:
             Review.backups(stub)
             verify.assert_called_once()
-        self.assertEqual(len(stub.xcode.call_args.args[1]), 8)
+        self.assertEqual(len(stub.xcode.call_args.args[1]), 11)
+        self.assertIn(APP + '/BackupSelectionTests/testSingleSetupVerifiesOnAddAndCanRetryCreationWithoutThePickerCopy',
+                      stub.xcode.call_args.args[1])
+        self.assertIn(APP + '/BackupSelectionTests/testSingleSetupBindsKeyToSelectionAndDiscardsCancelledOrStaleResults',
+                      stub.xcode.call_args.args[1])
         self.assertIn(APP + '/MemoryGridTests/testDocumentCaptionBelongsOnlyToTheCurrentVisibleLibraryCell',
                       stub.xcode.call_args.args[1])
         self.assertEqual(stub.independent_ui.call_args.args[0], {
-            UI + '/' + UI + '/' + method for method in (BACKUP_ROUTE, 'testManualBackupAcrossBackground')})
+            UI + '/' + UI + '/' + method for method in (
+                BACKUP_ROUTE, 'testManualBackupAcrossBackground', 'testHiddenPreviewConsentEndsAtLock')})
         self.assertEqual(BACKUP_ROUTE_SCREENS, [
             'overlap-review', 'overlap-organization', 'overlap-complete', 'overlap-library',
             'overlap-missing', 'overlap-confirm', 'overlap-updated', 'overlap-restored',
