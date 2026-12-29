@@ -626,21 +626,27 @@ public final class VaultRepository {
         guard let manifest else { throw VaultError.locked }
         return manifest.albumPreferences ?? [:]
     }
-    public func organize(ids: Set<UUID>, albums: [String], tags: [String], mode: OrganizationMode) throws {
+    @discardableResult
+    public func organize(ids: Set<UUID>, albums: [String], tags: [String], mode: OrganizationMode) throws -> Bool {
         guard let key, let header, var next = manifest else { throw VaultError.locked }
         let order = mode == .add && !albums.isEmpty ? next.nextAlbumOrder : 0
+        var changed = false
         var changedAlbums = Set<String>()
         for i in try selectedIndices(ids) {
             let names = LibraryOrganization.applying(albums, to: next.items[i].albumNames, mode: mode, limit: 100)
             let labels = LibraryOrganization.applying(tags, to: next.items[i].tags ?? [], mode: mode, limit: 64)
             guard names.count <= 24, labels.count <= 32 else { throw VaultError.limit }
+            guard names != next.items[i].albumNames || labels != (next.items[i].tags ?? []) else { continue }
+            changed = true
             changedAlbums.formUnion(Set(next.items[i].albumNames).symmetricDifference(names))
             next.items[i].setAlbums(names) { _ in order }
             next.items[i].tags = labels
         }
+        guard changed else { return false }
         next.touchAlbums(changedAlbums)
         cleanAlbumCovers(&next)
         try persist(next, key: key, header: header); manifest = next
+        return true
     }
     private enum NewAlbumError: LocalizedError {
         case duplicate, invalidName, full

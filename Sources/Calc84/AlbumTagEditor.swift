@@ -29,6 +29,7 @@ struct AlbumTagEditor: View {
     /// A covered selection can still be organized. Its tags and memberships
     /// must stay out of both the visible summary and the accessibility tree.
     struct SelectionSummary {
+        private let count: Int
         let tagCounts: [String: Int]
         var tags: [String] { tagCounts.keys.sorted() }
         let memberships: [String: Int]
@@ -37,12 +38,32 @@ struct AlbumTagEditor: View {
             let selected = items.filter { ids.contains($0.id) }
             guard !ids.isEmpty, selected.count == ids.count,
                   selected.allSatisfy({ $0.visible && $0.deletedAt == nil && !$0.isPreviewHidden }) else { return nil }
+            count = selected.count
             tagCounts = selected.reduce(into: [:]) { counts, item in
                 for tag in Set(item.tags ?? []) { counts[tag, default: 0] += 1 }
             }
             memberships = selected.reduce(into: [:]) { counts, item in
                 for name in Set(item.albumNames) { counts[name, default: 0] += 1 }
             }
+        }
+
+        // Compare the exact names the editor would submit. A single missing
+        // addition or present removal still makes the entire draft actionable.
+        func unchangedReason(albums: [String], tags: [String], mode: OrganizationMode) -> String? {
+            let required = mode == .add ? count : 0
+            guard !albums.isEmpty || !tags.isEmpty,
+                  albums.allSatisfy({ memberships[$0, default: 0] == required }),
+                  tags.allSatisfy({ tagCounts[$0, default: 0] == required }) else { return nil }
+            if albums.isEmpty {
+                let labels = tags.count == 1 ? "this tag" : "these tags"
+                return mode == .add ? "Every selected snap already has \(labels)." : "No selected snaps have \(labels)."
+            }
+            if tags.isEmpty {
+                let choices = albums.count == 1 ? "this album" : "these albums"
+                return mode == .add ? "Every selected snap is already in \(choices)." : "No selected snaps are in \(choices)."
+            }
+            return mode == .add ? "These albums and tags already apply to every selected snap."
+                                : "None of these albums or tags apply to the selected snaps."
         }
     }
 
@@ -70,8 +91,11 @@ struct AlbumTagEditor: View {
     var body: some View {
         let summary = SelectionSummary(ids: ids, items: vault.items)
         let albums = names
-        let canApply = vault.unlocked && !vault.busy && !ids.isEmpty && !nameTooLong &&
-            (!albumsToApply.isEmpty || !tagsToApply.isEmpty)
+        let chosen = albumsToApply, labels = tagsToApply, action = mode
+        // Never infer a hidden membership through the button or its explanation.
+        let unchanged = nameTooLong ? nil : summary?.unchangedReason(albums: chosen, tags: labels, mode: action)
+        let canApply = vault.unlocked && !vault.busy && !ids.isEmpty && !nameTooLong && unchanged == nil &&
+            (!chosen.isEmpty || !labels.isEmpty)
         let namePrompt = mode == .add ? "New album name" : "Album name"
         ThemedForm {
             Section {
@@ -80,8 +104,12 @@ struct AlbumTagEditor: View {
                     Text("Remove").tag(OrganizationMode.remove)
                 }.pickerStyle(.segmented)
             } footer: {
-                Text(mode == .add ? "\(ids.count) selected. Adding to albums keeps one copy."
-                                  : "\(ids.count) selected. Removing from albums keeps the originals in Library.")
+                if let unchanged {
+                    Text(unchanged)
+                } else {
+                    Text(mode == .add ? "\(ids.count) selected. Adding to albums keeps one copy."
+                                      : "\(ids.count) selected. Removing from albums keeps the originals in Library.")
+                }
             }
             Section {
                 TextField(namePrompt, text: $draft.newAlbum, prompt: Text(namePrompt).foregroundColor(muted))
@@ -114,17 +142,18 @@ struct AlbumTagEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: close) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
+                        guard canApply else { return }
                         let session = vault.generation
-                        let albums = albumsToApply, labels = tagsToApply, action = mode
                         Task {
                             guard vault.unlocked, vault.generation == session else { return }
-                            if await vault.organize(ids: ids, albums: albums, tags: labels, mode: action) { close() }
+                            if await vault.organize(ids: ids, albums: chosen, tags: labels, mode: action) { close() }
                         }
                     } label: {
                         Text(mode == .add ? "Add" : "Remove")
                             .opacity(canApply ? 1 : 0.6)
                     }
                     .disabled(!canApply)
+                    .accessibilityHint(Text(unchanged ?? ""))
                 }
             }
             .onChange(of: vault.items) { _, _ in

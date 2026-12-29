@@ -13,6 +13,7 @@ struct AlbumLibraryView: View {
     @Environment(\.calc84Theme) private var theme
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.pixelLength) private var pixelLength
     let items: [VaultItem]
     let engine: VaultEngine
     let smartCounts: [LibrarySmartAlbum: Int]
@@ -23,6 +24,11 @@ struct AlbumLibraryView: View {
 
     private struct EditingAlbum: Identifiable { let name: String; var id: String { name } }
     private enum Scope: String { case all = "All", albums = "Albums", folders = "Folders" }
+    private enum ListLayout {
+        static let cover: CGFloat = 60
+        static let labelGap: CGFloat = 12
+        static let rowGap: CGFloat = 10
+    }
     private enum FolderAction: Identifiable {
         case rename(AlbumFolder), add(AlbumFolder), move(String)
         var id: Int {
@@ -280,15 +286,35 @@ struct AlbumLibraryView: View {
                 if visible.isEmpty && !includeFolders {
                     emptyBrowser(folder)
                 } else {
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: asList ? 10 : 16) {
+                    LazyVGrid(columns: columns, alignment: .leading, spacing: asList ? ListLayout.rowGap : 16) {
                         if includeFolders { folders(names, list: asList) }
                         ForEach(visible, id: \.self) { name in
                             album(name, values: grouped[name] ?? [], list: asList)
+                                .overlay(alignment: .top) {
+                                    if asList && (includeFolders || name != visible.first) { listSeparator }
+                                }
                         }
-                    }.padding(.horizontal, 16).padding(.vertical, 8)
+                    }
+                    .background {
+                        if asList {
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .fill(surface).padding(-8)
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 8)
                 }
             }.id(folder?.id)
         }
+    }
+
+    // Keep the line inside the existing row gap, aligned with the title.
+    private var listSeparator: some View {
+        Rectangle().fill(ink.opacity(0.12))
+            .frame(height: pixelLength)
+            .padding(.leading, ListLayout.cover + ListLayout.labelGap)
+            .offset(y: -ListLayout.rowGap / 2)
+            .allowsHitTesting(false).accessibilityHidden(true)
     }
 
     @ViewBuilder private func emptyBrowser(_ folder: AlbumFolder?) -> some View {
@@ -401,13 +427,17 @@ struct AlbumLibraryView: View {
         let counts = names.reduce(into: [UUID: Int]()) { result, name in
             if let id = directory.folderID(for: name) { result[id, default: 0] += 1 }
         }
-        return ForEach(directory.folders(sortedBy: displaySort)) { folder in
+        let sorted = directory.folders(sortedBy: displaySort)
+        return ForEach(sorted) { folder in
             coverCard(folder.name, count: counts[folder.id] ?? 0, list: list, folder: true, tiles: []) {
                 folderID = folder.id
                 allAlbums = true
             }
             .frame(width: side, height: side)
             .contextMenu { folderCommands(folder) }
+            .overlay(alignment: .top) {
+                if list && folder.id != sorted.first?.id { listSeparator }
+            }
         }
     }
 
@@ -445,8 +475,9 @@ struct AlbumLibraryView: View {
         return Button(action: action) {
             Group {
                 if list {
-                    HStack(spacing: 12) {
-                        cover.frame(width: 60, height: 60).clipShape(RoundedRectangle(cornerRadius: 10))
+                    HStack(spacing: ListLayout.labelGap) {
+                        cover.frame(width: ListLayout.cover, height: ListLayout.cover)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
                                 Text(name).multilineTextAlignment(.leading)

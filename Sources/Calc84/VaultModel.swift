@@ -443,12 +443,15 @@ final class VaultModel: ObservableObject {
         guard unlocked, !busy else { return false }
         let operationToken = beginOperation(); defer { endOperation(operationToken) }; let ticket = generation
         do {
-            let result = try await engine.organize(ids: ids, albums: albums, tags: tags, mode: mode)
+            let result = try await engine.applyOrganization(ids: ids, albums: albums, tags: tags, mode: mode)
+            // Covered selections must dismiss identically whether or not a
+            // label already applied. Only a real change needs another backup.
+            guard result.changed else { return unlocked && ticket == generation }
             guard recordCommittedChange(in: ticket) else { return false }
             let preferences = try await engine.albumPreferences()
             let directory = try await engine.albumDirectory()
             guard unlocked, ticket == generation else { return false }
-            items = result; albumPreferences = preferences; albumDirectory = directory; scheduleAutomaticBackup(); return true
+            items = result.items; albumPreferences = preferences; albumDirectory = directory; scheduleAutomaticBackup(); return true
         } catch { if ticket == generation { message = error.localizedDescription }; return false }
     }
     func setAlbumPreference(_ value: AlbumPreference, name: String, createOnly: Bool = false) async -> Bool {

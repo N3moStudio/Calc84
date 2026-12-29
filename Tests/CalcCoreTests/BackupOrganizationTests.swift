@@ -26,6 +26,27 @@ final class BackupOrganizationTests: XCTestCase {
         try ReviewSource(id: UUID(), root: repo.root, credential: repo.credential())
     }
 
+    func testRepeatedAlbumAndTagEditsKeepIndexAndExistingBackupCurrent() throws {
+        let vault = try library()
+        let left = try photo(1, in: vault), right = try photo(2, in: vault)
+        let index = vault.root.appendingPathComponent("index.enc")
+        XCTAssertTrue(try vault.organize(ids: [left], albums: ["Coast"], tags: ["winter"], mode: .add))
+        try vault.setPreviewHidden(ids: [left], enabled: true)
+        let before = try Data(contentsOf: index)
+        XCTAssertFalse(try vault.organize(ids: [left], albums: [" Coast "], tags: ["winter"], mode: .add))
+        XCTAssertFalse(try vault.organize(ids: [left, right], albums: ["New"], tags: ["spring"], mode: .remove))
+        XCTAssertThrowsError(try vault.organize(ids: [left, UUID()], albums: ["Coast"], tags: [], mode: .add))
+        XCTAssertEqual(try Data(contentsOf: index), before)
+        XCTAssertTrue(try vault.organize(ids: [left, right], albums: ["Coast"], tags: ["winter"], mode: .add))
+        XCTAssertNotEqual(try Data(contentsOf: index), before)
+        for item in vault.items {
+            XCTAssertEqual(item.albumNames, ["Coast"])
+            XCTAssertEqual(item.tags, ["winter"])
+        }
+        XCTAssertTrue(try vault.organize(ids: [left, right], albums: [], tags: ["winter"], mode: .remove))
+        XCTAssertTrue(vault.items.first { $0.id == left }?.isPreviewHidden == true)
+    }
+
     func testReviewCombinesIncomingFavoritesAndRespectsLocalChoices() throws {
         let incoming = try library(), local = try library()
         let starred = try photo(1, in: incoming)

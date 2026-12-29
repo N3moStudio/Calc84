@@ -30,6 +30,14 @@ extension Calc84UITests {
             XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
             XCTAssertTrue((control.value as? String) == text)
         }
+        func checkUnchanged(_ action: String, _ explanation: String, line: UInt = #line) {
+            let note = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS %@", explanation)).firstMatch
+            XCTAssertTrue(note.waitForExistence(timeout: 5), line: line)
+            let button = editor.buttons[action]
+            XCTAssertTrue(button.exists, line: line)
+            XCTAssertFalse(button.isEnabled, line: line)
+        }
         func expandTags(line: UInt = #line) {
             // The navigation bar appears before the form. Resolve this
             // presentation's controls only once the form accepts input.
@@ -40,7 +48,7 @@ extension Calc84UITests {
             tags.tap()
             ready(field, line: line)
         }
-        func reopenForBoth(expectAlbum: Bool = true, line: UInt = #line) throws {
+        func reopenForBoth(expectAlbum: Bool = true, checkExistingAlbum: Bool = false, line: UInt = #line) throws {
             XCTAssertTrue(editor.waitForNonExistence(timeout: 10))
             ready(app.buttons["library.select"].firstMatch)
             let first = photos.element(boundBy: 0)
@@ -63,6 +71,15 @@ extension Calc84UITests {
             let count = "2 of 2 already here"
             XCTAssertTrue(album.label.contains(count) || (album.value as? String)?.contains(count) == true)
             XCTAssertFalse(album.isSelected)
+            if checkExistingAlbum {
+                ready(album, line: line)
+                album.tap()
+                checkUnchanged("Add", "Every selected snap is already in this album.", line: line)
+                XCTAssertTrue(album.isSelected, line: line)
+                album.tap()
+                XCTAssertFalse(album.isSelected, line: line)
+                XCTAssertFalse(editor.buttons["Add"].isEnabled, line: line)
+            }
             expandTags(line: line)
             ready(winter, line: line)
             XCTAssertTrue((winter.value as? String) == "2 of 2 tagged")
@@ -119,6 +136,9 @@ extension Calc84UITests {
         XCTAssertTrue(editor.buttons["Remove"].waitForExistence(timeout: 5))
         XCTAssertFalse(editor.buttons["Remove"].isEnabled)
         XCTAssertFalse(coastal.isSelected || winter.isSelected)
+        // A missing album cannot be removed. Its name must stay out of Add.
+        enterText("Orchard", in: app.textFields["album.name"].firstMatch)
+        checkUnchanged("Remove", "No selected snaps are in this album.")
         modes.buttons["Add"].tap()
         ready(coastal)
         XCTAssertTrue(coastal.isSelected && winter.isSelected)
@@ -127,7 +147,7 @@ extension Calc84UITests {
         ready(editor.buttons["Add"])
         editor.buttons["Add"].tap()
 
-        try reopenForBoth()
+        try reopenForBoth(checkExistingAlbum: true)
         ready(coastal)
         XCTAssertTrue((coastal.value as? String) == "2 of 2 tagged")
         XCTAssertFalse(editor.buttons["Add"].isEnabled)
@@ -164,9 +184,22 @@ extension Calc84UITests {
         XCTAssertFalse(winter.exists)
         XCTAssertEqual(zone.value as? String, "2 of 2 tagged")
         zone.tap()
+        checkUnchanged("Add", "Every selected snap already has this tag.")
         XCTAssertTrue(zone.isSelected)
-        ready(editor.buttons["Add"])
         try captureCalculator("walk-tag-find")
+        // A new label alongside that duplicate immediately makes Add useful.
+        enterText("harbor", in: field)
+        ready(editor.buttons["Add"])
+        XCTAssertTrue(zone.isSelected)
+        ready(remove)
+        remove.tap()
+        XCTAssertTrue(remove.isSelected)
+        enterText("harbor", in: field)
+        checkUnchanged("Remove", "No selected snaps have this tag.")
+        ready(winter)
+        winter.tap()
+        ready(editor.buttons["Remove"])
+        XCTAssertTrue(winter.isSelected)
         editor.buttons["Cancel"].tap()
         XCTAssertTrue(editor.waitForNonExistence(timeout: 6))
         ready(app.buttons["library.select"].firstMatch)

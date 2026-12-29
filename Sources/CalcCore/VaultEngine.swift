@@ -87,7 +87,12 @@ public actor VaultEngine {
     public func contents(id: UUID) throws -> Data { try repository.contents(of: id) }
     public func albumPreferences() throws -> [String: AlbumPreference] { try repository.albumPreferences() }
     public func organize(ids: Set<UUID>, albums: [String], tags: [String], mode: OrganizationMode) throws -> [VaultItem] {
-        try repository.organize(ids: ids, albums: albums, tags: tags, mode: mode); return repository.items
+        try applyOrganization(ids: ids, albums: albums, tags: tags, mode: mode).items
+    }
+    public func applyOrganization(ids: Set<UUID>, albums: [String], tags: [String], mode: OrganizationMode) throws
+        -> (items: [VaultItem], changed: Bool) {
+        let changed = try repository.organize(ids: ids, albums: albums, tags: tags, mode: mode)
+        return (repository.items, changed)
     }
     public func setAlbumPreference(_ value: AlbumPreference, name: String, createOnly: Bool = false) throws -> [String: AlbumPreference] {
         try repository.setAlbumPreference(value, name: name, createOnly: createOnly)

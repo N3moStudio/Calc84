@@ -59,6 +59,44 @@ final class LibraryContentStoreTests: XCTestCase {
         XCTAssertNil(Summary(ids: [photo.id, UUID()], items: library))
     }
 
+    func testAlbumEditorExplainsOnlyUnchangedVisibleMemberships() throws {
+        typealias Summary = AlbumTagEditor.SelectionSummary
+        let first = try item("one.jpg", metadata: ["album": "Coast", "tags": ["day", "sun, sea", "beach"]])
+        let second = try item("two.jpg", metadata: ["albums": ["Coast", "Garden"], "tags": ["day", "sun, sea"]])
+        let visible = [first, second]
+        let summary = try XCTUnwrap(Summary(ids: [first.id, second.id], items: visible))
+        func reason(_ mode: OrganizationMode, albums: [String] = [], tags: [String] = []) -> String? {
+            summary.unchangedReason(albums: LibraryOrganization.names(albums),
+                                    tags: LibraryOrganization.names(tags, limit: 64), mode: mode)
+        }
+
+        XCTAssertEqual(reason(.add, albums: [" Coast ", "Coast"]), "Every selected snap is already in this album.")
+        XCTAssertEqual(reason(.add, tags: ["sun, sea"]), "Every selected snap already has this tag.")
+        XCTAssertEqual(reason(.remove, albums: ["Other"]), "No selected snaps are in this album.")
+        XCTAssertEqual(reason(.remove, tags: ["rain"]), "No selected snaps have this tag.")
+        XCTAssertNotNil(reason(.add, albums: ["Coast"], tags: ["day", "sun, sea"]))
+        XCTAssertNotNil(reason(.remove, albums: ["Other"], tags: ["rain", "snow"]))
+        XCTAssertNil(reason(.add, albums: ["  "], tags: [""]))
+        XCTAssertNil(reason(.remove))
+        // Matching is case-sensitive. Partial memberships, new labels and
+        // mixed drafts still have work to do even if one choice is redundant.
+        XCTAssertNil(reason(.add, albums: ["coast"], tags: ["day"]))
+        XCTAssertNil(reason(.add, albums: ["Coast"], tags: ["day", "Day"]))
+        XCTAssertNil(reason(.add, tags: ["day", "rain"]))
+        XCTAssertNil(reason(.add, albums: ["Garden"], tags: ["day"]))
+        XCTAssertNil(reason(.add, albums: ["Coast"], tags: ["beach"]))
+        XCTAssertNil(reason(.remove, albums: ["Garden"], tags: ["rain"]))
+        XCTAssertNil(reason(.remove, albums: ["Other"], tags: ["beach"]))
+        let one = try XCTUnwrap(Summary(ids: [first.id], items: visible))
+        XCTAssertNotNil(one.unchangedReason(albums: [], tags: ["beach"], mode: .add))
+        let covered = try item("hidden.jpg", metadata: ["previewHidden": true, "albums": ["Coast"], "tags": ["day"]])
+        for ids: Set<UUID> in [[covered.id], [first.id, covered.id]] {
+            let privateSelection = Summary(ids: ids, items: visible + [covered])
+            XCTAssertNil(privateSelection?.unchangedReason(albums: ["Coast"], tags: ["day"], mode: .add))
+            XCTAssertNil(privateSelection?.unchangedReason(albums: ["Other"], tags: ["rain"], mode: .remove))
+        }
+    }
+
     func testAlbumSnapPickerShowsOnlyEligibleOriginalsAndKeepsCoveredChoicesHidden() throws {
         let covered = try item("private.jpg", metadata: ["previewHidden": true, "captured": 3])
         let filed = try item("other.jpg", metadata: ["albums": ["Sky"], "captured": 2])
