@@ -43,7 +43,7 @@ In a backup review, put a solid dark circle behind the white Favorite heart. Mir
 
 Keep primary button text opaque when an action is unavailable. Dim the fill so the label stays readable in Dark and Light.
 
-Use the Library three-line glass sort menu in Hidden and Recently Deleted. Keep their date and direction choices separate. The default is capture month, newest first. Custom Order spans months in one undated grid, with new snaps after the arranged ones. Show drag handles, Cancel and Save. Keep covered previews opaque and use numbered placeholders for rearranging them. Returning to a date order retains the last custom arrangement on this device.
+Use the Library three-line glass sort menu in Hidden and Recently Deleted. Keep their date and direction choices separate. The default is capture month, newest first. Custom Order spans months in one undated grid, with new snaps after the arranged ones. Use native drag handles with enough contrast on the row surface. Keep Cancel, Save and the Move Up and Move Down accessibility actions. Keep covered previews opaque and use numbered placeholders for rearranging them. Returning to a date order retains the last custom arrangement on this device.
 
 Keep New Album visible in Collections and support New Folder alongside it. Make Utilities collapsible and leave Recently Deleted accessible on its own. Keep existing albums and new names easy to find in Add to Album. Put tags in an optional disclosure. Put tags already on the selection first, then frequently used tags from visible originals. Offer search and Show More beyond five choices. Show how many selected snaps already have each tag only if all previews are visible. Keep drafts, item names and tags out of preferences.
 
@@ -106,6 +106,8 @@ In the unlocked Settings, put the code and key, emergency block, Files and cloud
 ## Build 41 review refinements
 
 Use the gear in Collections for Settings. The calculator gear only opens public appearance and version information. Mark the selected display mode with a checkmark. Keep mode and angle choices in the anchored calculator menu. Fit the sheet to Appearance and app identity, with room for accessibility text.
+
+Keep photos and video previews in color when the controls are monochrome. In the full album grid, place a small pin beside each pinned title. Announce the pinned state once. Omit this extra glyph in the Pinned strip.
 
 After reviewing a backup, place the optional Albums, folders & tags row under the filters. Show only folder destinations and memberships justified by visible snaps. A read-only half sheet groups albums under their folders and distinguishes new albums from existing ones. Name tags as they will appear. Case variants stay separate. Done returns to the same selection. Keep hidden previews, hidden-only names and deleted-only matches out of both the display and spoken labels.
 
