@@ -1293,7 +1293,7 @@ final class VaultModel: ObservableObject {
     }
 
     enum FilesOutcome {
-        case picked(URL), cancelled, dismissed, failed
+        case picked(URL), parts(BackupPartExport), cancelled, dismissed, failed
     }
 
     func finishBackupExport(_ request: PreparedBackup, destination: URL?) {
@@ -1303,36 +1303,47 @@ final class VaultModel: ObservableObject {
     func finishBackupExport(_ request: PreparedBackup, outcome: FilesOutcome) {
         guard pendingBackup?.id == request.id else { return }
         pendingBackup = nil
-        let destination: URL?
-        switch outcome {
-        case .picked(let url): destination = url
-        case .cancelled, .dismissed, .failed: destination = nil
-        }
         // Acquire provider access before returning to the picker callback.
-        let selection = destination.map { BackupSelection($0) }
+        // Both routes keep the same archive and operation gate through readback.
+        let operation: (@Sendable (@escaping BackupPartExport.Progress) throws -> [URL])?
+        switch outcome {
+        case .picked(let url):
+            let selection = BackupSelection(url)
+            operation = { report in
+                defer { withExtendedLifetime(selection) {} }
+                try BackupFolder.verifyExport(url, expected: request.digest) { completed, total in
+                    report(.init(stage: .checkingSavedCopy, completed: completed, total: total))
+                }
+                return [url]
+            }
+        case .parts(let export):
+            operation = { report in
+                try export.saveAndCheck(request.url, expected: request.digest, progress: report).urls
+            }
+        case .cancelled, .dismissed, .failed: operation = nil
+        }
         let valid = request.generation == generation && unlocked
         if valid {
             switch outcome {
             case .picked, .dismissed:
                 lastFilesExportDigest = request.digest.map { String(format: "%02x", $0) }.joined()
-            case .cancelled, .failed:
+            case .parts, .cancelled, .failed:
                 lastFilesExportDigest = nil
             }
         }
-        let run = valid && destination != nil ? beginManualBackup(token: request.operationToken) : nil
+        let run = valid && operation != nil ? beginManualBackup(token: request.operationToken) : nil
         backupVerification = Task {
             var succeeded = false
             defer {
-                withExtendedLifetime(selection) {}
                 request.archive.discard()
                 backupVerification = nil
                 if let run { endManualBackup(run, success: succeeded) }
                 else { endOperation(request.operationToken) }
             }
             guard valid else { return }
-            guard let destination, let run else {
+            guard let operation, let run else {
                 switch outcome {
-                case .failed, .picked:
+                case .failed, .picked, .parts:
                     finishBackupActivity(request.operationToken, title: "Files couldn’t save the backup.",
                         error: "No new backup was confirmed. Check the destination or try another folder.")
                 case .cancelled:
@@ -1345,21 +1356,33 @@ final class VaultModel: ObservableObject {
             do {
                 try requireCurrent(run)
                 let report = manualProgress(run)
-                let work = Task.detached(priority: .utility) {
-                    try BackupFolder.verifyExport(destination, expected: request.digest) { completed, total in
-                        report(.init(stage: .checkingSavedCopy, completed: completed, total: total))
-                    }
-                }
+                let work = Task.detached(priority: .utility) { try operation(report) }
                 run.cancelWork = { work.cancel() }
-                try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+                let destinations = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
                 try requireCurrent(run)
-                recordBackup(destination, digest: request.digest.map { String(format: "%02x", $0) }.joined(), libraryID: request.archive.libraryID)
+                guard let first = destinations.first else { throw VaultError.invalidBackup }
+                let digest = request.digest.map { String(format: "%02x", $0) }.joined()
+                recordBackup(first, digest: digest, libraryID: request.archive.libraryID)
                 succeeded = true
+                if case .parts = outcome {
+                    if request.generation == generation && unlocked { lastFilesExportDigest = digest }
+                    let key = request.archive.usesFilePassword ? "password" : "recovery key"
+                    finishBackupActivity(run.token, title: "All \(destinations.count) parts saved and checked. Keep the \(key) separately.")
+                    return
+                }
                 let title = request.archive.usesFilePassword
                     ? "Backup saved. Use Check a Backup with this file’s password. Keep the password separately."
                     : "Backup saved. Use Check a Backup to test it. Keep the recovery key separately."
                 finishBackupActivity(run.token, title: title)
             } catch {
+                if case .parts = outcome {
+                    let cancelled = run.cancelled || Task.isCancelled || error is CancellationError
+                    finishBackupActivity(run.token, title: cancelled
+                        ? "Save cancelled. No new backup was confirmed."
+                        : "Couldn’t confirm all backup parts. Keep your previous backup.",
+                        error: cancelled ? nil : error.localizedDescription)
+                    return
+                }
                 // A provider callback is not proof of read-back. Never delete its copy.
                 let guidance = request.archive.usesFilePassword
                     ? "Use Check a Backup with this file’s password to confirm the saved file."

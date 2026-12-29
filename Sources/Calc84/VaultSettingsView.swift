@@ -1,6 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import CalcCore
 
 // Match the fixed names of nested settings to their top-level destinations.
@@ -226,29 +227,48 @@ struct RecoveryKeyHelpView: View {
 /// The Backups screen keeps this owner until the model retires the request.
 /// Holding the delegate does not hold a provider URL or a private session open.
 @MainActor
-final class BackupSaveSession: NSObject, Identifiable, UIDocumentPickerDelegate {
+final class BackupSaveSession: NSObject, ObservableObject, Identifiable, UIDocumentPickerDelegate {
+    enum Format: Equatable { case file, parts }
+    let partCount: Int
+    @Published private(set) var format: Format?
     let request: PreparedBackup
     let id: UUID
     private weak var vault: VaultModel?
 
-    init(request: PreparedBackup, vault: VaultModel) {
+    init(request: PreparedBackup, vault: VaultModel, partCount: Int = 1) {
+        self.partCount = partCount
         self.request = request
         self.id = request.id
         self.vault = vault
         super.init()
+        self.format = partCount > 1 ? nil : .file
     }
 
-    private func finish(_ outcome: VaultModel.FilesOutcome) {
+    private var current: VaultModel? {
         guard let vault, vault.unlocked, request.generation == vault.generation,
-              vault.pendingBackup?.id == id else { return }
+              vault.pendingBackup?.id == id else { return nil }
+        return vault
+    }
+
+    func choose(_ choice: Format) {
+        guard format == nil, current != nil else { return }
+        format = choice
+    }
+
+    private func finish(_ outcome: @autoclosure () -> VaultModel.FilesOutcome) {
+        guard let vault = current else { return }
         self.vault = nil
-        // Take the security scope before returning from the actual callback.
-        vault.finishBackupExport(request, outcome: outcome)
+        // Take the security scope inside the actual callback, only for a
+        // still-current request. No bookmark or connected folder is changed.
+        vault.finishBackupExport(request, outcome: outcome())
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        guard urls.count == 1 else { finish(.failed); return }
-        finish(.picked(urls[0]))
+        guard urls.count == 1, let format else { finish(.failed); return }
+        switch format {
+        case .file: finish(.picked(urls[0]))
+        case .parts: finish(.parts(BackupPartExport(folder: urls[0])))
+        }
     }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
@@ -258,20 +278,73 @@ final class BackupSaveSession: NSObject, Identifiable, UIDocumentPickerDelegate 
     // An interactive swipe can close Files without invoking the picker
     // delegate. Retire only this request. A delivered result always wins.
     func presentationEnded() {
-        finish(.dismissed)
+        // A choice or folder picker cannot have written any bytes yet.
+        finish(format == .file ? .dismissed : .cancelled)
     }
 }
 
 private struct BackupSavePicker: UIViewControllerRepresentable {
     let session: BackupSaveSession
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forExporting: [session.request.url], asCopy: true)
+        let picker: UIDocumentPickerViewController
+        if session.format == .parts {
+            picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)
+            picker.title = "Choose Folder, Then Tap Open"
+        } else {
+            picker = UIDocumentPickerViewController(forExporting: [session.request.url], asCopy: true)
+        }
         picker.allowsMultipleSelection = false
         picker.shouldShowFileExtensions = true
         picker.delegate = session
         return picker
     }
     func updateUIViewController(_ picker: UIDocumentPickerViewController, context: Context) {}
+}
+
+/// Keep a single sheet and delegate through the format choice and Files.
+struct BackupSaveSheet: View {
+    @ObservedObject var session: BackupSaveSession
+    @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.calc84Theme) private var theme
+    @ScaledMetric(relativeTo: .body) private var height: CGFloat = 270
+
+    var body: some View {
+        if session.format != nil {
+            BackupSavePicker(session: session)
+        } else {
+            ScrollView {
+                VStack(spacing: 8) {
+                    Text("Save Backup").font(.headline)
+                    Text(session.request.archive.usesFilePassword
+                         ? "\(session.partCount) files · 1 password" : "\(session.partCount) files · 1 recovery key")
+                        .font(.title2.bold()).padding(.top, 8)
+                    VStack(spacing: 4) {
+                        Text("Save all \(session.partCount) parts in the same folder.")
+                        Text("You’ll need every part on your new iPhone.")
+                    }
+                    .foregroundStyle(Calc84Palette.color(.muted, theme: theme))
+                    Button("Save All \(session.partCount) Parts") { session.choose(.parts) }
+                        .buttonStyle(ImportButtonStyle())
+                        .accessibilityIdentifier("backup.saveAllParts")
+                        .padding(.top, 8)
+                    Button { session.choose(.file) } label: {
+                        Text("Keep One File")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("backup.keepOneFile")
+                }
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 20).padding(.top, 24).padding(.bottom, 8)
+                .foregroundStyle(Calc84Palette.color(.text, theme: theme))
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .presentationDragIndicator(.visible)
+            .presentationBackground(Calc84Palette.color(.canvas, theme: theme))
+            .presentationDetents(type.isAccessibilitySize ? [.large] : [.height(max(270, height)), .large])
+        }
+    }
 }
 
 struct BackupSettingsView: View {
@@ -368,7 +441,7 @@ struct BackupSettingsView: View {
                 owner.presentationEnded()
             }
         }) { session in
-            BackupSavePicker(session: session)
+            BackupSaveSheet(session: session)
         }
         .onChange(of: vault.pendingBackup?.id) { _, next in
             if activeExport?.id != next { activeExport = nil; sheet = nil }
@@ -385,7 +458,12 @@ struct BackupSettingsView: View {
     private func presentReadyBackup() {
         guard visible, vault.unlocked, sheet == nil, let request = vault.pendingBackup,
               activeExport?.id != request.id else { return }
-        let owner = BackupSaveSession(request: request, vault: vault)
+        // Decide from the completed encrypted archive, never the library estimate.
+        guard let count = try? BackupPartSet.partCount(for: BackupArchiveSource.single(request.url).size()) else {
+            vault.finishBackupExport(request, outcome: .failed)
+            return
+        }
+        let owner = BackupSaveSession(request: request, vault: vault, partCount: count)
         activeExport = owner
         sheet = owner
     }
