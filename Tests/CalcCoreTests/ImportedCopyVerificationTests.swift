@@ -44,6 +44,21 @@ final class ImportedCopyVerificationTests: XCTestCase {
         XCTAssertThrowsError(try repository.verifyImportedCopies([good.id, bad.id]))
         XCTAssertEqual(try repository.contents(of: good.id), Data("good".utf8))
     }
+    func testEmptyMediaNeverAllowsSourceRemovalEvenWhenItsStorageIsValid() throws {
+        let still = try add("good")
+        let empty = try repository.add(data: Data(), name: "empty", contentType: "public.jpeg")
+        XCTAssertThrowsError(try repository.verifyImportedCopies([still.id, empty.id]))
+        XCTAssertEqual(try repository.contents(of: empty.id), Data())
+        let document = try repository.add(data: Data(), name: "notes.txt", contentType: "public.text")
+        try repository.verifyImportedCopies([document.id], allowEmptyDocuments: true)
+        let primary = try repository.add(data: Data([1]), name: "live", contentType: "public.heic", pending: true)
+        let motion = try repository.add(data: Data(), name: "motion", contentType: "public.movie", pending: true)
+        try repository.associate(primary: primary.id, companion: motion.id, thumbnail: nil)
+        XCTAssertThrowsError(try repository.verifyImportedCopies([primary.id]))
+        XCTAssertThrowsError(try repository.verifyImportedCopies([primary.id], allowEmptyDocuments: true))
+        try repository.verifyImportedCopies([still.id])
+    }
+
     func testLivePhotoCompanionMustStillAuthenticate() throws {
         let primary = try repository.add(data: Data([1]), name: "still", contentType: "public.heic", pending: true)
         let companion = try repository.add(data: Data([2]), name: "motion", contentType: "public.movie", pending: true)

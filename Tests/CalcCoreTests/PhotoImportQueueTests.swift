@@ -190,6 +190,34 @@ final class PhotoImportQueueTests: XCTestCase {
         XCTAssertEqual(pending?.remaining.first?.assetID, "first")
     }
 
+    func testEmptyStillVideoAndLiveMotionStayPendingAndCanBeRetried() async throws {
+        _ = try await engine.create(password: password)
+        let empty = folder.appendingPathComponent("empty")
+        try Data().write(to: empty)
+        let batch = try await engine.startPhotoImport(["still", "movie", "live", "other"])
+        let slots = batch.remaining
+        for index in 0..<3 {
+            do {
+                _ = try await engine.addPhoto(slots[index], batchID: batch.id, file: index == 2 ? source : empty,
+                                              name: "test", contentType: index == 1 ? "public.movie" : "public.jpeg",
+                                              companion: index == 2 ? empty : nil, thumbnail: Data([1]))
+                XCTFail("Accepted an empty resource")
+            } catch CocoaError.fileReadCorruptFile {}
+        }
+        let items = try await engine.addPhoto(slots[3], batchID: batch.id, file: source, name: "other", contentType: "public.jpeg")
+        XCTAssertEqual(items.map(\.id), [slots[3].id])
+        await engine.lock()
+        engine = VaultEngine(root: vault)
+        _ = try await engine.unlock(password: password)
+        let current = try await engine.pendingPhotoImport()
+        XCTAssertEqual(current?.remaining, Array(slots.prefix(3)))
+        for slot in slots.prefix(3) {
+            _ = try await engine.addPhoto(slot, batchID: batch.id, file: source, name: "retry",
+                contentType: "public.jpeg", companion: slot == slots[2] ? source : nil, reselected: true)
+        }
+        try await engine.verifyImportedCopies(slots.map(\.id))
+    }
+
     func testFinishedPhotoIsNeverRestoredFromTrashWhenResuming() async throws {
         _ = try await engine.create(password: password)
         let request = try await engine.startPhotoImport(["first", "second"])
@@ -198,11 +226,22 @@ final class PhotoImportQueueTests: XCTestCase {
         _ = try await engine.update(id: slot.id, deleted: true)
         let afterDeletion = try await engine.pendingPhotoImport()
         XCTAssertEqual(afterDeletion?.remaining, [request.remaining[1]])
+        let inTrash = try await engine.extendPhotoImport(request.id, with: ["first"])
+        XCTAssertEqual(inTrash, afterDeletion)
         _ = try await engine.updateMany(ids: [slot.id], deleted: true, permanently: true)
         await engine.lock()
         _ = try await engine.unlock(password: password)
         let reopened = try await engine.pendingPhotoImport()
         XCTAssertEqual(reopened, afterDeletion)
+        let explicit = try await engine.extendPhotoImport(request.id, with: ["first"])
+        XCTAssertEqual(explicit.remaining.map(\.assetID), ["second", "first"])
+        let selected = try XCTUnwrap(explicit.remaining.last)
+        XCTAssertNotEqual(slot.id, selected.id)
+        let added = try await engine.addPhoto(selected, batchID: request.id, file: source,
+                                              name: "saved", contentType: "public.jpeg", reselected: true)
+        XCTAssertEqual(added.map(\.id), [selected.id])
+        let pending = try await engine.pendingPhotoImport()
+        XCTAssertEqual(pending?.remaining, [request.remaining[1]])
     }
 
     func testPickerBoundsAndUnavailableLivePhotoKeepTheRightSlotPending() async throws {

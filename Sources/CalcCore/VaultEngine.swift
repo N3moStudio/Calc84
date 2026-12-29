@@ -113,7 +113,9 @@ public actor VaultEngine {
     public func storageReport() throws -> LibraryStorageReport { try repository.storageReport() }
     public func duplicates() throws -> [DuplicateGroup] { try repository.duplicates() }
     public func materialize(id: UUID, to: URL) throws { try repository.materialize(id: id, to: to) }
-    public func verifyImportedCopies(_ ids: [UUID]) throws { try repository.verifyImportedCopies(ids) }
+    public func verifyImportedCopies(_ ids: [UUID], allowEmptyDocuments: Bool = false) throws {
+        try repository.verifyImportedCopies(ids, allowEmptyDocuments: allowEmptyDocuments)
+    }
     public func updateCaptureMetadata(id: UUID, captured: Date?, latitude: Double?, longitude: Double?) throws -> [VaultItem] {
         try repository.updateCaptureMetadata(id: id, captured: captured, latitude: latitude, longitude: longitude)
         return repository.items
@@ -238,7 +240,7 @@ extension VaultEngine {
         try Task.checkCancellation()
         guard var queue = try pendingPhotoImport(), queue.id == batchID else { throw VaultError.changed }
         let count = queue.total
-        try queue.reserveAdditional(assetIDs)
+        try queue.reserveAdditional(assetIDs, present: Set(repository.items.map(\.id)))
         if queue.total != count { try repository.savePhotoQueue(queue) }
         return queue
     }

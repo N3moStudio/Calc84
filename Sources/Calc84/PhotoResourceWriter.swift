@@ -11,7 +11,10 @@ private final class PhotoResourceWriter: @unchecked Sendable {
     private var finished = false
     private var cancelled = false
     private var bytes = 0
+    private var writeError: Error?
+    private let destination: URL
     init(url: URL) throws {
+        destination = url
         guard !FileManager.default.fileExists(atPath: url.path),
               FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.protectionKey: FileProtectionType.complete]) else { throw VaultError.exists }
         handle = try FileHandle(forWritingTo: url)
@@ -29,20 +32,34 @@ private final class PhotoResourceWriter: @unchecked Sendable {
     }
     private func receive(_ data: Data) {
         lock.lock()
-        guard !finished else { lock.unlock(); return }
+        guard !finished, writeError == nil else { lock.unlock(); return }
         do {
             guard bytes <= VaultLimits.fileBytes - data.count else { throw VaultError.limit }
-            try handle?.write(contentsOf: data); bytes += data.count
+            guard let handle else { throw CocoaError(.fileWriteUnknown) }
+            try handle.write(contentsOf: data); bytes += data.count
             lock.unlock()
-        } catch { lock.unlock(); finish(error); cancelRequest() }
+        } catch {
+            // A concurrent PhotoKit success callback cannot undo a write error.
+            writeError = error
+            lock.unlock()
+            finish(error)
+            cancelRequest()
+        }
     }
     private func finish(_ error: Error?) {
         lock.lock()
         guard !finished else { lock.unlock(); return }
         finished = true
-        var result = error
+        var result = writeError ?? error
         do { try handle?.close() } catch { if result == nil { result = error } }
         handle = nil
+        if result == nil {
+            do {
+                let info = try destination.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+                guard bytes > 0, info.fileSize == bytes, info.isRegularFile == true, info.isSymbolicLink != true
+                else { throw CocoaError(.fileReadCorruptFile) }
+            } catch { result = error }
+        }
         let pending = completion; completion = nil
         lock.unlock()
         if let result { pending?.resume(throwing: result) } else { pending?.resume() }

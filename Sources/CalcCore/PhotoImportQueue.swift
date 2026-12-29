@@ -31,9 +31,13 @@ public struct PhotoImportQueue: Codable, Equatable, Sendable {
 
     /// The picker limits one selection to 250. A second selection from + must
     /// not replace earlier work, including assets with no current permission.
-    mutating func reserveAdditional(_ assetIDs: [String?]) throws {
+    mutating func reserveAdditional(_ assetIDs: [String?], present: Set<UUID>) throws {
         guard (1...250).contains(assetIDs.count) else { throw VaultError.limit }
-        var known = Set(slots.compactMap(\.assetID))
+        // Retry never resurrects a deleted item. An explicit + selection can
+        // add it again after permanent deletion, with a new copy identity.
+        var known = Set(slots.compactMap { slot in
+            !saved.contains(slot.id) || present.contains(slot.id) ? slot.assetID : nil
+        })
         for value in assetIDs {
             let id = value?.isEmpty == false ? value : nil
             if let id, !known.insert(id).inserted { continue }

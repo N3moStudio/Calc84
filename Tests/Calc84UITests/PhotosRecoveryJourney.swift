@@ -46,6 +46,7 @@ extension Calc84UITests {
         let imported = app.staticTexts["1 Snap Imported"].firstMatch
         XCTAssertTrue(imported.waitForExistence(timeout: 45))
         XCTAssertFalse(app.buttons["Delete 1 Original"].exists)
+        XCTAssertFalse(app.buttons["import.deleteOriginals"].exists)
         let done = app.buttons["Done"].firstMatch
         waitForInteractive(done)
         done.tap()

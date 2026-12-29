@@ -305,7 +305,14 @@ public final class VaultRepository {
             return item
         }
         func fileRecord(_ url: URL, _ name: String, _ type: String, id: UUID = UUID()) throws -> VaultItem {
-            var item = try record(name, type, url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max, id: id)
+            let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+            if photoID != nil {
+                // Empty documents are valid in Files. An empty Photos resource
+                // is never a recoverable still, video, or Live Photo companion.
+                guard info.isRegularFile == true, info.isSymbolicLink != true, (info.fileSize ?? 0) > 0
+                else { throw CocoaError(.fileReadCorruptFile) }
+            }
+            var item = try record(name, type, info.fileSize ?? Int.max, id: id)
             item.captured = details.captured
             item.duration = details.duration
             item.latitude = details.latitude
@@ -419,7 +426,7 @@ public final class VaultRepository {
     }
     /// Re-read the committed index and authenticate every resource before allowing
     /// a caller to request deletion of a photo-library original. No plaintext export.
-    public func verifyImportedCopies(_ ids: [UUID]) throws {
+    public func verifyImportedCopies(_ ids: [UUID], allowEmptyDocuments: Bool = false) throws {
         guard let key, let header else { throw VaultError.locked }
         guard !ids.isEmpty else { throw VaultError.missing }
         let committed = try Self.decodeManifest(Self.read(root.appendingPathComponent("index.enc"), limit: VaultLimits.manifestBytes), header: header, key: key)
@@ -432,6 +439,9 @@ public final class VaultRepository {
             guard item.visible, item.deletedAt == nil else { throw VaultError.missing }
             for resourceID in [item.id, item.companionID, item.thumbnailID].compactMap({ $0 }) {
                 guard let slot = lookup[resourceID], committed.items[slot].pendingImport != true else { throw VaultError.missing }
+                if resourceID == item.companionID || (resourceID == item.id && !allowEmptyDocuments) {
+                    guard committed.items[slot].byteCount > 0 else { throw CocoaError(.fileReadCorruptFile) }
+                }
                 try Self.authenticateResource(committed.items[slot], at: assetURL(resourceID), key: key, header: header,
                                               sizeError: .wrongPasswordOrDamaged)
             }

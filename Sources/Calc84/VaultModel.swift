@@ -607,7 +607,7 @@ final class VaultModel: ObservableObject {
         let worker = Task.detached(priority: .userInitiated) {
             var result = FileTrashResult()
             do {
-                try await engine.verifyImportedCopies(review.originals.map(\.vaultID))
+                try await engine.verifyImportedCopies(review.originals.map(\.vaultID), allowEmptyDocuments: true)
                 for original in review.originals {
                     try Task.checkCancellation()
                     do { try OriginalFiles.trash(original); result.removed.insert(original.vaultID) }
@@ -730,7 +730,9 @@ final class VaultModel: ObservableObject {
         guard unlocked, !busy, !interrupted, !selections.isEmpty || previous != nil else { return }
         let token = beginOperation(), ticket = generation
         importing = true; progress = 0; photoImportReview = nil
-        failedFiles = []; failedImportCount = 0
+        // Retry Files remains available, with its security scope, until its
+        // own selections are resolved or the library locks.
+        failedImportCount = failedFiles.count
         importTask = Task {
             defer { endOperation(token); importing = false; importCount = ""; importTask = nil }
             let batch: PhotoImportQueue
