@@ -72,8 +72,25 @@ extension Calc84UITests {
         // Terminate with the prompt unanswered. The old picker and its access
         // token cannot be relied upon after reopening the app.
         app.terminate()
-        XCTAssertTrue(app.wait(for: .notRunning, timeout: 15))
-        XCTAssertTrue(access.waitForNonExistence(timeout: 15))
+        guard app.wait(for: .notRunning, timeout: 15) else {
+            return XCTFail("Calc84 must be stopped before answering any leftover system prompt")
+        }
+        // SpringBoard may keep its own prompt after the requesting process
+        // is gone. Decline it only after proving Calc84 could not receive an
+        // answer. Recovery must work with picker-only access.
+        if !access.waitForNonExistence(timeout: 3) {
+            let deny = system.buttons.matching(NSPredicate(
+                format: "label == %@ OR label == %@", "Don't Allow", "Don’t Allow"
+            )).firstMatch
+            guard app.state == .notRunning, access.exists, access.isHittable,
+                  deny.exists, deny.isHittable else {
+                return XCTFail("The remaining Photos prompt was not ready to decline")
+            }
+            deny.tap()
+            XCTAssertTrue(access.waitForNonExistence(timeout: 15))
+            XCTAssertTrue(deny.waitForNonExistence(timeout: 15))
+        }
+        XCTAssertEqual(app.state, .notRunning)
         app.launch()
         unlockPhotoLibrary()
         checkPendingPhoto()
