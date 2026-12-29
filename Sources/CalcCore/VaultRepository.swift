@@ -1210,6 +1210,9 @@ public final class VaultRepository {
         // Only appends can change the destination layout during this transaction.
         // Track each staged resource once, including paired motion and thumbnails.
         var destinationSlots = positions
+        // Fresh setup includes deleted items and builds an entirely new library.
+        // Items from its earlier archives are still incoming, not local choices.
+        let localItemCount = includingDeleted ? 0 : next.items.count
         var totalBytes = next.items.reduce(0) { $0 + $1.byteCount }
         let candidates = Dictionary(grouping: next.items.lazy.filter(\.visible), by: \.byteCount)
         let deleted = Set(next.items.lazy.filter { $0.deletedAt != nil }.map(\.id))
@@ -1285,6 +1288,7 @@ public final class VaultRepository {
                         guard names.count <= 24, tags.count <= 32 else { throw VaultError.limit }
                         next.items[index].setAlbums(names) { importedOrder(item, $0) }
                         next.items[index].tags = tags
+                        if index >= localItemCount, item.favorite == true { next.items[index].favorite = true }
                         // The signature covers the original and any paired motion.
                         // Fill missing capture dates only. Keep local adjustments,
                         // import times and location choices, including removed GPS.

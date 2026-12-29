@@ -26,6 +26,55 @@ final class BackupOrganizationTests: XCTestCase {
         try ReviewSource(id: UUID(), root: repo.root, credential: repo.credential())
     }
 
+    func testReviewCombinesIncomingFavoritesAndRespectsLocalChoices() throws {
+        let incoming = try library(), local = try library()
+        let starred = try photo(1, in: incoming)
+        try incoming.update(id: starred, favorite: true)
+        let plain = try photo(1, in: incoming)
+        let alsoStarred = try photo(2, in: incoming)
+        try incoming.update(id: alsoStarred, favorite: true)
+        let existing = try photo(2, in: local)
+        try local.update(id: existing, favorite: false)
+
+        let input = try source(incoming)
+        let plan = try local.review([input])
+        let chosen = ReviewItemID(source: input.id, item: plain)
+        let applied = try local.applyReview(plan, selected: [chosen], skipDuplicates: true)
+        XCTAssertEqual(applied.added, 1)
+        let credential = try local.credential()
+        local.lock()
+        try local.unlock(credential: credential)
+        XCTAssertEqual(local.items.first { $0.id == existing }?.favorite, false)
+        XCTAssertEqual(local.items.first { $0.id != existing }?.favorite, true)
+
+        // Selecting the unstarred copy alone must not import an unselected star.
+        let separate = try library()
+        let manual = try separate.review([input])
+        _ = try separate.applyReview(manual, selected: [chosen], skipDuplicates: false)
+        XCTAssertEqual(separate.items.count, 1)
+        XCTAssertFalse(separate.items.contains { $0.favorite == true })
+    }
+
+    func testFreshSetupPreservesFavoritesAcrossBackupOrderAndCredentials() throws {
+        let key = VaultCode.generateRecovery()
+        let plain = try library(password: key), starred = try library()
+        _ = try photo(1, in: plain)
+        let id = try photo(1, in: starred)
+        try starred.update(id: id, favorite: true)
+        let password = UUID().uuidString
+        let first = SetupBackupSource(url: directory.appendingPathComponent("one"), recovery: key)
+        let second = SetupBackupSource(url: directory.appendingPathComponent("two"), recovery: password)
+        try plain.backupExport().write(to: first.url)
+        try starred.backupExport(password: password).write(to: second.url)
+        for inputs in [[first, second], [second, first]] {
+            let fresh = VaultRepository(root: directory.appendingPathComponent(UUID().uuidString))
+            try fresh.initializeFromBackups(inputs, recovery: VaultCode.generateRecovery())
+            XCTAssertEqual(fresh.items.count, 1)
+            XCTAssertEqual(fresh.items.first?.favorite, true)
+            XCTAssertEqual(try fresh.contents(of: XCTUnwrap(fresh.items.first?.id)), Data([1]))
+        }
+    }
+
     func testReviewMapsSingleCoverToLocalMatchAndPreservesProtections() throws {
         let incoming = try library(), local = try library()
         let match = try photo(1, in: incoming), fresh = try photo(2, in: incoming)
