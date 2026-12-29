@@ -54,10 +54,13 @@ struct UtilityOrderEditor: View {
         var ids: [UUID] { order.map { items[$0].id } }
 
         // UIKit reports the final index, including when the item moves down.
-        mutating func move(from: Int, to: Int) {
-            guard from != to, order.indices.contains(from), order.indices.contains(to) else { return }
+        @discardableResult
+        mutating func move(from: Int, to: Int, displayed: [Int]? = nil) -> [Int]? {
+            guard displayed == nil || displayed == order, from != to,
+                  order.indices.contains(from), order.indices.contains(to) else { return nil }
             let value = order.remove(at: from)
             order.insert(value, at: to)
+            return order
         }
     }
 
@@ -69,9 +72,9 @@ struct UtilityOrderEditor: View {
         NavigationStack {
             Group {
                 if current {
-                    OrderRows(order: draft.order, row: row) { from, to in
-                        guard active, !busy, draft.matches(vault.items) else { return }
-                        draft.move(from: from, to: to)
+                    OrderRows(order: draft.order, row: row) { displayed, from, to in
+                        guard active, !busy, draft.matches(vault.items) else { return nil }
+                        return draft.move(from: from, to: to, displayed: displayed)
                     }
                     .settingsScreen()
                     .disabled(busy)
@@ -151,16 +154,16 @@ struct UtilityOrderEditor: View {
 
 /// Keep UIKit's native drag target and autoscroll. SwiftUI's onMove doesn't expose
 /// the tint of the reorder accessory. Only the anonymous row indices are movable.
-private struct OrderRows<Row: View>: UIViewRepresentable {
+private struct OrderRows<Row: View>: UIViewControllerRepresentable {
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.calc84Theme) private var theme
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.isEnabled) private var enabled
     let order: [Int]
     let row: (Int) -> Row
-    let move: (Int, Int) -> Void
+    let move: ([Int], Int, Int) -> [Int]?
 
-    init(order: [Int], row: @escaping (Int) -> Row, move: @escaping (Int, Int) -> Void) {
+    init(order: [Int], row: @escaping (Int) -> Row, move: @escaping ([Int], Int, Int) -> [Int]?) {
         self.order = order
         self.row = row
         self.move = move
@@ -168,25 +171,35 @@ private struct OrderRows<Row: View>: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIView(context: Context) -> UICollectionView {
+    func makeUIViewController(context: Context) -> UICollectionViewController {
         var style = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
         style.backgroundColor = .clear
         style.footerMode = .supplementary
         style.separatorConfiguration.color = Calc84Palette.ui(.text, theme: theme).withAlphaComponent(0.10)
         style.separatorConfiguration.bottomSeparatorInsets.leading = 76
-        let list = UICollectionView(frame: .zero, collectionViewLayout: UICollectionViewCompositionalLayout.list(using: style))
+        // A standalone collection view has no controller to install UIKit's
+        // interactive movement gesture. Use local movement without a drag
+        // provider, pasteboard payload or a second, competing recognizer.
+        let controller = UICollectionViewController(collectionViewLayout: UICollectionViewCompositionalLayout.list(using: style))
+        controller.installsStandardGestureForInteractiveMovement = true
+        controller.loadViewIfNeeded()
+        controller.view.backgroundColor = .clear
+        let list: UICollectionView = controller.collectionView
         list.register(UICollectionViewListCell.self, forCellWithReuseIdentifier: "row")
         list.register(UICollectionViewListCell.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionFooter,
                       withReuseIdentifier: "hint")
         list.allowsSelection = false
         list.backgroundColor = .clear
         list.dataSource = context.coordinator
-        return list
+        return controller
     }
 
-    func updateUIView(_ list: UICollectionView, context: Context) {
+    func updateUIViewController(_ controller: UICollectionViewController, context: Context) {
+        let list: UICollectionView = controller.collectionView
         let old = context.coordinator.model
         context.coordinator.model = self
+        context.coordinator.displayed = order
+        if !enabled { list.cancelInteractiveMovement() }
         list.isUserInteractionEnabled = enabled
         if old.theme != theme || old.size != size {
             list.reloadData()
@@ -197,31 +210,45 @@ private struct OrderRows<Row: View>: UIViewRepresentable {
         }
     }
 
-    static func dismantleUIView(_ list: UICollectionView, coordinator: Coordinator) {
+    static func dismantleUIViewController(_ controller: UICollectionViewController, coordinator: Coordinator) {
+        let list: UICollectionView = controller.collectionView
         list.isHidden = true
+        list.cancelInteractiveMovement()
         list.dataSource = nil
     }
 
     @MainActor final class Coordinator: NSObject, UICollectionViewDataSource {
         var model: OrderRows
-        init(_ model: OrderRows) { self.model = model }
+        var displayed: [Int]
+        init(_ model: OrderRows) {
+            self.model = model
+            displayed = model.order
+        }
 
         func collectionView(_ list: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-            model.order.count
+            displayed.count
         }
 
         func collectionView(_ list: UICollectionView, canMoveItemAt path: IndexPath) -> Bool {
-            model.enabled && model.vault.unlocked && model.order.count > 1
+            model.enabled && model.vault.unlocked && !model.vault.busy &&
+                path.section == 0 && displayed.count > 1 && displayed.indices.contains(path.item)
         }
 
         func collectionView(_ list: UICollectionView, moveItemAt from: IndexPath, to destination: IndexPath) {
-            guard from != destination else { return }
-            model.move(from.item, destination.item)
+            guard from != destination, from.section == 0, destination.section == 0 else { return }
+            // UIKit can immediately request cells at their new paths, before
+            // SwiftUI delivers updateUIViewController. Publish the accepted
+            // permutation synchronously. Never apply stale positions twice.
+            guard let next = model.move(displayed, from.item, destination.item) else {
+                DispatchQueue.main.async { [weak list] in list?.reloadData() }
+                return
+            }
+            displayed = next
         }
 
         func collectionView(_ list: UICollectionView, cellForItemAt path: IndexPath) -> UICollectionViewCell {
             let cell = list.dequeueReusableCell(withReuseIdentifier: "row", for: path) as! UICollectionViewListCell
-            let index = model.order[path.item]
+            let index = displayed[path.item]
             let content = model.row(index).id(index)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .environmentObject(model.vault)

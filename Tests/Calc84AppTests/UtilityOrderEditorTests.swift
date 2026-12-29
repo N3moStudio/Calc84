@@ -86,7 +86,16 @@ final class UtilityOrderEditorTests: XCTestCase {
         XCTAssertEqual(deleted.source, .captured)
         XCTAssertTrue(deleted.newestFirst)
         let hiddenIDs = [ids[1], ids[0]], deletedIDs = [ids[3], ids[2]]
-        let savedHidden = await hidden.save(hiddenIDs, in: vault)
+        // Feed the same anonymous indices and final destination as UIKit.
+        // The fixture photos are visually identical in the UI walkthrough.
+        let originals = try ids.prefix(2).map { id in try XCTUnwrap(vault.items.first { $0.id == id }) }
+        var draft = UtilityOrderEditor.Draft(collection: .hidden, items: originals)
+        let initial = draft.order
+        let moved = try XCTUnwrap(draft.move(from: 1, to: 0, displayed: initial))
+        XCTAssertEqual(moved, [1, 0])
+        XCTAssertNil(draft.move(from: 1, to: 0, displayed: initial))
+        XCTAssertEqual(draft.ids, hiddenIDs)
+        let savedHidden = await hidden.save(draft.ids, in: vault)
         let savedDeleted = await deleted.save(deletedIDs, in: vault)
         XCTAssertTrue(savedHidden && savedDeleted)
         let orderFolder = root.appendingPathComponent("local-orders", isDirectory: true)

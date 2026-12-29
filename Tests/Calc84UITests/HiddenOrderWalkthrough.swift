@@ -49,11 +49,20 @@ extension Calc84UITests {
         XCTAssertGreaterThan(Int(brightest) - Int(darkest), 90)
         let start = origin.withOffset(CGVector(dx: x, dy: second.frame.midY))
         let end = origin.withOffset(CGVector(dx: x, dy: first.frame.midY - 5))
-        start.press(forDuration: 0.5, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.35)
+        // Begin above the system long-press threshold, then actually drag
+        // across the preceding row. Never substitute the VoiceOver action.
+        start.press(forDuration: 0.75, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.35)
         let moved = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             first.exists && second.exists && second.frame.midY < first.frame.midY
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [moved], timeout: 5), .completed)
+        let result = XCTWaiter.wait(for: [moved], timeout: 5)
+        if result != .completed {
+            // Coordinates only, never a private identifier or source label.
+            let top = first.exists ? Int(first.frame.midY) : -1
+            let bottom = second.exists ? Int(second.frame.midY) : -1
+            print("QA_ORDER firstY=\(top) secondY=\(bottom)")
+        }
+        XCTAssertEqual(result, .completed)
     }
 
     private func orderControl(_ button: XCUIElement, value: String? = nil,
