@@ -45,12 +45,17 @@ final class LargeBackupRoundTrip: XCTestCase {
         let file = root.appendingPathComponent("library.calc84backup")
         let folder = root.appendingPathComponent("parts")
         let password = VaultCode.generateRecovery()
+        let filePassword = "Disposable file " + UUID().uuidString
         let source = VaultRepository(root: root.appendingPathComponent("source"))
         try source.create(password: password)
         let expected = try measured("seed") { try seed(source, bytes: bytes, in: root) }
         try space("export", bytes + reserve / 2)
         let archiveDigest = try measured("export") {
-            let snapshot = try source.backupExport()
+            let snapshot = try source.backupExport(password: filePassword)
+            let receipt = try snapshot.filesReceipt()
+            try check(receipt.revision == source.backupRevision(), "wrongSourceRevision")
+            let members = try source.filesBackupMembers(receipt.encryptedMembers, revision: receipt.revision)
+            try check(members == Set(expected.items.filter(\.visible).map(\.id)), "invalidMembership")
             source.lock()
             let digest = try snapshot.writeWithDigest(to: file)
             try BackupCopy.verify(file, expected: digest)
@@ -73,7 +78,16 @@ final class LargeBackupRoundTrip: XCTestCase {
             }
             return try BackupPartSet.split(file, into: folder, partBytes: 2_500_000, expectedDigest: archiveDigest)
         }
-        let grouped = try BackupPartSet.group(Array(saved.urls.reversed()))
+        let shuffled = Array(saved.urls.reversed())
+        var incomplete = shuffled
+        incomplete.remove(at: 6)
+        do {
+            _ = try BackupPartSet.group(incomplete)
+            throw Failure(reason: "missingMiddlePartAccepted")
+        } catch BackupPartError.missing(_, let parts, let total) {
+            try check(parts == [7] && total == 13, "missingMiddlePartMisidentified")
+        }
+        let grouped = try BackupPartSet.group(shuffled)
         guard grouped.count == 1, case .parts(let set) = grouped[0],
               set.urls.count == 13, set.urls == saved.urls, set.byteCount == archiveSize else {
             throw Failure(reason: "invalidPartSet")
@@ -82,15 +96,25 @@ final class LargeBackupRoundTrip: XCTestCase {
         try fm.removeItem(at: file)
         try space("restore", Int(archiveSize) + reserve / 2)
         let restoredURL = root.appendingPathComponent("restored")
+        try measured("wrongKey") {
+            let wrongURL = root.appendingPathComponent("wrong")
+            let wrong = VaultRepository(root: wrongURL)
+            do {
+                try wrong.restore(from: .parts(set), password: password)
+                throw Failure(reason: "libraryKeyOpenedPasswordArchive")
+            } catch VaultError.wrongPasswordOrDamaged { }
+            try check(!fm.fileExists(atPath: wrongURL.path), "partialWrongKeyRestore")
+            try check(set.urls.allSatisfy { fm.fileExists(atPath: $0.path) }, "lostParts")
+        }
         try measured("restore") {
             let repository = VaultRepository(root: restoredURL)
-            try repository.restore(from: .parts(set), password: password)
+            try repository.restore(from: .parts(set), password: filePassword)
             try check(!repository.restorationRecoveredMetadata, "degradedRestore")
             repository.lock()
         }
         let input = try measured("reopenAndVerify") {
             let reopened = VaultRepository(root: restoredURL)
-            try reopened.unlock(password: password)
+            try reopened.unlock(password: filePassword)
             defer { reopened.lock() }
             try verify(reopened, expected)
             return ReviewSource(id: UUID(), root: restoredURL, credential: try reopened.credential())
@@ -119,6 +143,7 @@ final class LargeBackupRoundTrip: XCTestCase {
         let repeatPlan = try measured("repeatReview") { try destination.review([input]) }
         try check(repeatPlan.incoming.count == count && repeatPlan.suggested.isEmpty &&
                   repeatPlan.matches.allSatisfy(\.hasLocal), "duplicates")
+        print("CALC84_LARGE protected=password sourceReceipt=ok missingPart=rejected wrongKey=rejected")
         print("CALC84_LARGE imported=\(count) control=ok metadata=ok hashes=ok")
     }
 
