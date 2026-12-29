@@ -44,6 +44,7 @@ public enum CaptureAcceptance: Equatable, Sendable {
 public actor VaultEngine {
     private let repository: VaultRepository
     public init(root: URL) { repository = VaultRepository(root: root) }
+    public func cleanInterruptedSetup() { BackupImportStage.cleanSetup(at: repository.root) }
     public func exists() -> Bool { repository.exists }
     public func identifier() throws -> UUID { try repository.identifier() }
     public func credential() throws -> VaultCredential { try repository.credential() }
@@ -212,9 +213,10 @@ public actor VaultEngine {
         try verifyBackupDetails(from: .single(from), password: password)
     }
     public func verifyBackupDetails(from: BackupArchiveSource, password: String) throws -> BackupVerification {
-        let temporary = repository.root.deletingLastPathComponent().appendingPathComponent("verify-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        let verifier = VaultRepository(root: temporary)
+        BackupImportStage.cleanSetup(at: repository.root)
+        let scratch = try BackupImportStage(root: repository.root)
+        defer { scratch.finish(committed: true) }
+        let verifier = VaultRepository(root: scratch.directory.appendingPathComponent("verify"))
         try verifier.restore(from: from, password: password)
         return BackupVerification(itemCount: verifier.items.filter(\.visible).count,
                                   metadataRecovered: verifier.restorationRecoveredMetadata)

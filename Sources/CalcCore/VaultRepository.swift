@@ -94,6 +94,9 @@ public final class VaultRepository {
         let encrypted = try Self.read(root.appendingPathComponent("index.enc"), limit: VaultLimits.manifestBytes)
         let decoded = try Self.decodeManifest(encrypted, header: candidate, key: key)
         self.key = key; header = candidate; manifest = decoded
+        // Only this authenticated index knows which published resources
+        // belong to the library, including protected and deleted copies.
+        BackupImportStage.recover(at: root, header: candidate, key: key, items: decoded.items, index: encrypted)
         let unfinished = decoded.items.filter { $0.pendingImport == true }
         do { if !unfinished.isEmpty {
             var cleaned = decoded; cleaned.items.removeAll { $0.pendingImport == true }
@@ -1317,8 +1320,10 @@ public final class VaultRepository {
             return true
         }) else { throw VaultError.invalidRecovery }
         try Task.checkCancellation()
-        let transaction = try stagingDirectory()
-        defer { try? fm.removeItem(at: transaction) }
+        BackupImportStage.cleanSetup(at: root)
+        let setup = try BackupImportStage(root: root)
+        let transaction = setup.directory
+        defer { setup.finish(committed: true) }
         let destination = VaultRepository(root: transaction.appendingPathComponent("destination"))
         defer { destination.lock() }
         try destination.create(password: recovery)
@@ -1532,8 +1537,8 @@ public final class VaultRepository {
         return BackupImportResult(items: applied.items, added: applied.added, skipped: total - applied.added)
     }
 
-    /// Resources commit before one atomic index write. On failure the old index and
-    /// old files remain untouched. A crash can leave only unreferenced ciphertext.
+    /// Resources commit before one atomic index write. After interruption,
+    /// authenticated receipts distinguish unfinished work from existing files.
     public func importBackup(_ source: VaultRepository, selected: Set<UUID>) throws -> BackupImportResult {
         try importBackup(source, selected: selected, includingDeleted: false)
     }
@@ -1555,11 +1560,11 @@ public final class VaultRepository {
                 targets[match.id] = first.item.id
             }
         }
-        let stage = try stagingDirectory()
-        defer { try? fm.removeItem(at: stage) }
-        var moved: [URL] = []
+        var transaction = try BackupImportStage(root: root, library: (header, key))
+        let stage = transaction.directory
+        let priorCount = next.items.count
         var committed = false
-        defer { if !committed { for url in moved { try? fm.removeItem(at: url) } } }
+        defer { transaction.finish(committed: committed) }
         // Only appends can change the destination layout during this transaction.
         // Track each staged resource once, including paired motion and thumbnails.
         var destinationSlots = positions
@@ -1758,11 +1763,9 @@ public final class VaultRepository {
         next.albumPreferences = albumPreferences
         cleanAlbumCovers(&next)
         try next.cloudPreferences?.validate(items: next.items)
-        for url in try fm.contentsOfDirectory(at: stage, includingPropertiesForKeys: nil) {
-            try Task.checkCancellation()
-            let destination = root.appendingPathComponent(url.lastPathComponent)
-            try fm.moveItem(at: url, to: destination); moved.append(destination)
-        }
+        try Task.checkCancellation()
+        try transaction.publish(ids: next.items.dropFirst(priorCount).map(\.id), index: committedIndex(),
+                                header: header, key: key)
         try Task.checkCancellation()
         if let review {
             guard try reviewRevision() == review.revision else { throw VaultError.changed }

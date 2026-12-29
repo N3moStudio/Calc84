@@ -150,7 +150,12 @@ final class VaultModel: ObservableObject {
                 }
             }.store(in: &lifecycle)
         }
-        Task { exists = await self.engine.exists() }
+        Task {
+            // Unpublished setup scratch can be large and may otherwise keep
+            // the next restore from passing the free-space check.
+            await self.engine.cleanInterruptedSetup()
+            exists = await self.engine.exists()
+        }
     }
     func protectSession(background: Bool) {
         let firstInterruption = !interrupted
