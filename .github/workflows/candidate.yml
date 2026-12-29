@@ -182,6 +182,13 @@ jobs:
                   raise SystemExit('Missing ' + group + ' screenshots')
           if len(set(report['extraScreens']['photos-recovery'].values())) != 2:
               raise SystemExit('Photos must show distinct pending and completed states')
+          for check in (
+              'Calc84UITests/Calc84UITests/testPhotosImportSurvivesTerminationAtAccessPrompt',
+              'Calc84AppTests/PhotoImportInterruptionTests/testPhotoImportRecoversAfterDeactivationAndFreshLibraryUnlock',
+              'Calc84AppTests/PhotosRestoreTests/testPhotosAlreadyStagedDoNotNeedAnotherTemporaryCopy',
+          ):
+              if check not in report['passed']:
+                  raise SystemExit('Missing Photos import check ' + check)
           PY
           python3 Scripts/review_gallery.py .build/phases/screens .build/review/native-review.json "$RUNNER_TEMP/Calc84-Comparison"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
