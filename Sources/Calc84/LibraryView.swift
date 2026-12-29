@@ -196,6 +196,7 @@ private struct LibraryPane: View {
     @State private var pendingAdd: AddDestination?
     @State private var photoPicker = false
     @State private var awaitingPhotos = false
+    @State private var retryPhotoBatch: UUID?
     @State private var addingBackup = false
     @State private var removeReceived = false
     @State private var selection = Set<UUID>()
@@ -349,6 +350,9 @@ private struct LibraryPane: View {
             // The system may clear isPresented before delivering the selection.
             guard awaitingPhotos, session == vault.generation, vault.unlocked else { return }
             awaitingPhotos = false
+            let retry = retryPhotoBatch
+            retryPhotoBatch = nil
+            if let retry, vault.photoProgress?.id != retry { return }
             vault.importPhotos(value)
         }
         .onChange(of: content.revision) { _, _ in
@@ -448,7 +452,13 @@ private struct LibraryPane: View {
                 }
             }
             if vault.failedImportCount > 0 && !vault.busy {
-                Button("Retry \(vault.failedImportCount) Unimported Items") { vault.retryImports() }.frame(minHeight: 44)
+                Button("Retry \(vault.failedImportCount) Unimported Items") {
+                    if let id = vault.photoPickerForRetry() {
+                        retryPhotoBatch = id
+                        awaitingPhotos = true
+                        photoPicker = true
+                    } else { vault.retryImports() }
+                }.frame(minHeight: 44)
             }
             if showingAlbums && !albumDetail {
                 AlbumLibraryView(items: content.albumItems, engine: vault.engine, smartCounts: content.smartCounts,
@@ -930,6 +940,7 @@ private struct LibraryPane: View {
     }
     private func cancelAdd() {
         awaitingPhotos = false
+        retryPhotoBatch = nil
         pendingAdd = nil
         photos = []
         adding = false
@@ -964,7 +975,7 @@ private struct LibraryPane: View {
         defer { pendingAdd = nil }
         guard session == vault.generation, vault.unlocked, let destination = pendingAdd else { return }
         switch destination {
-        case .photos: awaitingPhotos = true; photoPicker = true
+        case .photos: retryPhotoBatch = nil; awaitingPhotos = true; photoPicker = true
         case .files: files = true
         case .backup: addingBackup = true
         }

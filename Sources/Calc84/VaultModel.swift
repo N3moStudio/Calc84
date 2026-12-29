@@ -501,6 +501,21 @@ final class VaultModel: ObservableObject {
             }
         }
     }
+    /// No Photos permissions are requested here. The picker must be shown
+    /// by the user's tap if none of the pending sources can still be fetched.
+    func photoPickerForRetry() -> UUID? {
+        guard unlocked, !busy, failedFiles.isEmpty, let batch = photoProgress else { return nil }
+        let remaining = batch.remaining
+        let retained = remaining.compactMap { failedPhotos[$0.id] }
+        if retained.contains(where: { token in
+            !token.supportedContentTypes.contains { $0.conforms(to: .livePhoto) }
+        }) { return nil }
+        let access = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard access == .limited || access == .authorized else { return batch.id }
+        let ids = remaining.compactMap(\.assetID) + retained.compactMap(\.itemIdentifier)
+        return MediaBridge.selectedAssets(ids).isEmpty ? batch.id : nil
+    }
+
     func retryImports() {
         guard unlocked, !busy else { return }
         if !failedFiles.isEmpty { let values = failedFiles; importFiles(values) }
@@ -525,7 +540,10 @@ final class VaultModel: ObservableObject {
                 urls = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
             } catch {
                 endOperation(operationToken); importing = false; importCount = ""; importTask = nil
-                if ticket == generation { message = error.localizedDescription }
+                if ticket == generation {
+                    failedImportCount = photoProgress?.remaining.count ?? 0
+                    message = error.localizedDescription
+                }
                 return
             }
             var originals: [ImportedFileOriginal] = []
@@ -573,12 +591,13 @@ final class VaultModel: ObservableObject {
             endOperation(operationToken); importing = false; importCount = ""; importTask = nil
             guard ticket == generation, unlocked else { return }
             items = latestItems
-            failedFiles = failures; failedImportCount = failures.count
+            failedFiles = failures
+            failedImportCount = failures.isEmpty ? (photoProgress?.remaining.count ?? 0) : failures.count
             failedFileAccess = failures.isEmpty ? nil : access
             status = "Imported \(originals.count) of \(urls.count). Originals stay where they are."
             if !receivedCopies { fileImportReview = FileImportReview(imported: originals.count, requested: urls.count, originals: originals, access: access,
                 detail: urls.isEmpty ? "No regular files were found. Hidden files, links, and app packages are skipped." : errors.prefix(3).joined(separator: "\n")) }
-            else { failedFiles = []; failedFileAccess = nil; failedImportCount = 0 }
+            else { failedFiles = []; failedFileAccess = nil; failedImportCount = photoProgress?.remaining.count ?? 0 }
             if !originals.isEmpty { scheduleAutomaticBackup() }
         }
     }
@@ -772,8 +791,10 @@ final class VaultModel: ObservableObject {
                 importCount = "\(min(batch.total, batch.completed + attempted)) of \(batch.total)"
                 guard ticket == generation, !Task.isCancelled else { break }
                 status = "Importing \(importCount)…"
+                var prepared = false
                 do {
                     let media = try await MediaBridge.prepare(selection, asset: selection.itemIdentifier.flatMap { assets[$0] })
+                    prepared = true
                     defer { media.clean() }
                     try Task.checkCancellation()
                     guard ticket == generation else { break }
@@ -805,7 +826,9 @@ final class VaultModel: ObservableObject {
                     continue
                 } catch {
                     guard ticket == generation else { return }
-                    failedPhotos[slot.id] = selection
+                    let unavailable = selection.itemIdentifier.flatMap { assets[$0] } == nil
+                    let expired = selections.isEmpty && !prepared && unavailable && !importStopped(error)
+                    failedPhotos[slot.id] = expired ? nil : selection
                     if !Task.isCancelled { errors.append("Item \(position + 1): " + error.localizedDescription) }
                     if importStopped(error) { break }
                 }
