@@ -33,13 +33,26 @@ private struct SampleView: View {
             try Data("Invalid archive sample".utf8).write(to: downloads.appendingPathComponent("Invalid-sample.calc84backup"))
             try Data("Gauge 52".utf8).write(to: downloads.appendingPathComponent("River-reading-52.txt"))
 
-            // Each later snapshot adds exactly one new document while
-            // retaining the previous copies in their original form.
-            for name in ["Meadow", "Harbor"] {
-                _ = try repo.add(data: Data("Reading at \(name)".utf8),
-                                 name: "\(name).txt", contentType: "public.plain-text")
-                try repo.exportBackup(to: downloads.appendingPathComponent("\(name)-sample.calc84backup"))
+            // Meadow establishes an album on the receiving phone. Harbor adds
+            // one document to both that album and a new album in another folder.
+            func place(_ album: String, in folder: String) throws {
+                try repo.changeFolder(.create(folder))
+                guard let id = try repo.albumDirectory().folders.first(where: { $0.name == folder })?.id else {
+                    throw VaultError.missing
+                }
+                try repo.changeFolder(.move([album], to: id))
             }
+            let meadow = try repo.add(data: Data("Reading at Meadow".utf8),
+                                      name: "Meadow.txt", contentType: "public.plain-text")
+            try repo.organize(ids: [meadow.id], albums: ["Garden"], tags: [], mode: .add)
+            try place("Garden", in: "Personal")
+            try repo.exportBackup(to: downloads.appendingPathComponent("Meadow-sample.calc84backup"))
+
+            let harbor = try repo.add(data: Data("Reading at Harbor".utf8),
+                                      name: "Harbor.txt", contentType: "public.plain-text")
+            try repo.organize(ids: [harbor.id], albums: ["Garden", "Coast"], tags: ["beach", "Beach"], mode: .add)
+            try place("Coast", in: "trip")
+            try repo.exportBackup(to: downloads.appendingPathComponent("Harbor-sample.calc84backup"))
             status = "Saved six samples to Downloads"
         } catch { status = error.localizedDescription }
     }

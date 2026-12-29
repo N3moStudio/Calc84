@@ -1095,13 +1095,14 @@ public final class VaultRepository {
     }
 
     func review(_ sources: [ReviewSource]) throws -> ImportReview {
-        guard let header, key != nil else { throw VaultError.locked }
+        guard let header, let manifest, key != nil else { throw VaultError.locked }
         guard !sources.isEmpty, sources.count <= 32, Set(sources.map(\.id)).count == sources.count else {
             throw VaultError.invalidBackup
         }
         let revision = try reviewRevision()
         var matches: [String: [ReviewCopy]] = [:]
         var sourceRevisions: [UUID: Data] = [:]
+        var sourceDirectories: [UUID: AlbumDirectory] = [:]
         var incomingSizes = Set<Int>()
         for input in sources {
             try Task.checkCancellation()
@@ -1109,6 +1110,7 @@ public final class VaultRepository {
             defer { source.lock() }
             try source.unlock(credential: input.credential)
             sourceRevisions[input.id] = try source.reviewRevision()
+            sourceDirectories[input.id] = try source.albumDirectory()
             let policy = try source.cloudPreferences()
             for item in source.items where item.visible && item.deletedAt == nil {
                 try Task.checkCancellation()
@@ -1142,6 +1144,8 @@ public final class VaultRepository {
         let sorted = matches.map { ReviewMatch(id: $0.key, copies: $0.value) }
             .sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }
         return ImportReview(matches: sorted, sources: sources, sourceRevisions: sourceRevisions,
+                            sourceDirectories: sourceDirectories, localDirectory: manifest.albumDirectory ?? .init(),
+                            localAlbums: manifest.albumNames,
                             destination: header.id, revision: revision)
     }
 
@@ -1155,18 +1159,8 @@ public final class VaultRepository {
     func applyReview(_ review: ImportReview, selected: Set<ReviewItemID>, skipDuplicates: Bool) throws -> BackupImportResult {
         guard let header, key != nil, header.id == review.destination,
               try reviewRevision() == review.revision else { throw VaultError.changed }
-        let incoming = review.incoming
-        guard !selected.isEmpty, selected.isSubset(of: incoming),
-              !skipDuplicates || selected == review.limitingDuplicates(selected) else { throw VaultError.invalidBackup }
+        let (total, skipped) = try review.importSelection(selected, skipDuplicates: skipDuplicates)
         var additions = [ImportPart](), merges = [ImportPart]()
-        var skipped = Set<ReviewItemID>()
-        if skipDuplicates {
-            for group in review.matches where group.hasLocal || group.copies.contains(where: { selected.contains($0.id) }) {
-                for copy in group.copies where !copy.local && !selected.contains(copy.id) {
-                    skipped.insert(copy.id)
-                }
-            }
-        }
         defer { for part in additions + merges { part.repository.lock() } }
         for input in review.sources {
             let ids = Set(selected.filter { $0.source == input.id }.map(\.item))
@@ -1184,7 +1178,7 @@ public final class VaultRepository {
             if !merge.isEmpty { merges.append(ImportPart(repository: source, selection: merge, mergeOnly: true)) }
         }
         let applied = try importParts(additions + merges, includingDeleted: false, review: review)
-        return BackupImportResult(items: applied.items, added: applied.added, skipped: incoming.count - applied.added)
+        return BackupImportResult(items: applied.items, added: applied.added, skipped: total - applied.added)
     }
 
     /// Resources commit before one atomic index write. On failure the old index and
@@ -1368,10 +1362,7 @@ public final class VaultRepository {
             }
             if let incoming = source.manifest?.albumDirectory {
                 var directory = next.albumDirectory ?? .init()
-                // An existing album keeps its local folder. A picked import
-                // must not create empty folders for discarded placements.
-                let placements = selectedNames.subtracting(directory.entries.keys)
-                try directory.merge(incoming.subset(placements))
+                try directory.merge(incoming, selectedAlbums: selectedNames)
                 next.albumDirectory = directory
             }
         }

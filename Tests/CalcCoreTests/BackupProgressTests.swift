@@ -18,7 +18,7 @@ final class BackupProgressTests: XCTestCase {
         _ = try repository.add(data: Data(repeating: 8, count: 2048), name: "second.bin", contentType: "public.data")
         let destination = root.appendingPathComponent("backup.calc84backup")
         let reports = Reports()
-        try repository.exportBackup(to: destination, progress: reports.append)
+        try repository.exportBackup(to: destination) { reports.append($0) }
         let values = reports.all
         for stage in [BackupProgress.Stage.checkingItems, .preparingArchive, .writingArchive] {
             let final = try XCTUnwrap(values.last { $0.stage == stage })

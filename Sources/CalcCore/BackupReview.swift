@@ -43,12 +43,18 @@ public struct ReviewMatch: Identifiable, Sendable {
     public var copies: [ReviewCopy]
     public var date: Date { copies[0].item.chronologicalDate }
     public var hasLocal: Bool { copies.contains(where: \.local) }
+    /// An earlier backup may show the very same pixels as a concealed copy.
+    /// Apply the same rule to dates, thumbnails and the organization preview.
+    public var concealedInOverview: Bool { copies.contains { $0.item.isPreviewHidden } }
 }
 
 public struct ImportReview: Sendable {
     public let matches: [ReviewMatch]
     let sources: [ReviewSource]
     let sourceRevisions: [UUID: Data]
+    let sourceDirectories: [UUID: AlbumDirectory]
+    let localDirectory: AlbumDirectory
+    let localAlbums: Set<String>
     let destination: UUID
     let revision: Data
     public var suggested: Set<ReviewItemID> {
@@ -62,5 +68,22 @@ public struct ImportReview: Sendable {
             guard !group.hasLocal else { return nil }
             return group.copies.first { selections.contains($0.id) }?.id
         })
+    }
+
+    /// An unchecked, unrelated snap is excluded entirely. A skipped copy of
+    /// a selected or local snap still contributes memberships and protections.
+    func importSelection(_ selected: Set<ReviewItemID>, skipDuplicates: Bool) throws
+        -> (total: Int, merged: Set<ReviewItemID>) {
+        let incoming = self.incoming
+        guard !selected.isEmpty, selected.isSubset(of: incoming),
+              !skipDuplicates || selected == limitingDuplicates(selected) else { throw VaultError.invalidBackup }
+        guard skipDuplicates else { return (incoming.count, []) }
+        var skipped = Set<ReviewItemID>()
+        for group in matches where group.hasLocal || group.copies.contains(where: { selected.contains($0.id) }) {
+            for copy in group.copies where !copy.local && !selected.contains(copy.id) {
+                skipped.insert(copy.id)
+            }
+        }
+        return (incoming.count, skipped)
     }
 }

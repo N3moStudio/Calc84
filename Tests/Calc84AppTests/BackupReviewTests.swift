@@ -16,11 +16,12 @@ final class BackupReviewTests: XCTestCase {
     }
     override func tearDownWithError() throws { try FileManager.default.removeItem(at: root) }
 
-    private func archive(damaged: Bool) throws -> URL {
+    private func archive(damaged: Bool, organized: Bool = false) throws -> URL {
         let source = VaultRepository(root: root.appendingPathComponent(UUID().uuidString))
         try source.create(password: secret)
-        _ = try source.add(data: Data("intact original".utf8), name: "intact.txt", contentType: "public.plain-text")
+        let first = try source.add(data: Data("intact original".utf8), name: "intact.txt", contentType: "public.plain-text")
         let bad = try source.add(data: Data("second original".utf8), name: "second.txt", contentType: "public.plain-text")
+        if organized { try source.organize(ids: [first.id, bad.id], albums: ["Garden"], tags: ["beach"], mode: .add) }
         let url = root.appendingPathComponent(UUID().uuidString + ".calc84backup")
         try source.exportBackup(to: url)
         if damaged {
@@ -54,13 +55,14 @@ final class BackupReviewTests: XCTestCase {
         let engine = VaultEngine(root: root.appendingPathComponent("live"))
         _ = try await engine.create(password: VaultCode.generateRecovery())
         let picker = BackupInputModel(), review = BackupReviewModel(), batch = BackupBatch()
-        let first = BackupSelection(try archive(damaged: false))
-        let second = BackupSelection(try archive(damaged: false))
+        let first = BackupSelection(try archive(damaged: false, organized: true))
+        let second = BackupSelection(try archive(damaged: false, organized: true))
         review.prepare(first, key: secret)
         try await settle(review)
         try await batch.append(XCTUnwrap(review.takeVerified(file: first)), to: engine)
         let saved = batch.selected
         XCTAssertEqual(saved.count, 2)
+        XCTAssertEqual(batch.organization?.tags, ["beach"])
         picker.choose(.file)
         picker.pickedCopies([], for: try XCTUnwrap(picker.request))
         XCTAssertEqual(batch.selected, saved)
@@ -75,6 +77,8 @@ final class BackupReviewTests: XCTestCase {
         let plan = try XCTUnwrap(batch.plan)
         XCTAssertEqual(plan.incoming.count, 4)
         XCTAssertEqual(batch.selected, saved)
+        XCTAssertEqual(batch.organization?.skipped, 2)
+        XCTAssertEqual(batch.organization?.albums.first?.additions, 2)
         let match = try XCTUnwrap(plan.matches.first)
         let copy = try XCTUnwrap(match.copies.last)
         batch.toggle(copy, in: match)
@@ -83,12 +87,22 @@ final class BackupReviewTests: XCTestCase {
         XCTAssertEqual(batch.selected, saved)
         batch.toggle(copy, in: match)
         XCTAssertEqual(batch.selected.count, 3)
+        for _ in 0..<200 where batch.refreshingOrganization { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(batch.refreshingOrganization)
+        XCTAssertEqual(batch.organization?.skipped, 0)
+        XCTAssertEqual(batch.organization?.albums.first?.additions, 3)
+        batch.setSkipping(true)
+        batch.setSkipping(false)
         batch.setSkipping(true)
         XCTAssertEqual(batch.selected, saved)
+        for _ in 0..<200 where batch.refreshingOrganization { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(batch.refreshingOrganization)
+        XCTAssertEqual(batch.organization, plan.organizationPreview(selected: saved, skipDuplicates: true))
         let result = try await engine.importReview(plan, selected: batch.selected, skipDuplicates: true)
         XCTAssertEqual(result.added, 2)
         batch.clear()
         XCTAssertNil(batch.plan)
+        XCTAssertNil(batch.organization)
         XCTAssertTrue(batch.files.isEmpty)
         XCTAssertTrue(FileManager.default.fileExists(atPath: first.url.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: second.url.path))

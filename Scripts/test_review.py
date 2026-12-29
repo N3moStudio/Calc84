@@ -436,7 +436,7 @@ class ReviewTests(unittest.TestCase):
                       stub.xcode.call_args.args[1])
         self.assertEqual(stub.independent_ui.call_args.args[0], {
             UI + '/' + UI + '/' + method for method in (BACKUP_ROUTE, 'testManualBackupAcrossBackground')})
-        self.assertEqual(BACKUP_ROUTE_SCREENS, ['overlap-review', 'overlap-complete', 'overlap-library'])
+        self.assertEqual(BACKUP_ROUTE_SCREENS, ['overlap-review', 'overlap-organization', 'overlap-complete', 'overlap-library'])
         self.assertTrue({SEED, PROBE, HEAVY}.isdisjoint(stub.xcode.call_args.args[1]))
 
     def test_review_grid_includes_its_last_scroll_position(self):

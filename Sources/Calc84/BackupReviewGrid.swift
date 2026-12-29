@@ -49,7 +49,19 @@ final class BackupBatch: ObservableObject {
     @Published private(set) var checking = false
     @Published private(set) var selected = Set<ReviewItemID>()
     @Published private(set) var skip = true
+    @Published private(set) var organization: BackupOrganizationPreview?
+    @Published private(set) var refreshingOrganization = false
+    private var refresh: Task<Void, Never>?
     private var generation = UUID()
+
+    private static func preview(_ plan: ImportReview, selected: Set<ReviewItemID>,
+                                skip: Bool) async -> BackupOrganizationPreview? {
+        let work = Task.detached(priority: .userInitiated) {
+            plan.organizationPreview(selected: selected, skipDuplicates: skip)
+        }
+        return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+    }
+
     func append(_ file: VerifiedBackup, to engine: VaultEngine) async throws {
         guard !checking else { throw VaultError.changed }
         let token = generation
@@ -61,7 +73,14 @@ final class BackupBatch: ObservableObject {
         guard generation == token else { throw CancellationError() }
         guard updated.incoming.contains(where: { $0.source == file.id }) else { throw EmptyBackup() }
         let previous = plan?.incoming ?? []
-        selected = selected.intersection(updated.incoming).union(updated.suggested.subtracting(previous))
+        let selection = selected.intersection(updated.incoming).union(updated.suggested.subtracting(previous))
+        let preview = await Self.preview(updated, selected: selection, skip: skip)
+        try Task.checkCancellation()
+        guard generation == token else { throw CancellationError() }
+        refresh?.cancel()
+        refreshingOrganization = false
+        organization = preview
+        selected = selection
         files = next
         plan = updated
     }
@@ -69,6 +88,7 @@ final class BackupBatch: ObservableObject {
         var errorDescription: String? { "This backup has no active items to import." }
     }
     func setSkipping(_ enabled: Bool) {
+        guard !checking, skip != enabled else { return }
         if enabled, let plan {
             selected = Set(plan.matches.compactMap { match in
                 guard !match.hasLocal, match.copies.contains(where: { selected.contains($0.id) }) else { return nil }
@@ -76,23 +96,39 @@ final class BackupBatch: ObservableObject {
             })
         }
         skip = enabled
+        refreshOrganization()
     }
     func toggle(_ copy: ReviewCopy, in match: ReviewMatch) {
-        guard !copy.local else { return }
-        if selected.remove(copy.id) != nil { return }
-        if skip && (match.hasLocal || match.copies.first?.id != copy.id) { return }
-        selected.insert(copy.id)
+        guard !checking, !copy.local else { return }
+        if selected.remove(copy.id) == nil {
+            if skip && (match.hasLocal || match.copies.first?.id != copy.id) { return }
+            selected.insert(copy.id)
+        }
+        refreshOrganization()
+    }
+    private func refreshOrganization() {
+        refresh?.cancel()
+        guard let plan, !selected.isEmpty else {
+            organization = nil
+            refreshingOrganization = false
+            return
+        }
+        // Preserve the row's space until the new counts arrive. Never open a
+        // preview for an earlier selection, or publish into a cleared review.
+        refreshingOrganization = true
+        refresh = Task { [weak self, selected, skip] in
+            let preview = await Self.preview(plan, selected: selected, skip: skip)
+            guard let self, !Task.isCancelled else { return }
+            self.organization = preview
+            self.refreshingOrganization = false
+        }
     }
     func clear() {
         generation = UUID()
+        refresh?.cancel(); refresh = nil
+        refreshingOrganization = false; organization = nil
         files = []; plan = nil; selected = []; skip = true; checking = false
     }
-}
-
-private extension ReviewMatch {
-    // Exact copies share pixels. An older backup can include a visible copy
-    // of a photo hidden in this library. The date and tile must agree.
-    var concealedInOverview: Bool { copies.contains { $0.item.isPreviewHidden } }
 }
 
 struct BackupReviewGrid: View {
@@ -104,6 +140,9 @@ struct BackupReviewGrid: View {
     let cancel: () -> Void
     @Environment(\.calc84Theme) private var theme
     @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.scenePhase) private var phase
+    @EnvironmentObject private var vault: VaultModel
+    @State private var organizationSession: UUID?
     private var accent: Color { Calc84Palette.color(.accent, theme: theme) }
     @State private var filter = ""
     @State private var newest = true
@@ -155,6 +194,17 @@ struct BackupReviewGrid: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { sourceMenu }
         }
+        .onReceive(vault.privacyInterruption) { _ in organizationSession = nil }
+        .sheet(isPresented: Binding(get: { organizationSession != nil }, set: {
+            if !$0 { organizationSession = nil }
+        })) {
+            if phase == .active, vault.unlocked, organizationSession == vault.generation,
+               !batch.refreshingOrganization, let preview = batch.organization {
+                BackupOrganizationSheet(preview: preview)
+                    .presentationDetents(type.isAccessibilitySize ? [.large] : [.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
+        }
     }
 
     private var sourceMenu: some View {
@@ -185,6 +235,14 @@ struct BackupReviewGrid: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
                     filters
+                    if let preview = batch.organization, vault.unlocked, phase == .active {
+                        BackupOrganizationRow(preview: preview) {
+                            guard vault.unlocked, phase == .active, !batch.refreshingOrganization else { return }
+                            organizationSession = vault.generation
+                        }
+                        .disabled(batch.refreshingOrganization)
+                        .accessibilityHidden(batch.refreshingOrganization)
+                    }
                     if sections.isEmpty {
                         ContentUnavailableView("No matching items", systemImage: "photo.on.rectangle",
                             description: Text("Tap the selected filter to show all items."))

@@ -113,6 +113,14 @@ public struct AlbumDirectory: Codable, Equatable, Sendable {
         return result
     }
 
+    /// Both review and import preserve a local album's placement. Discarded
+    /// placements cannot introduce empty folders during a selected import.
+    mutating func merge(_ source: Self, selectedAlbums: Set<String>) throws {
+        guard !selectedAlbums.isEmpty else { return }
+        let placements = selectedAlbums.filter { entries[$0] == nil }
+        if !placements.isEmpty { try merge(source.subset(placements)) }
+    }
+
     mutating func merge(_ source: Self) throws {
         var ids = [UUID: UUID]()
         let localIDs = Set(folders.map(\.id))

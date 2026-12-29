@@ -102,7 +102,7 @@ PALETTE_TEST = UI + '/' + UI + '/testCompactPalettesAndSizing'
 BACKUP_ROUTE = 'testBackupQueueAndNestedImportsReturnToLibrary'
 PASSWORD_ROUTE = 'testFilePasswordExportCheckAndImport'
 PASSWORD_SCREENS = ['file-protection']
-BACKUP_ROUTE_SCREENS = ['overlap-review', 'overlap-complete', 'overlap-library']
+BACKUP_ROUTE_SCREENS = ['overlap-review', 'overlap-organization', 'overlap-complete', 'overlap-library']
 PRIVACY = {UI + '/' + UI + '/' + name for name in (
     'testDoubleEqualsBlocksAcrossLaunchAndNeverAuthenticates',
     'testOriginalDeletionDenial', 'testHiddenPreviewConsentEndsAtLock', BACKUP_ROUTE)}

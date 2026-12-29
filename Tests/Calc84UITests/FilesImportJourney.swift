@@ -323,6 +323,48 @@ extension Calc84UITests {
         XCTAssertFalse(missingCallback, "Files closed after Save without delivering the export destination")
     }
 
+    private func checkHarborOrganization() throws {
+        let row = app.buttons["backup.organization"]
+        let summary = "1 new item · 2 albums · 2 tags"
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        XCTAssertEqual(row.label, "Albums, folders & tags")
+        XCTAssertEqual(row.value as? String, summary)
+        XCTAssertTrue(row.isHittable)
+        try captureCalculator("overlap-review")
+        row.tap()
+        let done = app.buttons["backup.organization.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 8))
+        XCTAssertTrue(done.isHittable)
+        XCTAssertTrue(app.navigationBars["Albums, folders & tags"].exists)
+
+        // Rows expose the count as an accessibility value. Match case exactly
+        // so a single tag cannot pass as both "beach" and "Beach".
+        let window = app.windows.firstMatch.frame
+        @discardableResult func visible(_ name: String, line: UInt = #line) -> XCUIElement {
+            let element = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", name)).firstMatch
+            XCTAssertTrue(element.exists, "Missing \(name)", line: line)
+            let frame = element.frame
+            XCTAssertTrue(!frame.isEmpty && window.contains(frame), "Offscreen \(name)", line: line)
+            return element
+        }
+        visible("1 new item")
+        let personal = visible("Personal"), garden = visible("Garden")
+        let trip = visible("trip"), coast = visible("Coast")
+        XCTAssertLessThan(personal.frame.midY, garden.frame.midY)
+        XCTAssertLessThan(garden.frame.midY, trip.frame.midY)
+        XCTAssertLessThan(trip.frame.midY, coast.frame.midY)
+        XCTAssertEqual(garden.value as? String, "1 more item")
+        XCTAssertEqual(coast.value as? String, "New album · 1 item")
+        for text in ["beach", "Beach", "2 duplicates will be skipped."] { visible(text) }
+        try captureCalculator("overlap-organization")
+
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Review Import"].waitForExistence(timeout: 5))
+        XCTAssertEqual(row.value as? String, summary)
+        XCTAssertFalse(app.buttons["View Library"].exists)
+    }
+
     func testBackupQueueAndNestedImportsReturnToLibrary() throws {
         saveSamples()
         app.launch()
@@ -395,7 +437,11 @@ extension Calc84UITests {
             XCTAssertTrue(apply.waitForExistence(timeout: 30))
             XCTAssertEqual(apply.label, "Import 1 item")
             XCTAssertTrue(apply.isEnabled && apply.isHittable)
-            if viaTransfer { try captureCalculator("overlap-review") }
+            if viaTransfer {
+                try checkHarborOrganization()
+                XCTAssertEqual(apply.label, "Import 1 item")
+                XCTAssertTrue(apply.isEnabled && apply.isHittable)
+            }
             apply.tap()
             let viewLibrary = app.buttons["View Library"]
             XCTAssertTrue(viewLibrary.waitForExistence(timeout: 30))
