@@ -739,7 +739,6 @@ final class VaultModel: ObservableObject {
             let ids = Array(Set(remaining.compactMap(\.assetID) + selections.compactMap(\.itemIdentifier) + retryIDs))
             let permission = PHPhotoLibrary.authorizationStatus(for: .readWrite)
             let assets = permission == .authorized || permission == .limited ? MediaBridge.selectedAssets(ids) : [:]
-            let reselecting = previous != nil && !selections.isEmpty
             let picks: [PhotosPickerItem]
             if selections.isEmpty {
                 // Never turn an identifier alone into a new picker permission.
@@ -771,6 +770,7 @@ final class VaultModel: ObservableObject {
                 }
                 attempted += 1
                 importCount = "\(min(batch.total, batch.completed + attempted)) of \(batch.total)"
+                guard ticket == generation, !Task.isCancelled else { break }
                 status = "Importing \(importCount)…"
                 do {
                     let media = try await MediaBridge.prepare(selection, asset: selection.itemIdentifier.flatMap { assets[$0] })
@@ -783,7 +783,7 @@ final class VaultModel: ObservableObject {
                     let result = try await engine.addPhoto(slot, batchID: batch.id, file: media.url, name: media.name,
                         contentType: media.type, details: media.details, companion: media.companion,
                         companionType: media.companion == nil ? nil : "com.apple.quicktime-movie",
-                        thumbnail: media.thumbnail, reselected: reselecting)
+                        thumbnail: media.thumbnail, reselected: previous != nil)
                     if consumed.isEmpty { changed() }
                     consumed.insert(slot.id)
                     guard ticket == generation else { return }
@@ -797,6 +797,10 @@ final class VaultModel: ObservableObject {
                         items = result; lastPublication = now
                     }
                 } catch PhotoReselectionError.alreadySaved {
+                    guard ticket == generation else { return }
+                    // A retained picker token could be a repeated selection.
+                    // Drop it on rejection, even if a previous read failed.
+                    failedPhotos[slot.id] = nil
                     attempted -= 1
                     continue
                 } catch {
