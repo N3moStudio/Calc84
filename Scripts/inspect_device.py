@@ -104,7 +104,11 @@ def check_info(info, brand, widget):
     else:
         source = plistlib.loads((SOURCE / 'Info.plist').read_bytes())
         for key in ('NSPhotoLibraryAddUsageDescription', 'NSPhotoLibraryUsageDescription',
-                    'UTExportedTypeDeclarations', 'BGTaskSchedulerPermittedIdentifiers'):
+                    'NSCameraUsageDescription', 'NSMicrophoneUsageDescription'):
+            require(isinstance(source.get(key), str) and source[key].strip(),
+                    'Missing app usage description for ' + key)
+            fields[key] = source[key]
+        for key in ('UTExportedTypeDeclarations', 'BGTaskSchedulerPermittedIdentifiers'):
             fields[key] = source[key]
         require(info.get('NSSupportsLiveActivities') is True and info.get('UIFileSharingEnabled') is False
                 and info.get('LSSupportsOpeningDocumentsInPlace') is False, 'Invalid app privacy settings')

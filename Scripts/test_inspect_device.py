@@ -159,6 +159,18 @@ class InspectionTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(InvalidPackage):
                 inspect(self.package({folder + 'Info.plist': plistlib.dumps(info)}))
 
+    def test_camera_microphone_and_photos_descriptions_survive_packaging(self):
+        for key in ('NSCameraUsageDescription', 'NSMicrophoneUsageDescription',
+                    'NSPhotoLibraryUsageDescription', 'NSPhotoLibraryAddUsageDescription'):
+            for value in (None, '', 'unapproved text'):
+                info = metadata(False)
+                if value is None:
+                    info.pop(key)
+                else:
+                    info[key] = value
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(InvalidPackage, 'application metadata'):
+                    inspect(self.package({APP + 'Info.plist': plistlib.dumps(info)}))
+
     def test_both_binaries_must_target_arm64_ios_17_sdk_26_2(self):
         for name in EXECUTABLES:
             for data in (binary(platform=7), binary(sdk=0x1a0100), binary(minimum=0x120000),
