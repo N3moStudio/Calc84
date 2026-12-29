@@ -125,7 +125,7 @@ jobs:
       - name: Check Cloud Lock help, large filters and password protected files
         if: env.CHECKS == 'locksettings'
         run: python3 -u Scripts/review_native.py --phase locksettings
-      - name: Check Photos recovery, re-selection, explicit stop and deletion refusal
+      - name: Check partial Photos progress, cold launch, re-selection, explicit stop and deletion refusal
         if: env.CHECKS == 'photos'
         run: python3 -u Scripts/review_native.py --phase photos
       - name: Verify password backup, Files dismissal and photo album journeys
