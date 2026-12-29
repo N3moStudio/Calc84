@@ -68,6 +68,19 @@ final class VaultModel: ObservableObject {
     // to remove a source from a prior session.
     private var interruptedDeletion: UUID?
     private var failedPhotos: [UUID: (pick: PhotosPickerItem, original: Bool)] = [:]
+    private struct PhotoPickerRequest {
+        let id = UUID()
+        let session: UUID
+        let batch: UUID?
+        let addingNew: Bool
+        var presented = true
+        var picks = [PhotosPickerItem]()
+    }
+    private var photoPickerRequest: PhotoPickerRequest?
+    var awaitingPhotoPicker: Bool {
+        guard let request = photoPickerRequest else { return false }
+        return request.presented || !request.picks.isEmpty
+    }
     @Published private(set) var photoProgress: PhotoImportQueue?
     @Published private(set) var photoReselectionRequired = false
     @Published private var failedFiles: [URL] = []
@@ -131,6 +144,7 @@ final class VaultModel: ObservableObject {
         Publishers.CombineLatest3($busy, $photoImportReview, $fileImportReview)
             .receive(on: RunLoop.main).sink { [weak self] _ in
                 guard let self else { return }
+                self.receivePhotosIfReady()
                 self.receiveCameraIfReady()
                 if self.busy { self.textSearch.pause() }
                 else { self.textSearch.resumeWhenIdle(vault: self) }
@@ -378,7 +392,7 @@ final class VaultModel: ObservableObject {
         setupTask?.cancel(); importTask?.cancel(); automaticBackupTask?.cancel(); automaticFolderWakeTask?.cancel()
         folderBackupWork?.cancel(); folderBackupWork = nil; fileDeletionTask?.cancel()
         fileImportReview = nil; failedFileAccess = nil
-        failedPhotos = [:]; failedFiles = []
+        photoPickerRequest = nil; failedPhotos = [:]; failedFiles = []
         photoProgress = nil; photoReselectionRequired = false; photoImportIssue = nil
         cloud.lock(); cloud.setLibrary(nil); textSearch.lock(); cloudPreferences = .init(); albumPreferences = [:]; albumDirectory = .init()
         generation = UUID(); unlocked = false; items = []; status = ""; message = nil; photoImportReview = nil
@@ -790,6 +804,44 @@ final class VaultModel: ObservableObject {
         }
     }
 
+    // Another operation may already own the library by the time the Add sheet
+    // closes. Never interrupt that operation or send a retry to a newer batch.
+    func beginPhotoPicker(session: UUID, retry: UUID? = nil) -> UUID? {
+        guard session == generation, unlocked, !interrupted, !EmergencyAccess.blocked,
+              !awaitingPhotoPicker, photoImportIssue == nil else { return nil }
+        if let retry, retry != photoProgress?.id { return nil }
+        let request = PhotoPickerRequest(session: session, batch: photoProgress?.id, addingNew: retry == nil)
+        photoPickerRequest = request
+        return request.id
+    }
+
+    func pickedPhotos(_ picks: [PhotosPickerItem], for id: UUID) {
+        guard !picks.isEmpty, photoPickerRequest?.id == id, photoPickerRequest?.picks.isEmpty == true else { return }
+        photoPickerRequest?.picks = picks
+        receivePhotosIfReady()
+    }
+
+    func photoPickerDismissed(_ id: UUID) {
+        guard photoPickerRequest?.id == id else { return }
+        // A cancelled picker releases automatic work. Keep just its request
+        // identity for a result delivered after dismissal, until the next pick.
+        photoPickerRequest?.presented = false
+        receivePhotosIfReady()
+        resumeAutomaticBackup()
+    }
+
+    private func receivePhotosIfReady() {
+        guard let request = photoPickerRequest, !request.presented, !request.picks.isEmpty,
+              !busy, photoImportReview == nil, fileImportReview == nil else { return }
+        photoPickerRequest = nil
+        guard request.session == generation, unlocked, !interrupted, !EmergencyAccess.blocked else { return }
+        guard request.batch == photoProgress?.id else {
+            message = "The unfinished import changed. Choose the photos again."
+            return
+        }
+        importPhotos(request.picks, addingNew: request.addingNew)
+    }
+
     func importPhotos(_ selections: [PhotosPickerItem], addingNew: Bool = false) {
         guard !selections.isEmpty else { return }
         guard photoImportIssue == nil else {
@@ -990,6 +1042,8 @@ final class VaultModel: ObservableObject {
                     message = unmatched > 0
                         ? "No items matched. Choose the remaining originals, or tap + to add different photos or videos."
                         : "Those items were already saved. Choose the remaining photos or videos."
+                } else if !picks.isEmpty, !Task.isCancelled {
+                    message = "Those items were already saved. Tap + to add different photos or stop this import."
                 }
                 return
             }
@@ -1136,7 +1190,7 @@ final class VaultModel: ObservableObject {
             thermallyLimited: ProcessInfo.processInfo.thermalState == .serious || ProcessInfo.processInfo.thermalState == .critical)
     }
     private var readyForAutomaticBackup: Bool {
-        unlocked && !busy && photoImportReview == nil && fileImportReview == nil && allowsOptionalWork
+        unlocked && !busy && !awaitingPhotoPicker && photoImportReview == nil && fileImportReview == nil && allowsOptionalWork
     }
     private func resumeAutomaticBackup() {
         guard automaticBackupPending else { return }
@@ -1152,7 +1206,7 @@ final class VaultModel: ObservableObject {
                 if UserDefaults.standard.bool(forKey: "automaticFolderBackup"),
                    UserDefaults.standard.bool(forKey: "libraryNeedsBackup"), BackupFolder.configured { await backup(automatic: true) }
                 try Task.checkCancellation()
-                if unlocked, ticket == generation, allowsOptionalWork {
+                if ticket == generation, readyForAutomaticBackup {
                     cloud.refresh(); cloud.backup(vault: self, automaticOnly: true)
                 } else if unlocked, ticket == generation {
                     automaticBackupPending = true
@@ -1347,7 +1401,7 @@ final class VaultModel: ObservableObject {
         } }
     }
     private var readyForAutomaticFolderWork: Bool {
-        unlocked && allowsOptionalWork && UserDefaults.standard.bool(forKey: "automaticFolderBackup") && BackupFolder.configured
+        unlocked && !awaitingPhotoPicker && allowsOptionalWork && UserDefaults.standard.bool(forKey: "automaticFolderBackup") && BackupFolder.configured
     }
 
     private func recordBackup(_ destination: URL, digest: String, libraryID: UUID) {

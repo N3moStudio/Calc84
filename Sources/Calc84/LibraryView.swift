@@ -166,7 +166,6 @@ private struct LibraryPane: View {
     @AppStorage("libraryNeedsBackup") private var needsBackup = true
     @State private var today = Calendar.current.startOfDay(for: Date())
     let close: () -> Void
-    @State private var photos: [PhotosPickerItem] = []
     @State private var files = false
     @State private var settings = false
     @State private var backupCenter = false
@@ -195,8 +194,7 @@ private struct LibraryPane: View {
     private enum AddDestination { case photos, files, backup }
     @State private var pendingAdd: AddDestination?
     @State private var photoPicker = false
-    @State private var awaitingPhotos = false
-    @State private var retryPhotoBatch: UUID?
+    @State private var photoRequest: UUID?
     @State private var addingBackup = false
     @State private var removeReceived = false
     @State private var selection = Set<UUID>()
@@ -312,7 +310,7 @@ private struct LibraryPane: View {
         }
         .sheet(isPresented: $adding, onDismiss: routeAdd) { addSheet }
         .onChange(of: adding) { _, presented in
-            if presented { awaitingPhotos = false }
+            if presented { photoRequest = nil }
         }
         .sheet(isPresented: $addingBackup) {
             NavigationStack { BackupImportView(onViewLibrary: viewLibraryAfterImport($addingBackup)) }
@@ -343,17 +341,9 @@ private struct LibraryPane: View {
         .sheet(item: fileReview) {
             FileImportReviewView(review: $0).environmentObject(vault)
         }
-        .photosPicker(isPresented: $photoPicker, selection: $photos, maxSelectionCount: 250, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current, photoLibrary: .shared())
-        .onChange(of: photos) { _, value in
-            guard !value.isEmpty else { return }
-            photos = []
-            // The system may clear isPresented before delivering the selection.
-            guard awaitingPhotos, session == vault.generation, vault.unlocked else { return }
-            awaitingPhotos = false
-            let retry = retryPhotoBatch
-            retryPhotoBatch = nil
-            if let retry, vault.photoProgress?.id != retry { return }
-            vault.importPhotos(value, addingNew: retry == nil)
+        .photosPicker(isPresented: $photoPicker, selection: photoSelection, maxSelectionCount: 250, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current, photoLibrary: .shared())
+        .onChange(of: photoPicker) { _, presented in
+            if !presented, let photoRequest { vault.photoPickerDismissed(photoRequest) }
         }
         .onChange(of: content.revision) { _, _ in
             selection = content.visibleSelection(selection)
@@ -945,22 +935,32 @@ private struct LibraryPane: View {
     private func resetFilter() {
         setFilter("All")
     }
+    // The system can lower isPresented before delivering the selection. Tie
+    // both callbacks to one opening and never preselect the previous picks.
+    private var photoSelection: Binding<[PhotosPickerItem]> {
+        let request = photoRequest
+        return Binding(get: { [] }, set: { picks in
+            guard let request, request == photoRequest, session == vault.generation else { return }
+            vault.pickedPhotos(picks, for: request)
+        })
+    }
+    private func presentPhotos(retry: UUID? = nil) {
+        guard let request = vault.beginPhotoPicker(session: session, retry: retry) else { return }
+        photoRequest = request
+        photoPicker = true
+    }
     private func resumePhotos(id: UUID) {
         guard isActive, vault.unlocked, vault.generation == session, !vault.busy,
               vault.photoProgress?.id == id else { return }
         if let batch = vault.photoPickerForRetry(id) {
-            retryPhotoBatch = batch
-            awaitingPhotos = true
-            photoPicker = true
+            presentPhotos(retry: batch)
         } else {
             vault.continuePhotoImport(id: id)
         }
     }
     private func cancelAdd() {
-        awaitingPhotos = false
-        retryPhotoBatch = nil
+        photoRequest = nil
         pendingAdd = nil
-        photos = []
         adding = false
         photoPicker = false
         files = false
@@ -998,7 +998,7 @@ private struct LibraryPane: View {
                 vault.message = "Check the unfinished import in Library before selecting more photos."
                 return
             }
-            retryPhotoBatch = nil; awaitingPhotos = true; photoPicker = true
+            presentPhotos()
         case .files: files = true
         case .backup: addingBackup = true
         }

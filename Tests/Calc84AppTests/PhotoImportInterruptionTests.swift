@@ -71,9 +71,9 @@ final class PhotoImportInterruptionTests: XCTestCase {
         return (library, batch, slot.id)
     }
 
-    private func unlockFresh(_ library: Library) async throws -> VaultModel {
+    private func unlockFresh(_ library: Library, center: NotificationCenter = NotificationCenter()) async throws -> VaultModel {
         let model = VaultModel(engine: VaultEngine(root: library.root), deviceAccess: DeviceAccess(service: library.service),
-                               privacyNotifications: NotificationCenter())
+                               privacyNotifications: center)
         XCTAssertFalse(model.unlocked)
         XCTAssertTrue(model.items.isEmpty)
         XCTAssertNil(model.photoProgress)
@@ -304,16 +304,65 @@ final class PhotoImportInterruptionTests: XCTestCase {
         XCTAssertEqual(model.photoProgress?.remaining.count, 2)
     }
 
-    func testPhotoImportRecoversAfterDeactivationAndFreshLibraryUnlock() async throws {
-        #if targetEnvironment(simulator)
+    func testPhotoPickerCancellationAndLockRetireDeferredSelections() async throws {
+        let (library, batch, photoID) = try await incompleteSelection()
+        let center = NotificationCenter()
+        let model = try await unlockFresh(library, center: center)
+        let session = model.generation
+        let pending = try XCTUnwrap(model.photoProgress)
+        let picks = [PhotosPickerItem(itemIdentifier: UUID().uuidString + "/L0/001")]
+        let cancelled = try XCTUnwrap(model.beginPhotoPicker(session: session))
+        XCTAssertTrue(model.awaitingPhotoPicker)
+        model.photoPickerDismissed(cancelled)
+        XCTAssertFalse(model.awaitingPhotoPicker)
+        XCTAssertFalse(model.busy)
+        XCTAssertNil(model.beginPhotoPicker(session: session, retry: UUID()))
+        let retry = try XCTUnwrap(model.beginPhotoPicker(session: session, retry: batch.id))
+        model.pickedPhotos(picks, for: cancelled)
+        model.photoPickerDismissed(retry)
+        XCTAssertFalse(model.awaitingPhotoPicker)
+        XCTAssertFalse(model.busy)
+
+        let token = model.beginOperation()
+        model.pickedPhotos(picks, for: retry)
+        XCTAssertTrue(model.awaitingPhotoPicker)
+        XCTAssertNil(model.beginPhotoPicker(session: session))
+        center.post(name: UIScene.willDeactivateNotification, object: nil)
+        XCTAssertFalse(model.unlocked)
+        XCTAssertFalse(model.awaitingPhotoPicker)
+        XCTAssertTrue(model.busy)
+        center.post(name: UIScene.didActivateNotification, object: nil)
+        model.endOperation(token)
+        let accepted = await model.enter(code: code)
+        XCTAssertTrue(accepted)
+        XCTAssertNil(model.beginPhotoPicker(session: session))
+        model.pickedPhotos(picks, for: retry)
+        XCTAssertFalse(model.busy)
+        XCTAssertFalse(model.awaitingPhotoPicker)
+        XCTAssertNil(model.photoImportReview)
+        XCTAssertEqual(model.photoProgress, pending)
+        try await checkSavedCopies(model, library, photoID: photoID)
+
+        // A delayed callback must not create a new import after Stop Import.
+        let stopped = try XCTUnwrap(model.beginPhotoPicker(session: model.generation, retry: batch.id))
+        model.photoPickerDismissed(stopped)
+        model.stopPhotoImport(id: batch.id)
+        try await waitUntilIdle(model)
+        model.pickedPhotos(picks, for: stopped)
+        XCTAssertFalse(model.busy)
+        XCTAssertNil(model.photoProgress)
+        XCTAssertNil(model.photoImportReview)
+        XCTAssertNotNil(model.message)
+        let progress = try await model.engine.pendingPhotoImport()
+        XCTAssertNil(progress)
+        model.lock()
+    }
+
+    #if targetEnvironment(simulator)
+    private func seedPhotos() async throws -> (String, [Data], [String]) {
         guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else {
-            XCTFail("The disposable media journey must grant Photos access before recovery testing.")
-            return
+            throw MediaBridge.failure("The disposable media journey must grant Photos access before recovery testing.")
         }
-        let library = try await disposableLibrary()
-        let initial = library.engine
-        let access = DeviceAccess(service: library.service)
-        await initial.lock()
         let tag = UUID().uuidString
         let sources = [UIColor.systemPink, UIColor.systemBlue, UIColor.systemGreen].map { color in
             UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40)).pngData { context in
@@ -341,6 +390,74 @@ final class PhotoImportInterruptionTests: XCTestCase {
             }
         }
         let ids = try sources.indices.map { try XCTUnwrap(identifiers["\(tag)-\($0).png"]) }
+        return (tag, sources, ids)
+    }
+    #endif
+
+    func testPhotoPickerWaitsForIdleOnNewAndReselectedImports() async throws {
+        #if targetEnvironment(simulator)
+        let library = try await disposableLibrary()
+        let (tag, sources, ids) = try await seedPhotos()
+        await library.engine.lock()
+        let model = try await unlockFresh(library)
+        func waitForImport() async throws {
+            for _ in 0..<600 where model.awaitingPhotoPicker || model.busy {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            XCTAssertFalse(model.awaitingPhotoPicker || model.busy)
+            XCTAssertEqual(model.photoImportReview?.imported, 1)
+            XCTAssertEqual(model.photoImportReview?.requested, 1)
+            XCTAssertNil(model.photoProgress)
+        }
+        let first = try XCTUnwrap(model.beginPhotoPicker(session: model.generation))
+        let owner = model.beginOperation()
+        model.pickedPhotos([PhotosPickerItem(itemIdentifier: ids[0])], for: first)
+        model.photoPickerDismissed(first)
+        // A second callback must never replace a confirmed selection.
+        model.pickedPhotos([PhotosPickerItem(itemIdentifier: ids[2])], for: first)
+        XCTAssertTrue(model.awaitingPhotoPicker)
+        XCTAssertFalse(model.importing)
+        XCTAssertNil(model.photoImportReview)
+        model.endOperation(owner)
+        try await waitForImport()
+        let item = try XCTUnwrap(model.items.first { $0.name == "\(tag)-0.png" })
+        let bytes = try await model.engine.contents(id: item.id)
+        XCTAssertEqual(bytes, sources[0])
+
+        // Resume an anonymous slot, with dismissal arriving before the result.
+        model.photoImportReview = nil
+        let batch = try await model.engine.startPhotoImport([nil])
+        model.lock()
+        let accepted = await model.enter(code: code)
+        XCTAssertTrue(accepted)
+        XCTAssertEqual(model.photoPickerForRetry(batch.id), batch.id)
+        let retry = try XCTUnwrap(model.beginPhotoPicker(session: model.generation, retry: batch.id))
+        model.photoPickerDismissed(retry)
+        let other = model.beginOperation()
+        model.pickedPhotos([PhotosPickerItem(itemIdentifier: ids[1])], for: retry)
+        XCTAssertTrue(model.awaitingPhotoPicker)
+        XCTAssertEqual(model.photoProgress, batch)
+        XCTAssertFalse(model.importing)
+        model.endOperation(other)
+        try await waitForImport()
+        let slot = try XCTUnwrap(batch.remaining.first)
+        let retried = try await model.engine.contents(id: slot.id)
+        XCTAssertEqual(retried, sources[1])
+        XCTAssertEqual(Set(model.items.filter(\.visible).map(\.id)), [library.priorID, item.id, slot.id])
+        XCTAssertEqual(PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil).count, 3)
+        model.lock()
+        #else
+        throw XCTSkip("Disposable simulator fixtures only.")
+        #endif
+    }
+
+    func testPhotoImportRecoversAfterDeactivationAndFreshLibraryUnlock() async throws {
+        #if targetEnvironment(simulator)
+        let library = try await disposableLibrary()
+        let initial = library.engine
+        let access = DeviceAccess(service: library.service)
+        await initial.lock()
+        let (tag, sources, ids) = try await seedPhotos()
         let center = NotificationCenter()
         let model = VaultModel(engine: initial, deviceAccess: access, privacyNotifications: center)
         let opened = await model.enter(code: code)
