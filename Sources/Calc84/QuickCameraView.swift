@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import Combine
 import UIKit
 import AVFoundation
 
@@ -102,9 +103,9 @@ struct QuickCameraView: View {
             else { camera.deactivate(background: phase == .background) }
         }
         .onReceive(NotificationCenter.default.publisher(for: AVCaptureSession.wasInterruptedNotification,
-                                                        object: camera.session)) { _ in camera.close() }
+                                                        object: camera.session).receive(on: RunLoop.main)) { _ in camera.close() }
         .onReceive(NotificationCenter.default.publisher(for: AVCaptureSession.runtimeErrorNotification,
-                                                        object: camera.session)) { _ in camera.close() }
+                                                        object: camera.session).receive(on: RunLoop.main)) { _ in camera.close() }
         .alert("Camera", isPresented: Binding(get: { camera.notice != nil },
                                               set: { if !$0 { camera.notice = nil } })) {
             Button("OK", role: .cancel) { camera.notice = nil }

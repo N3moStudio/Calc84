@@ -201,7 +201,13 @@ public final class VaultRepository {
         #endif
     }
 
-    func acceptCapture(_ receipt: CaptureReceipt, file: URL) throws -> CaptureAcceptance {
+    func needsCaptureThumbnail(_ receipt: CaptureReceipt) throws -> Bool {
+        guard let header, let manifest, key != nil, header.id == receipt.libraryID,
+              try identifier() == receipt.libraryID else { throw VaultError.locked }
+        return item(for: receipt.id) == nil && manifest.items.count + 2 <= VaultLimits.itemCount
+    }
+
+    func acceptCapture(_ receipt: CaptureReceipt, file: URL, thumbnail: Data? = nil) throws -> CaptureAcceptance {
         // Check the unlocked session and its current destination before touching the source.
         guard let key, let header, let manifest else { throw VaultError.locked }
         try Task.checkCancellation()
@@ -236,10 +242,15 @@ public final class VaultRepository {
             // Match the bytes on both sides. Never reapply defaults over user edits.
             guard existing.visible, existing.storageVersion == 2, existing.byteCount == size,
                   existing.contentType == receipt.format.rawValue, existing.companionID == nil,
-                  existing.thumbnailID == nil, try BackupCopy.digest(incoming) == receipt.digest,
+                  try BackupCopy.digest(incoming) == receipt.digest,
                   try VaultStream.digest(path, size: size, key: key,
                                          context: Self.context(header, receipt.id.uuidString)) == receipt.digest else {
                 throw VaultError.changed
+            }
+            // Never regenerate or overwrite a committed preview on replay.
+            // The existing association must still reference a checked resource.
+            for preview in try importResources(for: existing).dropFirst() {
+                try Self.authenticateResource(preview, at: assetURL(preview.id), key: key, header: header)
             }
             return .alreadyPresent
         }
@@ -249,9 +260,18 @@ public final class VaultRepository {
             throw VaultError.exists
         } catch CocoaError.fileReadNoSuchFile { }
 
+        // Preview generation is optional. Never spend the final resource
+        // slot or remaining library capacity on a derivative over its original.
+        let preview = thumbnail.flatMap { data -> Data? in
+            guard !data.isEmpty, data.count <= VaultLimits.memoryBytes,
+                  current.items.count + 2 <= VaultLimits.itemCount,
+                  current.items.reduce(0, { $0 + $1.byteCount }) + size + data.count < VaultLimits.libraryBytes
+            else { return nil }
+            return data
+        }
         try addMedia(file: incoming, name: receipt.format.name, contentType: receipt.format.rawValue,
                      details: MediaDetails(captured: receipt.captured, duration: receipt.duration),
-                     companion: nil, companionType: nil, thumbnail: nil, capture: receipt)
+                     companion: nil, companionType: nil, thumbnail: preview, capture: receipt)
         return .imported
     }
 

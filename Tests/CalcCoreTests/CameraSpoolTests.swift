@@ -30,7 +30,10 @@ final class CameraSpoolTests: XCTestCase {
         await engine.lock()
         for wrong in [engine, other] {
             do {
-                _ = try await queue.transfer(shot.id, into: wrong)
+                _ = try await queue.transfer(shot.id, into: wrong) { _, _ in
+                    XCTFail("A locked or unrelated destination must not generate a preview")
+                    return nil
+                }
                 XCTFail("A locked or unrelated library must not accept the shot")
             } catch VaultError.locked {}
         }
@@ -69,18 +72,107 @@ final class CameraSpoolTests: XCTestCase {
         try next.seal(shot.id, duration: 15)
         let receipt = try CaptureReceipt(id: shot.id, libraryID: credential.id, format: .movie,
                                          captured: shot.captured, duration: 15, digest: BackupCopy.digest(copy))
-        _ = try await engine.acceptCapture(receipt, file: copy)
+        let thumbnail = Data("movie thumbnail".utf8)
+        _ = try await engine.acceptCapture(receipt, file: copy, thumbnail: thumbnail)
+        _ = try await engine.setPreviewHidden(ids: [shot.id], enabled: false)
+        _ = try await engine.update(id: shot.id, favorite: true, deleted: true)
         await engine.lock()
-        _ = try await engine.unlock(credential: credential)
-        let replay = try await next.transfer(shot.id, into: engine)
+        let prior = try await engine.unlock(credential: credential)
+        let replay = try await next.transfer(shot.id, into: engine) { _, _ in
+            XCTFail("A lost reply must not create a second preview")
+            return nil
+        }
         XCTAssertEqual(replay, .alreadyPresent)
         XCTAssertTrue(try next.pending().isEmpty)
         let local = try await engine.contents(id: shot.id)
         XCTAssertEqual(local, movie)
         await engine.lock()
         let restored = try await engine.unlock(credential: credential)
-        XCTAssertEqual(restored.map(\.id), [shot.id])
-        XCTAssertEqual(restored.first?.duration, 15)
+        XCTAssertEqual(restored, prior)
+        XCTAssertEqual(restored.count, 2)
+        let primary = try XCTUnwrap(restored.first(where: { $0.id == shot.id }))
+        XCTAssertFalse(primary.isPreviewHidden)
+        XCTAssertNotNil(primary.deletedAt)
+        XCTAssertEqual(primary.duration, 15)
+        let preview = try await engine.contents(id: XCTUnwrap(primary.thumbnailID))
+        XCTAssertEqual(preview, thumbnail)
+    }
+
+    func testAuthenticatedPreviewsStayHiddenAndOutOfCloudUntilOwnersChangeTheirChoices() async throws {
+        let engine = VaultEngine(root: root.appendingPathComponent("vault"))
+        let password = VaultCode.generateRecovery()
+        _ = try await engine.create(password: password)
+        let credential = try await engine.credential()
+        let queue = try spool(credential.id)
+        for provider in CloudProvider.backupProviders {
+            try await engine.setCloudPolicy(.init(mode: .automatic), provider: provider)
+        }
+        var ids = Set<UUID>()
+        let thumb = Data("synthetic preview".utf8)
+        for movie in [true, false] {
+            let shot = try queue.reserve(movie: movie, captured: Date())
+            ids.insert(shot.id)
+            if movie { try Data(repeating: 29, count: 3200).write(to: shot.source) }
+            else { try queue.stageJPEG(jpeg, id: shot.id) }
+            try queue.seal(shot.id, duration: movie ? 1.5 : nil)
+            let accepted = try await queue.transfer(shot.id, into: engine) { source, type in
+                XCTAssertEqual(source.pathExtension, movie ? "mov" : "jpg")
+                XCTAssertEqual(type, movie ? "com.apple.quicktime-movie" : "public.jpeg")
+                return thumb
+            }
+            XCTAssertEqual(accepted, .imported)
+        }
+        let items = try await engine.currentItems()
+        XCTAssertEqual(items.count, 4)
+        let originals = items.filter(\.visible)
+        XCTAssertEqual(Set(originals.map(\.id)), ids)
+        for item in originals {
+            XCTAssertTrue(item.isPreviewHidden)
+            let id = try XCTUnwrap(item.thumbnailID)
+            XCTAssertTrue(items.contains { $0.id == id && $0.isThumbnail == true && !$0.visible })
+            let stored = try await engine.contents(id: id)
+            XCTAssertEqual(stored, thumb)
+        }
+        try await engine.verifyImportedCopies(Array(ids))
+        let file = root.appendingPathComponent("archive.calc84backup")
+        try await engine.export(to: file)
+        let second = VaultEngine(root: root.appendingPathComponent("restored"))
+        let restored = try await second.restore(from: file, password: password)
+        XCTAssertEqual(restored, items)
+        let nowVisible = try await engine.setPreviewHidden(ids: ids, enabled: false)
+        XCTAssertTrue(nowVisible.filter(\.visible).allSatisfy { !$0.isPreviewHidden && $0.thumbnailID != nil })
+        for provider in CloudProvider.backupProviders {
+            let plan = try await engine.cloudPlan(provider: provider)
+            XCTAssertTrue(plan.itemIDs.isEmpty && plan.snapshot.records.isEmpty && plan.sources.isEmpty)
+        }
+    }
+
+    func testLockDuringThumbnailKeepsShotAndFailedPreviewNeverBlocksOriginal() async throws {
+        let engine = VaultEngine(root: root.appendingPathComponent("vault"))
+        _ = try await engine.create(password: VaultCode.generateRecovery())
+        let credential = try await engine.credential()
+        let queue = try spool(credential.id)
+        let shot = try queue.reserve(movie: false, captured: Date())
+        try queue.stageJPEG(jpeg, id: shot.id)
+        try queue.seal(shot.id)
+        do {
+            _ = try await queue.transfer(shot.id, into: engine) { _, _ in
+                await engine.lock()
+                return Data([1])
+            }
+            XCTFail("Losing access while preparing a preview must stop publication")
+        } catch VaultError.locked {}
+        XCTAssertEqual(try queue.pending(), [shot.id])
+        let prior = try await engine.unlock(credential: credential)
+        XCTAssertTrue(prior.isEmpty)
+        let result = try await queue.transfer(shot.id, into: engine) { _, _ in nil }
+        XCTAssertEqual(result, .imported)
+        let items = try await engine.currentItems()
+        XCTAssertEqual(items.map(\.id), [shot.id])
+        XCTAssertNil(items.first?.thumbnailID)
+        XCTAssertEqual(items.first?.isPreviewHidden, true)
+        let data = try await engine.contents(id: shot.id)
+        XCTAssertEqual(data, jpeg)
     }
 
     func testInterruptedSealingKeepsSourceAndRetiredCopiesDoNotReappear() async throws {

@@ -179,7 +179,8 @@ public struct CameraSpool: Sendable {
 
     /// The UI calls this only after code authentication. No API hands the
     /// decoded media back to the calculator or to the capture service.
-    public func transfer(_ id: UUID, into engine: VaultEngine) async throws -> CaptureAcceptance {
+    public func transfer(_ id: UUID, into engine: VaultEngine,
+                         thumbnail: (@Sendable (URL, String) async -> Data?)? = nil) async throws -> CaptureAcceptance {
         try Task.checkCancellation()
         guard try await engine.credential().id == libraryID else { throw VaultError.locked }
         try Task.checkCancellation()
@@ -192,13 +193,19 @@ public struct CameraSpool: Sendable {
         else { throw VaultError.changed }
         let work = root.appendingPathComponent("Work", isDirectory: true)
         try Self.makeFolder(work)
-        let temp = work.appendingPathComponent(UUID().uuidString)
+        let temp = work.appendingPathComponent(UUID().uuidString).appendingPathExtension(entry.movie ? "mov" : "jpg")
         try VaultStream.decrypt(media, to: temp, size: record.size, key: key, context: context(id, "media"))
         defer { try? files.removeItem(at: temp) }
         try Task.checkCancellation()
         let receipt = CaptureReceipt(id: id, libraryID: libraryID, format: entry.movie ? .movie : .jpeg,
                                      captured: entry.captured, duration: record.duration, digest: record.digest)
-        let accepted = try await engine.acceptCapture(receipt, file: temp)
+        var preview: Data?
+        if let thumbnail, try await engine.needsCaptureThumbnail(receipt) {
+            try Task.checkCancellation()
+            preview = await thumbnail(temp, receipt.format.rawValue)
+            try Task.checkCancellation()
+        }
+        let accepted = try await engine.acceptCapture(receipt, file: temp, thumbnail: preview)
         // Move away from the pending list atomically before recursive removal.
         // A crash before this move retries the same ID, never a new photo.
         try retire(id)

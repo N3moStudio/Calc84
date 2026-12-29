@@ -73,8 +73,11 @@ public actor VaultEngine {
     }
     /// Call from the authenticated library session only. The caller retains
     /// the incoming file until this returns and owns its eventual removal.
-    public func acceptCapture(_ receipt: CaptureReceipt, file: URL) throws -> CaptureAcceptance {
-        try repository.acceptCapture(receipt, file: file)
+    public func acceptCapture(_ receipt: CaptureReceipt, file: URL, thumbnail: Data? = nil) throws -> CaptureAcceptance {
+        try repository.acceptCapture(receipt, file: file, thumbnail: thumbnail)
+    }
+    func needsCaptureThumbnail(_ receipt: CaptureReceipt) throws -> Bool {
+        try repository.needsCaptureThumbnail(receipt)
     }
     public func currentItems() throws -> [VaultItem] {
         guard repository.isUnlocked else { throw VaultError.locked }

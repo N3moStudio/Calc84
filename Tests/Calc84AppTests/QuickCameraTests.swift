@@ -108,6 +108,37 @@ final class QuickCameraTests: XCTestCase {
         XCTAssertEqual(accepted, 1)
         XCTAssertEqual(retry, 0)
         XCTAssertEqual(bytes, jpeg)
+        let items = try await engine.currentItems()
+        let primary = try XCTUnwrap(items.first(where: { $0.id == shot.id }))
+        XCTAssertTrue(primary.isPreviewHidden)
+        let thumbnail = try await engine.contents(id: XCTUnwrap(primary.thumbnailID))
+        XCTAssertNotNil(UIImage(data: thumbnail))
+    }
+
+    func testImmediateEntryWaitsForLateCaptureWithoutReportingFailure() async throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let engine = VaultEngine(root: path)
+        _ = try await engine.create(password: VaultCode.generateRecovery())
+        let credential = try await engine.credential()
+        await engine.lock()
+        let inbox = inbox(for: credential.id)
+        let shot = try await inbox.reserve(libraryID: credential.id, movie: false)
+        let jpeg = UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).jpegData(withCompressionQuality: 0.8) {
+            UIColor.white.setFill()
+            $0.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+        }
+        _ = try await engine.unlock(credential: credential)
+        let callback = Task {
+            try await Task.sleep(for: .milliseconds(100))
+            return await inbox.finish(shot, jpeg: jpeg)
+        }
+        let count = try await inbox.importPending(into: engine, libraryID: credential.id)
+        let outcome = try await callback.value
+        XCTAssertEqual(outcome, .saved)
+        XCTAssertEqual(count, 1)
+        let repeatCount = try await inbox.importPending(into: engine, libraryID: credential.id)
+        XCTAssertEqual(repeatCount, 0)
     }
 
     func testDoneWhileReservingDoesNotBeginRecording() async throws {

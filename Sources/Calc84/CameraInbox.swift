@@ -16,6 +16,7 @@ actor CameraInbox {
     private var active: [UUID: CameraSpool] = [:]
     private var draining = Set<UUID>()
     private var finishing = Set<UUID>()
+    private var waiting: [UUID: AsyncStream<Void>.Continuation] = [:]
 
     init(root: URL = CameraInbox.directory, service: String = "studio.n3mo.calc84.camera-inbox.v1") {
         self.root = root
@@ -85,7 +86,11 @@ actor CameraInbox {
     /// delivered bytes, prefer retaining a protected draft over losing them.
     func finish(_ shot: CameraSpool.Shot, jpeg: Data? = nil) async -> Outcome {
         guard let queue = active[shot.id], finishing.insert(shot.id).inserted else { return .failed }
-        defer { active[shot.id] = nil; finishing.remove(shot.id) }
+        defer {
+            active[shot.id] = nil
+            finishing.remove(shot.id)
+            waiting[shot.id]?.finish()
+        }
         do {
             if let jpeg { try queue.stageJPEG(jpeg, id: shot.id) }
             if try queue.abandonIfEmpty(shot.id) { return .failed }
@@ -114,6 +119,21 @@ actor CameraInbox {
         }
     }
 
+    /// Done waits for the save, but a system interruption can dismiss the
+    /// view first. Let a late delegate finish before reporting a pending error.
+    private func waitForCompletion(_ id: UUID) async throws {
+        guard active[id] != nil else { return }
+        let (events, signal) = AsyncStream<Void>.makeStream()
+        waiting[id] = signal
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(15))
+            signal.finish()
+        }
+        defer { timeout.cancel(); waiting[id] = nil }
+        for await _ in events {}
+        try Task.checkCancellation()
+    }
+
     /// Called by VaultModel only after successful library-code authentication.
     /// A failed draft stays pending and never blocks later, complete shots.
     func importPending(into engine: VaultEngine, libraryID: UUID) async throws -> Int {
@@ -123,6 +143,11 @@ actor CameraInbox {
         defer { draining.remove(libraryID) }
         guard try await engine.credential().id == libraryID else { throw VaultError.locked }
         let queue = try spool(libraryID)
+        if !active.isEmpty {
+            for id in try queue.pending() where active[id] != nil {
+                try await waitForCompletion(id)
+            }
+        }
         var shots: [CameraSpool.Shot] = []
         var incomplete = false
         for id in try queue.pending() {
@@ -139,7 +164,9 @@ actor CameraInbox {
                     if try queue.abandonIfEmpty(shot.id) { continue }
                     try await seal(shot, in: queue)
                 }
-                _ = try await queue.transfer(shot.id, into: engine)
+                _ = try await queue.transfer(shot.id, into: engine) { source, type in
+                    await MediaBridge.thumbnail(source, type: type)
+                }
                 count += 1
             } catch {
                 try Task.checkCancellation()
