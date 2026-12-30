@@ -16,7 +16,10 @@ public final class VaultRepository {
     private let fm = FileManager.default
     private var key: SymmetricKey?
     private var header: VaultHeader?
-    private var photoImportSession = UUID()
+    private var photoComparison = PhotoRetryCache()
+    private var photoImportSession = UUID() {
+        didSet { photoComparison = PhotoRetryCache() }
+    }
     private var manifest: VaultManifest? {
         didSet { cachedPositions = nil }
     }
@@ -181,18 +184,21 @@ public final class VaultRepository {
             else { throw CocoaError(.fileReadCorruptFile) }
         }
         var motionDigest: Data?
-        func storedDigest(_ item: VaultItem) throws -> Data {
-            try VaultStream.digest(assetURL(item.id), size: item.byteCount, key: key,
-                                   context: Self.context(header, item.id.uuidString))
+        func matches(_ item: VaultItem, _ incoming: Data) throws -> Bool {
+            let path = assetURL(item.id)
+            return try photoComparison.matches(incoming, id: item.id, file: path) {
+                try VaultStream.digest(path, size: item.byteCount, key: key,
+                                       context: Self.context(header, item.id.uuidString))
+            }
         }
-        for copy in candidates where try storedDigest(copy) == digest {
+        for copy in candidates where try matches(copy, digest) {
             guard let companion else { return true }
             guard let id = copy.companionID, let motion = item(for: id) else { throw VaultError.missing }
             if motionDigest == nil {
                 motionDigest = try BackupCopy.digest(companion)
                 if let expected = sourceDigests?.motion, motionDigest != expected { throw CocoaError(.fileReadCorruptFile) }
             }
-            if try storedDigest(motion) == motionDigest { return true }
+            if let motionDigest, try matches(motion, motionDigest) { return true }
         }
         return false
     }
@@ -273,7 +279,11 @@ public final class VaultRepository {
 
     func savePhotoQueue(_ queue: PhotoImportQueue?) throws {
         guard let key, let header, manifest != nil else { throw VaultError.locked }
-        guard let queue else { return try fm.removeItem(at: photoQueueURL) }
+        guard let queue else {
+            try fm.removeItem(at: photoQueueURL)
+            photoImportSession = UUID()
+            return
+        }
         try queue.validate()
         let data = try JSONEncoder().encode(queue)
         let encrypted = try VaultCrypto.seal(data, key: key, context: Self.context(header, "photo-import-v1"))

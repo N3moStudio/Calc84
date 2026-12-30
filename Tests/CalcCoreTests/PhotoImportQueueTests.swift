@@ -31,6 +31,77 @@ final class PhotoImportQueueTests: XCTestCase {
         catch { }
     }
 
+    func testRetryCacheOnlySkipsNonmatchesAndForgetsFailedReads() throws {
+        var cache = PhotoRetryCache()
+        let id = UUID()
+        let digest = Data(SHA256.hash(data: bytes))
+        var reads = 0
+        func verify() -> Data { reads += 1; return digest }
+        for i in 0..<250 {
+            XCTAssertFalse(try cache.matches(Data([UInt8(i)]), id: id, file: source, read: verify))
+        }
+        XCTAssertEqual(reads, 1)
+        for _ in 0..<2 {
+            XCTAssertTrue(try cache.matches(digest, id: id, file: source, read: verify))
+        }
+        XCTAssertEqual(reads, 3, "Always verify a possible duplicate from disk")
+        XCTAssertThrowsError(try cache.matches(digest, id: id, file: source) { throw VaultError.missing })
+        XCTAssertFalse(try cache.matches(Data(), id: id, file: source, read: verify))
+        XCTAssertEqual(reads, 4)
+    }
+
+    func testRetryCacheRechecksReplacementsAndRefusesChangesDuringARead() throws {
+        var cache = PhotoRetryCache()
+        let id = UUID()
+        let changed = Data(bytes.reversed())
+        XCTAssertFalse(try cache.matches(changed, id: id, file: source) { bytes })
+        try changed.write(to: source, options: .atomic)
+        XCTAssertTrue(try cache.matches(changed, id: id, file: source) { try Data(contentsOf: source) })
+        let handle = try FileHandle(forWritingTo: source)
+        try handle.write(contentsOf: bytes)
+        try handle.close()
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 10)],
+                                              ofItemAtPath: source.path)
+        XCTAssertTrue(try cache.matches(bytes, id: id, file: source) { try Data(contentsOf: source) })
+        XCTAssertThrowsError(try cache.matches(bytes, id: id, file: source) {
+            try changed.write(to: source, options: .atomic)
+            return bytes
+        }) { error in
+            guard case VaultError.changed = error else { return XCTFail("Unexpected error: \(error)") }
+        }
+        XCTAssertTrue(try cache.matches(changed, id: id, file: source) { try Data(contentsOf: source) })
+    }
+
+    func testRetryWithMatchingLivePhotoStillsRequiresMatchingMotion() async throws {
+        _ = try await engine.create(password: password)
+        let batch = try await engine.startPhotoImport([nil, nil, nil])
+        let movie = folder.appendingPathComponent("motion.mov")
+        let variants = [Data([10, 11]), Data([11, 10])]
+        for i in variants.indices {
+            try variants[i].write(to: movie)
+            _ = try await engine.addPhoto(batch.remaining[i], batchID: batch.id, file: source,
+                name: "still.jpg", contentType: "public.jpeg", companion: movie, reselected: i > 0)
+        }
+        for video in variants.reversed() {
+            try video.write(to: movie)
+            do {
+                _ = try await engine.addPhoto(batch.remaining[2], batchID: batch.id, file: source,
+                    name: "retry.jpg", contentType: "public.jpeg", companion: movie, reselected: true)
+                XCTFail("Repeated Live Photo accepted")
+            } catch PhotoReselectionError.alreadySaved {}
+        }
+        let current = try await engine.pendingPhotoImport()
+        XCTAssertEqual(current?.remaining, [batch.remaining[2]])
+        await engine.lock()
+        let items = try await engine.unlock(password: password)
+        XCTAssertEqual(items.filter(\.visible).count, 2)
+        for i in variants.indices {
+            let link = items.first { $0.id == batch.remaining[i].id }?.companionID
+            let stored = try await engine.contents(id: XCTUnwrap(link))
+            XCTAssertEqual(stored, variants[i])
+        }
+    }
+
     func testPickerOnlyRejectsShortGrownEmptyAndOversizedTransfersWithoutReplacingFiles() throws {
         let copy = folder.appendingPathComponent("transfer.jpg")
         let fm = FileManager.default
