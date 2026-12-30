@@ -151,6 +151,30 @@ final class BackupPartsTests: XCTestCase {
         XCTAssertThrowsError(try BackupPartSet.group([link] + set.urls.dropFirst()))
     }
 
+    func testCheckingStartsOnlyAfterEveryPartCanBeReopened() throws {
+        let file = try archive(size: VaultLimits.chunkBytes + 17), folder = output
+        let digest = try BackupCopy.digest(file)
+        let id = UUID()
+        let checking = expectation(description: "All headers and payloads are readable as checking begins")
+        checking.assertForOverFulfill = true
+        let parts = try BackupPartSet.split(file, into: folder, partBytes: 200_000, id: id,
+                                            expectedDigest: digest) { done, total in
+            guard done == total / 2 else { return }
+            defer { checking.fulfill() }
+            do {
+                let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                let groups = try BackupPartSet.group(files.reversed())
+                guard groups.count == 1, case .parts(let reopened) = groups.first else {
+                    return XCTFail("Missing the complete set at the start of checking")
+                }
+                XCTAssertEqual(reopened.id, id)
+                XCTAssertEqual(try reopened.verifiedDigest(), digest)
+            } catch { XCTFail("Checking began with an incomplete set: \(error)") }
+        }
+        wait(for: [checking], timeout: 1)
+        XCTAssertEqual(try parts.verifiedDigest(), digest)
+    }
+
     func testCancellationAndCollisionLeaveOriginalAndExistingFilesUntouched() async throws {
         let file = try archive()
         let bytes = try Data(contentsOf: file)

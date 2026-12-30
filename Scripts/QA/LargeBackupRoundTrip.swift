@@ -74,12 +74,29 @@ final class LargeBackupRoundTrip: XCTestCase {
         try fm.removeItem(at: source.root)
         try space("split", Int(archiveSize) + reserve / 2)
         try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+        let startChecking = expectation(description: "All 13 parts can be regrouped before readback")
+        startChecking.assertForOverFulfill = true
+        let progress: @Sendable (Int64, Int64) -> Void = { completed, total in
+            guard completed == total / 2 else { return }
+            defer { startChecking.fulfill() }
+            do {
+                let urls = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                let selections = try BackupPartSet.group(urls.reversed())
+                guard selections.count == 1, case .parts(let group) = selections.first,
+                      group.urls.count == 13, group.byteCount == archiveSize else {
+                    return XCTFail("The set was not complete at the start of readback")
+                }
+                print("CALC84_LARGE checkingStarted=ok completeHeaders=13")
+            } catch { XCTFail("Could not open all parts as checking began") }
+        }
         let saved = try measured("splitAndReadback") {
             if bytes == fullSize {
-                return try BackupPartSet.split(file, into: folder, expectedDigest: archiveDigest)
+                return try BackupPartSet.split(file, into: folder, expectedDigest: archiveDigest, progress: progress)
             }
-            return try BackupPartSet.split(file, into: folder, partBytes: 2_500_000, expectedDigest: archiveDigest)
+            return try BackupPartSet.split(file, into: folder, partBytes: 2_500_000,
+                                           expectedDigest: archiveDigest, progress: progress)
         }
+        wait(for: [startChecking], timeout: 1)
         let shuffled = Array(saved.urls.reversed())
         var incomplete = shuffled
         incomplete.remove(at: 6)

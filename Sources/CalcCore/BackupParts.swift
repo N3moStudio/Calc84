@@ -290,13 +290,16 @@ public struct BackupPartSet: Sendable {
         var created = [CreatedPart](), pieces = [Piece]()
         var complete = false
         defer { if !complete { for part in created { part.removeIfOwned() } } }
+        // Recognizable but deliberately invalid until the payload is complete.
+        // A force-quit leaves a part that Files import can identify as incomplete.
+        let unfinished = magic + Data(count: headerBytes - magic.count)
         var lastReport = ProcessInfo.processInfo.systemUptime
         var completed: Int64 = 0
         progress(0, 2 * total)
         func advance(_ bytes: Int64) {
             completed += bytes
             let now = ProcessInfo.processInfo.systemUptime
-            if completed == total || (completed < total * 2 && now - lastReport >= 0.1) {
+            if completed != total, completed < total * 2, now - lastReport >= 0.1 {
                 progress(completed, 2 * total)
                 lastReport = now
             }
@@ -307,9 +310,10 @@ public struct BackupPartSet: Sendable {
             let name = "Library \(String(format: "%03d", number)) of \(count) - \(id.uuidString.prefix(8))"
             let url = directory.appendingPathComponent(name).appendingPathExtension(filenameExtension)
             let output = try Calc84BackupArchive.createExclusive(url)
-            defer { try? output.close() }
+            var closed = false
+            defer { if !closed { try? output.close() } }
             created.append(try CreatedPart(url, output: output))
-            try output.write(contentsOf: Data(count: headerBytes))
+            try output.write(contentsOf: unfinished)
             let length = min(partBytes, total - Int64(number - 1) * partBytes)
             let digest = try transfer(input, count: length, into: output, advance: advance)
             let header = Header(id: id, number: number, count: count, total: total, width: partBytes,
@@ -317,9 +321,17 @@ public struct BackupPartSet: Sendable {
             try output.seek(toOffset: 0)
             try output.write(contentsOf: header.encoded())
             try output.synchronize()
+            try output.close()
+            closed = true
             pieces.append(Piece(url: url, header: header))
         }
         guard (try input.read(upToCount: 1) ?? Data()).isEmpty else { throw VaultError.changed }
+        // Reaching the last payload byte still leaves the last header unwritten.
+        // Announce readback only after every header is final and every file closed.
+        try Task.checkCancellation()
+        progress(total, 2 * total)
+        lastReport = ProcessInfo.processInfo.systemUptime
+        try Task.checkCancellation()
         let set = BackupPartSet(pieces)
         let actual = try set.check(includeDigest: expectedDigest != nil, advance: advance)
         if let expectedDigest, expectedDigest != actual { throw VaultError.changed }
