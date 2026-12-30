@@ -151,6 +151,66 @@ final class LargeBackupRoundTrip: XCTestCase {
         print("CALC84_LARGE protected=password sourceReceipt=ok missingPart=rejected wrongKey=rejected")
         print("CALC84_LARGE imported=\(count) control=ok metadata=ok hashes=ok")
         print("CALC84_LARGE creationDate=verified originalImportDates=preserved captureDates=preserved")
+        try measured("mixedRemoval") {
+            try mixedRemoval(destination, password: destinationPassword, expected: expected)
+            try check(try destination.contents(of: prior.id) == control, "unrelatedOriginal")
+        }
+        print("CALC84_LARGE selected=10 moved=7 restored=7 purged=7 protected=3 checked=ok")
+    }
+
+    private func mixedRemoval(_ vault: VaultRepository, password: String, expected: Expected) throws {
+        let selected = try (0..<10).map { n in
+            try XCTUnwrap(vault.items.first { $0.name == "Original-\(n).bin" })
+        }
+        // Two came in protected. Lock one more before the selection is made.
+        try vault.setDeletionProtection(ids: [selected[9].id], enabled: true)
+        let all = Set(selected.map(\.id))
+        let protected = Set([selected[0].id, selected[2].id, selected[9].id])
+        let moving = all.subtracting(protected)
+        let before = vault.items
+        let policies = try vault.cloudPreferences()
+        let kept = before.filter { !moving.contains($0.id) }
+        try check(Set(before.filter(\.isDeletionProtected).map(\.id)) == protected, "protectedBeforeMove")
+        for provider in CloudProvider.backupProviders {
+            try check(policies[provider].blocked.contains(selected[3].id), "independentCloudLock")
+        }
+        func reopen() throws {
+            vault.lock()
+            try vault.unlock(password: password)
+        }
+        func move() throws {
+            try vault.updateMany(ids: moving, deleted: true)
+            try reopen()
+            try check(Set(vault.items.filter { $0.deletedAt != nil }.map(\.id)) == moving, "movedIDs")
+            try check(vault.items.filter { !moving.contains($0.id) } == kept, "untouchedAfterMove")
+        }
+        do {
+            try vault.updateMany(ids: all, deleted: true)
+            throw Failure(reason: "protectedMove")
+        } catch DeletionProtectionError.protectedItem {}
+        try move()
+        try vault.updateMany(ids: moving, deleted: false)
+        try reopen()
+        try check(vault.items == before && policies == (try vault.cloudPreferences()), "restoredItems")
+        try move()
+        do {
+            try vault.removeMany(ids: all)
+            throw Failure(reason: "protectedPurge")
+        } catch DeletionProtectionError.protectedItem {}
+        try vault.removeMany(ids: moving)
+        try reopen()
+        try check(vault.items == kept, "untouchedAfterPurge")
+        let files = try fm.contentsOfDirectory(at: vault.root, includingPropertiesForKeys: nil)
+        let stored = Set(files.filter { $0.pathExtension == "enc" }.compactMap { UUID(uuidString: $0.deletingPathExtension().lastPathComponent) })
+        try check(stored == Set(kept.map(\.id)), "remainingEncryptedFiles")
+        let header = try JSONDecoder().decode(VaultHeader.self, from: Data(contentsOf: vault.root.appendingPathComponent("header.json")))
+        let key = try SymmetricKey(data: vault.credential().key)
+        for item in kept where protected.contains(item.id) {
+            let path = vault.root.appendingPathComponent(item.id.uuidString + ".enc")
+            let hash = try VaultStream.digest(path, size: item.byteCount, key: key,
+                                              context: VaultRepository.context(header, item.id.uuidString))
+            try check(hash == expected.hashes[item.name], "protectedContents")
+        }
     }
 
     private struct Expected {
@@ -162,7 +222,7 @@ final class LargeBackupRoundTrip: XCTestCase {
     }
 
     private func seed(_ source: VaultRepository, bytes: Int, in root: URL) throws -> Expected {
-        let count = bytes == fullSize ? 50 : 8
+        let count = bytes == fullSize ? 50 : 10
         let size = bytes / count
         var ids = [UUID](), hashes = [String: Data]()
         for index in 0..<count {
