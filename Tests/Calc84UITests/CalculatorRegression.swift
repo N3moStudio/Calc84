@@ -61,12 +61,7 @@ extension Calc84UITests {
             XCTAssertEqual(calculatorReadout.value as? String, "Number entered")
             XCTAssertFalse(add.exists)
         }
-        XCUIDevice.shared.press(.home)
-        let backgrounded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            self.app.state == .runningBackground || self.app.state == .runningBackgroundSuspended
-        }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [backgrounded], timeout: 10), .completed)
-        app.activate()
+        goHomeAndReturn()
         XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 10))
         XCTAssertEqual(calculatorReadout.value as? String, "0")
         enter("963852"); holdEquals()

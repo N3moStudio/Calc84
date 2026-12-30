@@ -283,11 +283,12 @@ private struct RestoreLibraryHelpView: View {
     var body: some View {
         ThemedList {
             Section("Restore your library") {
-                Text("1. Before deleting anything, save a backup outside the app and test that exact file. Wait for your Files provider to finish uploading.")
-                Text("2. On a fresh install, tap AC and hold Equals. Turn on Start from Existing Backups and tap Choose Backup File.")
-                Text("3. Select your file. Enter its recovery key or file password and tap Add Backup to Setup.")
-                Text("4. Save and confirm your new recovery key. Choose a calculator code and tap Create Library from Backups.")
-                Text("5. Check your photos, videos and dates. Reconnect your backup folder if you used one.")
+                Text("1. Keep the original library. Save and check your backup outside the app. Wait for every file to finish syncing.")
+                Text("2. On a fresh install, tap AC and hold Equals. Turn on Start from Existing Backups and tap Choose Backup Files.")
+                Text("3. Select the backups you want. Include every numbered part of each backup.")
+                Text("4. For one backup, enter its recovery key or file password and tap Add Backup to Setup. For several, tap Open Backups, enter their keys or passwords, then open them and tap Add Backups to Setup.")
+                Text("5. Save and confirm your new recovery key. Choose a calculator code and tap Create Library from Backups.")
+                Text("6. Check your photos, videos and dates. Reconnect your backup folder if you used one.")
             }
             Section("Updates and keys") {
                 Text("A normal update using the same app identity or LiveContainer data container should retain your library. Verify a backup first. Keep the app installed when updating.")

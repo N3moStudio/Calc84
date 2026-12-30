@@ -22,7 +22,7 @@ struct PhotoImportBanner: View {
                 stop: { confirmingStop = true }
             )
             .alert("Stop Import?", isPresented: $confirmingStop) {
-                Button("Stop Import", role: .destructive) { vault.stopPhotoImport(id: batch.id) }
+                Button("Stop Import") { vault.stopPhotoImport(id: batch.id) }
                 Button("Keep Importing", role: .cancel) {}
             } message: {
                 Text("Saved copies stay in Library. Originals stay in Photos. You can select the remaining items again later.")
@@ -50,7 +50,7 @@ struct PhotoImportBanner: View {
                         get: { confirmingIssue == issue },
                         set: { if !$0 { confirmingIssue = nil } }
                     )) {
-                        Button("Set Aside", role: .destructive) {
+                        Button("Set Aside") {
                             vault.resolvePhotoImportIssue(issue, setAside: true)
                         }
                         Button("Cancel", role: .cancel) {}

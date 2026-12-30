@@ -57,6 +57,22 @@ final class Calc84UITests: XCTestCase {
         for digit in digits { app.buttons[String(digit)].tap() }
     }
     func holdEquals() { app.buttons["Equals"].press(forDuration: 0.65) }
+
+    // This state is delivered by the test runner. Keep its run loop active
+    // while waiting, including when SpringBoard suspends the app immediately.
+    func goHomeAndReturn(file: StaticString = #filePath, line: UInt = #line) {
+        XCUIDevice.shared.press(.home)
+        let backgrounded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let state = self.app.state
+            return state == .runningBackground || state == .runningBackgroundSuspended
+        }, object: nil)
+        guard XCTWaiter.wait(for: [backgrounded], timeout: 15) == .completed else {
+            return XCTFail("Calc84 did not reach a background state", file: file, line: line)
+        }
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 15), file: file, line: line)
+    }
+
     private func checkPhotoSafeguards() {
         let trash = app.buttons["library.selection.delete"]
         let photo = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Photo, '")).firstMatch
@@ -680,12 +696,7 @@ final class Calc84UITests: XCTestCase {
         XCTAssertTrue(save.waitForExistence(timeout: 60), "Prepared archive must open the system Save picker")
         XCTAssertTrue(save.isHittable)
         capture("backup-before-background")
-        XCUIDevice.shared.press(.home)
-        let backgrounded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            self.app.state == .runningBackground || self.app.state == .runningBackgroundSuspended
-        }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [backgrounded], timeout: 10), .completed)
-        app.activate()
+        goHomeAndReturn()
         let calculatorReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: app.buttons["Equals"])
         XCTAssertEqual(XCTWaiter.wait(for: [calculatorReady], timeout: 15), .completed, "Backgrounding must hide the private library")
         let resume = app.buttons["backup.resume"].firstMatch
@@ -1059,15 +1070,24 @@ final class Calc84UITests: XCTestCase {
         XCTAssertTrue(app.buttons["Choose Backup Files"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Or share from Files"].exists)
         checkFilesPickerAndCancel("Choose Backup Files")
+        let review = app.buttons["Review Backup"].firstMatch
+        XCTAssertTrue(review.waitForExistence(timeout: 10))
+        XCTAssertFalse(review.isEnabled)
         tap("Close")
         tap("Check a Backup")
         XCTAssertTrue(app.buttons["Choose Backup File"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Receive Backup from Files"].exists)
         XCTAssertFalse(app.staticTexts["Receive without the Picker"].exists)
         XCTAssertFalse(app.staticTexts["Sharing from Files is also available."].exists)
-        XCTAssertTrue(app.staticTexts["Choose a backup in Files. Your original stays in Files."].exists)
+        let guidance = app.staticTexts["Choose one backup or all its parts. Your original stays in Files."]
+        XCTAssertTrue(guidance.waitForExistence(timeout: 5))
         capture("backup-check-files-picker-only")
         checkFilesPickerAndCancel()
+        let check = app.buttons["Check Backup"].firstMatch
+        XCTAssertTrue(check.waitForExistence(timeout: 10))
+        XCTAssertFalse(check.isEnabled)
+        XCTAssertTrue(app.staticTexts["backup.pickerNotice"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.staticTexts["backup.pickerNotice"].label, "No file selected.")
         back()
         back(); closeLibrarySettings()
         tap("Add to Library"); tap("Import from Files")
@@ -1075,6 +1095,9 @@ final class Calc84UITests: XCTestCase {
         XCTAssertFalse(app.buttons["Or share from Files"].exists)
         capture("files-import-picker-only")
         checkFilesPickerAndCancel("Choose Files")
+        let apply = app.buttons["files.apply"].firstMatch
+        XCTAssertTrue(apply.waitForExistence(timeout: 10))
+        XCTAssertFalse(apply.isEnabled)
         tap("Close")
         tap("Lock & Return to Calculator")
         let locked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: app.buttons["Equals"])

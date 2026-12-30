@@ -1092,7 +1092,9 @@ class Review:
             'testSingleSetupBindsKeyToSelectionAndDiscardsCancelledOrStaleResults'))
         methods.add(APP + '/LibraryContentStoreTests/testAlbumEditorExplainsOnlyUnchangedVisibleMemberships')
         ui = {UI + '/' + UI + '/' + name for name in (
-            BACKUP_ROUTE, 'testManualBackupAcrossBackground', 'testHiddenPreviewConsentEndsAtLock')}
+            BACKUP_ROUTE, 'testManualBackupAcrossBackground', 'testHiddenPreviewConsentEndsAtLock',
+            PHOTOS_RECOVERY, 'testPhotosStopInterruptedImportPreservesOriginal',
+            'testDoubleEqualsBlocksAcrossLaunchAndNeverAuthenticates')}
         require(methods <= expected(APP) and ui <= expected(UI), 'Missing backup checks')
         failed = []
         try:

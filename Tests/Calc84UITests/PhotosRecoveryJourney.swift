@@ -129,9 +129,7 @@ extension Calc84UITests {
         respondToStopImport(keepImporting: true)
         checkPendingPhoto()
         // A second interruption must not clear pending work or unlock the app.
-        XCUIDevice.shared.press(.home)
-        XCTAssertTrue(observeUI { app.state == .runningBackground || app.state == .runningBackgroundSuspended })
-        app.activate()
+        goHomeAndReturn()
         unlockPhotoLibrary()
         checkPendingPhoto()
         photoResume.tap()

@@ -599,7 +599,9 @@ class ReviewTests(unittest.TestCase):
                       stub.xcode.call_args.args[1])
         self.assertEqual(stub.independent_ui.call_args.args[0], {
             UI + '/' + UI + '/' + method for method in (
-                BACKUP_ROUTE, 'testManualBackupAcrossBackground', 'testHiddenPreviewConsentEndsAtLock')})
+                BACKUP_ROUTE, 'testManualBackupAcrossBackground', 'testHiddenPreviewConsentEndsAtLock',
+                'testPhotosImportSurvivesTerminationAtAccessPrompt', 'testPhotosStopInterruptedImportPreservesOriginal',
+                'testDoubleEqualsBlocksAcrossLaunchAndNeverAuthenticates')})
         self.assertEqual(BACKUP_ROUTE_SCREENS, [
             'overlap-review', 'overlap-organization', 'overlap-complete', 'overlap-library',
             'overlap-missing', 'overlap-confirm', 'overlap-updated', 'overlap-restored',
