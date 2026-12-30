@@ -384,10 +384,24 @@ extension Calc84UITests {
         selectSample("Library-", until: selected, atRoot: true)
         let key = app.secureTextFields["Backup key or file password"]
         XCTAssertTrue(key.waitForExistence(timeout: 8))
-        key.tap(); key.typeText(sample)
-        tap("Review Backup")
+        // Use the same keyboard Done action as the multipart import. Wait for
+        // the form to settle before tapping once, even on a busy simulator.
+        enterBackupKey(sample, in: "Backup key or file password")
+        let review = app.buttons["Review Backup"]
+        waitForStableControl(review)
+        review.tap()
         let apply = app.buttons["backup.apply"]
-        XCTAssertTrue(apply.waitForExistence(timeout: 30))
+        guard apply.waitForExistence(timeout: 30) else {
+            // Keep field contents, filenames and errors out of the log.
+            let inline = app.descendants(matching: .any)["backup.reviewError"].firstMatch
+            let state = [review.exists && review.isEnabled, app.buttons["Cancel Check"].exists,
+                         inline.exists, app.alerts["Couldn’t Add Backup"].exists,
+                         app.navigationBars["Review Import"].exists, key.exists,
+                         app.buttons["backup.seeMissing"].exists].map { $0 ? "1" : "0" }.joined()
+            print("QA_REIMPORT state=\(state)")
+            return XCTFail("The verified password backup did not reach duplicate review")
+        }
+        XCTAssertTrue(app.navigationBars["Review Import"].waitForExistence(timeout: 5))
         XCTAssertFalse(apply.isEnabled)
         let skipRow = app.switches["backup.skip"].firstMatch
         XCTAssertTrue(skipRow.waitForExistence(timeout: 5))

@@ -388,7 +388,7 @@ class Review:
                                   r'QA_EXPORT verified=(?:true|false) check=(?:true|false) cancelled=(?:true|false) locked=(?:true|false)|'
                                   r'QA_BOUNDS line=\d{1,4} x=-?\d{1,4} y=-?\d{1,4} w=\d{1,4} h=\d{1,4}|'
                                   r'QA_TARGET line=\d{1,4} exists=(?:true|false) enabled=(?:true|false) hit=(?:true|false)|'
-                                  r'QA_(?:NUMBERED|CAMERA|SETUP) state=[01]{7}|'
+                                  r'QA_(?:NUMBERED|CAMERA|SETUP|SORT|REIMPORT) state=[01]{7}\b|'
                                   r'QA_FILTER selected=(?:true|false) all=(?:true|false) photos=(?:true|false) reset=(?:true|false)', log):
             print(measure, flush=True)
         for marker in ('QA_EXPORT_NO_CALLBACK', 'QA_RETURN_LOCKED', 'QA_RETURN_REVIEW', 'QA_PICKER_LOCKED',
@@ -398,7 +398,13 @@ class Review:
             if marker in log:
                 print(marker, flush=True)
         if process.returncode:
-            diagnostics(log)
+            # The paired job can run for hours after this phase. Preserve only
+            # locations in known project files, never the raw XCTest message.
+            locations = diagnostics(log)
+            known = {p.name for folder in ('Sources', 'Tests') for p in (ROOT / folder).rglob('*.swift')}
+            codes = [entry for entry in locations if entry.split(':')[0] in known]
+            if codes:
+                self.report.setdefault('failureLocations', {})[name] = codes
             if methods:
                 # Keep the first failure, including independent neighbors that
                 # completed. These never contribute to the passing phase gate.

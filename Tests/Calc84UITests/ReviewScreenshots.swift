@@ -118,11 +118,19 @@ extension Calc84UITests {
                       newest: Bool = true, line: UInt = #line) {
             let order = newest ? "newest first" : "oldest first"
             let expected = "\(filter), \(date), \(order)"
-            let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            // Each state check makes several remote accessibility queries.
+            // Finish the last observation before deciding if it timed out.
+            let ready = observeUI(timeout: 8, minimumSamples: 2) {
                 library.exists && library.isSelected && library.isHittable &&
                 menu.exists && menu.isHittable && menu.value as? String == expected
-            }, object: nil)
-            XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed, expected, line: line)
+            }
+            if !ready {
+                let state = [library.exists, library.exists && library.isSelected, library.exists && library.isHittable,
+                             menu.exists, menu.exists && menu.isHittable, menu.exists && menu.value as? String == expected,
+                             newest].map { $0 ? "1" : "0" }.joined()
+                print("QA_SORT state=\(state)")
+            }
+            XCTAssertTrue(ready, expected, line: line)
             XCTAssertEqual(menu.label, "Filter and Sort", line: line)
             let frame = menu.frame
             if let menuFrame {

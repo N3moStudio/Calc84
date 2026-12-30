@@ -19,7 +19,7 @@ import UIKit
 import XCTest
 
 extension Calc84UITests {
-    func captureReviewScreen(_ state: String) {
+    func captureReviewScreen(_ state: String, measured: XCUIScreenshot? = nil) {
         let wide = state.hasSuffix("-wide")
         for attempt in 0..<5 {
             if attempt > 0 { Thread.sleep(forTimeInterval: 0.4) }
@@ -34,7 +34,7 @@ extension Calc84UITests {
             // XCUIApplication can crop the landscape image to a stale portrait
             // rectangle and add black padding. Only use that API in portrait.
             let window = app.windows.firstMatch.frame
-            let picture = wide ? XCUIScreen.main.screenshot() : app.screenshot()
+            let picture = measured ?? (wide ? XCUIScreen.main.screenshot() : app.screenshot())
             let image = picture.image
             guard let raw = image.cgImage else { break }
             let quarterTurn = image.imageOrientation == .left || image.imageOrientation == .right

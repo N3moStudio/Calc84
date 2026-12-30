@@ -218,7 +218,8 @@ class ReviewTests(unittest.TestCase):
     def test_diagnostics_do_not_include_payload(self):
         output = io.StringIO()
         with redirect_stdout(output):
-            diagnostics("AppTests.swift:99: error: Untrusted payload\nTest Case '-[Case testCase]' failed")
+            codes = diagnostics("AppTests.swift:99: error: Untrusted payload\nTest Case '-[Case testCase]' failed")
+        self.assertEqual(codes, ['AppTests.swift:99'])
         self.assertIn('AppTests.swift:99', output.getvalue())
         self.assertNotIn('payload', output.getvalue())
 

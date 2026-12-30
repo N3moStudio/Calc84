@@ -6,6 +6,10 @@ extension Calc84UITests {
     func calculatorPixels(at center: CGPoint) throws -> [UInt8] {
         let bounds = app.frame
         let image = try XCTUnwrap(app.screenshot().image.cgImage)
+        return try calculatorPixels(at: center, image: image, bounds: bounds)
+    }
+
+    func calculatorPixels(at center: CGPoint, image: CGImage, bounds: CGRect) throws -> [UInt8] {
         let scale = CGFloat(image.width) / bounds.width
         let rect = CGRect(x: center.x - bounds.minX - 10, y: center.y - bounds.minY - 10,
                           width: 20, height: 20)

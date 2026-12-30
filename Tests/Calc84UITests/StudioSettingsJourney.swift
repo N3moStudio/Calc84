@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 extension Calc84UITests {
@@ -178,17 +179,24 @@ extension Calc84UITests {
             }
             // Check the visible sheet as well as the selected tile. On the
             // 17 Pro Max the presenter is exposed above the sheet at y=26.
-            let matched = XCTNSPredicateExpectation(predicate: NSPredicate { [self] _, _ in
-                guard let top = try? calculatorPixels(at: CGPoint(x: 18, y: 26)),
-                      let sheet = try? calculatorPixels(at: CGPoint(x: 12, y: app.frame.midY)) else { return false }
+            // Sample the same frame for both regions. Two screenshots may
+            // straddle a mode change or outlast a remote predicate poll.
+            var measured: XCUIScreenshot?
+            let settled = observeUI(timeout: 5, minimumSamples: 2) {
+                let bounds = app.frame
+                let frame = app.screenshot()
+                measured = frame
+                guard let image = frame.image.cgImage,
+                      let top = try? calculatorPixels(at: CGPoint(x: 18, y: 26), image: image, bounds: bounds),
+                      let sheet = try? calculatorPixels(at: CGPoint(x: 12, y: bounds.midY), image: image, bounds: bounds)
+                else { return false }
                 let presenterLight = top.filter { $0 >= 128 }.count > top.count / 2
                 let sheetLight = sheet.filter { $0 >= 128 }.count > sheet.count / 2
                 let expectedLight = name == "System" ? presenterLight : name == "Light"
                 return sheetLight == expectedLight && presenterLight == expectedLight
-            }, object: nil)
-            let settled = XCTWaiter.wait(for: [matched], timeout: 5)
-            capture("review-mode-" + name.lowercased())
-            XCTAssertEqual(settled, .completed, "Window and Appearance sheet disagree in " + name)
+            }
+            captureReviewScreen("mode-" + name.lowercased(), measured: measured)
+            XCTAssertTrue(settled, "Window and Appearance sheet disagree in " + name)
         }
         app.terminate()
         app.launch()

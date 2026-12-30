@@ -131,7 +131,8 @@ def diagnostics(log):
     # Xcode 26 can include an intervening test identifier before "error".
     locations += re.findall(r'([\w.-]+\.swift:\d+)(?::\d+)?:[^\n]{0,180}?(?:error:|failed|XCTAssert)', log)
     failed = re.findall(r"Test Case ['\"](?:-\[)?(?:\w+\.)?(\w+)[ .](test\w+)\]?['\"] failed", log)
-    for label in sorted(set(locations))[:25]:
+    unique_locations = sorted(set(locations))[:25]
+    for label in unique_locations:
         print('Xcode issue in', label, flush=True)
     for suite, method in sorted(set(failed))[:25]:
         print('Failed', suite, method, flush=True)
@@ -141,6 +142,7 @@ def diagnostics(log):
                     'Failed to boot', 'Failed to load', 'Lost communication', 'CoreSimulatorService'):
         if problem.lower() in log.lower():
             print(problem, flush=True)
+    return unique_locations
 
 
 if __name__ == '__main__':
