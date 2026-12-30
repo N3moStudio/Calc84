@@ -23,12 +23,13 @@ struct MediaBrowser: View {
     @State private var hideControls = false
     @State private var dismissal: MediaDismissal
     private enum MediaSheet: Identifiable {
-        case details(VaultItem), export(VaultItem), adjust(VaultItem)
+        case details(VaultItem), export(VaultItem), adjust(VaultItem), albums(VaultItem)
         var id: String {
             switch self {
             case .details(let item): return "details-" + item.id.uuidString
             case .export(let item): return "export-" + item.id.uuidString
             case .adjust(let item): return "adjust-" + item.id.uuidString
+            case .albums(let item): return "albums-" + item.id.uuidString
             }
         }
     }
@@ -120,6 +121,10 @@ struct MediaBrowser: View {
         .sheet(item: $sheet) { request in
             switch request {
             case .export(let item): ExportMediaView(items: [item]).environmentObject(vault)
+            case .albums(let item):
+                NavigationStack {
+                    AlbumTagEditor(ids: [item.id]) { sheet = nil }
+                }.environmentObject(vault)
             case .details(let item):
                 MediaDetailsView(item: item, asset: previews.asset(for: item), session: vault.generation)
                     .environmentObject(vault)
@@ -177,23 +182,11 @@ struct MediaBrowser: View {
                 MediaViewerDate(captured: item.captured, latitude: item.latitude, longitude: item.longitude)
                     .id(item.id)
                 Spacer(minLength: 0)
-                Menu {
-                    Button("Share", systemImage: "square.and.arrow.up") { sheet = .export(item) }
-                    Button(item.favorite == true ? "Remove from Favs" : "Add to Favs", systemImage: "heart") {
-                        vault.update(item, favorite: item.favorite != true)
-                    }.disabled(vault.busy)
-                    Button("Details", systemImage: "info.circle") { sheet = .details(item) }
-                    Button("Lock & Return to Calculator", systemImage: "lock.fill") {
-                        previews.clear(); vault.lock(); close()
-                    }
-                    if allowsDeletion && item.deletedAt == nil {
-                        Divider()
-                        Button("Delete", systemImage: "trash", role: .destructive) {
-                            requestDeletion(item)
-                        }.disabled(vault.busy || item.isDeletionProtected)
-                    }
-                } label: { viewerIcon("ellipsis") }
-                    .accessibilityLabel("Snap Options")
+                MediaViewerMenu(item: item, session: vault.generation, asset: previews.asset(for: item),
+                                details: { sheet = .details(item) }, adjust: { sheet = .adjust(item) },
+                                albums: { sheet = .albums(item) },
+                                lock: { previews.clear(); vault.lock(); close() })
+                    .id(item.id)
             }
             .buttonStyle(MediaOverlayButtonStyle())
         }
@@ -706,7 +699,10 @@ private struct MediaPage: View {
                     HiddenCover().environment(\.calc84Theme, Calc84Palette.theme).accessibilityHidden(true)
                 }
             } else if let error = asset.error { ContentUnavailableView("Couldn’t Open", systemImage: "exclamationmark.triangle", description: Text(error)) }
-            else if previews.activeID == item.id, let player = asset.player { MediaVideoSurface(player: player) }
+            else if previews.activeID == item.id, let player = asset.player, let movieItem = player.currentItem {
+                MediaVideoSurface(player: player, item: movieItem, poster: asset.image)
+                    .id(ObjectIdentifier(player))
+            }
             else if let url = asset.url, pdf { PDFPreview(url: url) }
             else if previews.activeID == item.id, let photo = asset.livePhoto { LivePhotoPreview(photo: photo) }
             else if let image = asset.image {

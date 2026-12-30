@@ -151,7 +151,7 @@ class ReviewTests(unittest.TestCase):
         from review_native import LIBRARY_FILTERS, GALLERY_SCREENS, capture_geometry
         self.assertIn(APP + '/LibraryGalleryTests/testLibraryGallery', expected(APP))
         self.assertIn(UI + '/' + UI + '/testLibraryFiltersAndViewer', expected(UI))
-        self.assertEqual(set(GALLERY_SCREENS), {'gallery-light', 'gallery-dark', 'gallery-accessibility', 'gallery-month'})
+        self.assertEqual(set(GALLERY_SCREENS), {'gallery-light', 'gallery-dark', 'gallery-accessibility', 'gallery-month', 'gallery-photo', 'gallery-video'})
         self.assertEqual(len(set(LIBRARY_FILTERS)), 6)
         self.assertIn('library-grid', LIBRARY_FILTERS)
         screenshots = (ROOT / 'Tests' / UI / 'ReviewScreenshots.swift').read_text()
@@ -318,7 +318,7 @@ class ReviewTests(unittest.TestCase):
         import copy
         import re
         from review_native import WALKS, WALK_METHODS, WALK_SCREENS, validate_candidate_phase
-        self.assertEqual((len(WALK_METHODS), len(WALK_SCREENS)), (8, 54))
+        self.assertEqual((len(WALK_METHODS), len(WALK_SCREENS)), (8, 56))
         for method, prefix in [('testHiddenOrderWalkthrough', 'walk-hidden'),
                                ('testDeletedOrderWalkthrough', 'walk-deleted')]:
             self.assertEqual(WALKS[method], (prefix, [prefix + '-' + state for state in ('menu', 'order', 'restored')]))

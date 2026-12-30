@@ -495,6 +495,30 @@ extension Calc84UITests {
                 options.tap()
                 let lock = app.buttons.matching(NSPredicate(format: "label == %@", "Lock & Return to Calculator"))
                 XCTAssertTrue(observeUI { lock.allElementsBoundByIndex.contains(where: { $0.isHittable }) })
+                let copy = app.buttons["Copy"].firstMatch
+                let duplicate = app.buttons["Duplicate"].firstMatch
+                waitForStableControl(duplicate)
+                waitForInteractive(copy)
+                XCTAssertTrue(app.buttons["Hide"].firstMatch.isHittable)
+                XCTAssertTrue(app.buttons["Albums & Tags"].firstMatch.isHittable)
+                try captureCalculator("walk-viewer-options")
+                // Exercise both confirmations without putting anything on
+                // the system clipboard or changing this two-item fixture.
+                copy.tap()
+                let copyPrompt = app.alerts["Copy Photo?"]
+                XCTAssertTrue(copyPrompt.waitForExistence(timeout: 6))
+                copyPrompt.buttons["Cancel"].tap()
+                XCTAssertTrue(copyPrompt.waitForNonExistence(timeout: 6))
+                waitForInteractive(options)
+                options.tap()
+                waitForInteractive(duplicate)
+                duplicate.tap()
+                let duplicatePrompt = app.alerts["Duplicate This Snap?"]
+                XCTAssertTrue(duplicatePrompt.waitForExistence(timeout: 6))
+                duplicatePrompt.buttons["Cancel"].tap()
+                XCTAssertTrue(duplicatePrompt.waitForNonExistence(timeout: 6))
+                waitForInteractive(options)
+                options.tap()
                 tap("Details")
                 let info = app.navigationBars["Details"]
                 XCTAssertTrue(info.waitForExistence(timeout: 5))
@@ -612,6 +636,7 @@ extension Calc84UITests {
 
         checkMediumDetails()
         checkTags(["coastal"])
+        try captureCalculator("walk-info")
         openEditor()
         XCTAssertEqual(existing.count, 1)
         field.tap()

@@ -1852,6 +1852,72 @@ public final class VaultRepository {
         manifest = next; committed = true
         return BackupImportResult(items: next.items, added: added, skipped: skipped)
     }
+    /// Duplicate a single visible original and its dependent resources. This
+    /// uses the same recoverable publication as an import, without scanning
+    /// unrelated originals or publishing an intermediate unprotected item.
+    @discardableResult
+    public func duplicate(_ expected: VaultItem) throws -> UUID {
+        guard let key, let header, var next = manifest else { throw VaultError.locked }
+        guard let original = item(for: expected.id), original == expected,
+              original.visible, original.deletedAt == nil else { throw VaultError.changed }
+        let resources = try importResources(for: original)
+        guard next.items.count + resources.count <= VaultLimits.itemCount,
+              next.items.reduce(0, { $0 + $1.byteCount }) + resources.reduce(0, { $0 + $1.byteCount })
+                < VaultLimits.libraryBytes else { throw VaultError.limit }
+        try Task.checkCancellation()
+        let ids = Dictionary(uniqueKeysWithValues: resources.map { ($0.id, UUID()) })
+        guard let duplicateID = ids[original.id] else { throw VaultError.changed }
+        let now = Date()
+        let ordinal = next.nextAlbumOrder
+        var copies = [VaultItem]()
+        var transaction = try BackupImportStage(root: root, library: (header, key))
+        var committed = false
+        defer { transaction.finish(committed: committed) }
+        for resource in resources {
+            try Task.checkCancellation()
+            guard let id = ids[resource.id] else { throw VaultError.changed }
+            let url = transaction.directory.appendingPathComponent(id.uuidString + ".enc")
+            let context = Self.context(header, id.uuidString)
+            if resource.storageVersion == 2 {
+                try VaultStream.reencrypt(assetURL(resource.id), to: url, size: resource.byteCount, sourceKey: key,
+                    sourceContext: Self.context(header, resource.id.uuidString), key: key, context: context)
+            } else {
+                try VaultStream.encrypt(contents(of: resource.id), to: url, key: key, context: context)
+            }
+            try VaultStream.decrypt(url, to: nil, size: resource.byteCount, key: key, context: context)
+            var copy = VaultItem(id: id, name: resource.name, contentType: resource.contentType,
+                                 byteCount: resource.byteCount, added: now)
+            copy.storageVersion = 2
+            copy.captured = resource.captured; copy.duration = resource.duration
+            copy.latitude = resource.latitude; copy.longitude = resource.longitude
+            copy.isScreenshot = resource.isScreenshot; copy.favorite = resource.favorite
+            copy.previewHidden = resource.previewHidden; copy.deletionProtected = resource.deletionProtected
+            copy.tags = resource.tags
+            if !resource.albumNames.isEmpty { copy.setAlbums(resource.albumNames) { _ in ordinal } }
+            copy.companionID = resource.companionID.flatMap { ids[$0] }
+            copy.thumbnailID = resource.thumbnailID.flatMap { ids[$0] }
+            copy.companionType = resource.companionType
+            copy.isThumbnail = resource.isThumbnail; copy.isCompanion = resource.isCompanion
+            copies.append(copy)
+        }
+        next.items.insert(contentsOf: copies, at: 0)
+        next.touchAlbums(Set(original.albumNames))
+        if var policy = next.cloudPreferences {
+            // A manual selection grants permission for the old UUID alone.
+            for provider in CloudProvider.backupProviders where policy[provider].blocked.contains(original.id) {
+                policy[provider].blocked.insert(duplicateID)
+            }
+            try policy.validate(items: next.items)
+            next.cloudPreferences = policy
+        }
+        try Task.checkCancellation()
+        try transaction.publish(ids: copies.map(\.id), index: committedIndex(), header: header, key: key)
+        try Task.checkCancellation()
+        try persist(next, key: key, header: header)
+        manifest = next; committed = true
+        return duplicateID
+    }
+
     private func importResources(for item: VaultItem) throws -> [VaultItem] {
         var result = [item]
         for (id, companion) in [(item.companionID, true), (item.thumbnailID, false)] {

@@ -267,7 +267,7 @@ extension Calc84UITests {
         XCTAssertTrue(keptLabel.hasPrefix("Photo, " + name + ", "))
         XCTAssertFalse(move.exists && move.isHittable)
         backToReview.tap()
-        let cancel = review.buttons["Cancel"].firstMatch
+        let cancel = app.buttons["library.delete.cancel"].firstMatch
         waitForStableControl(cancel)
         cancel.tap()
         XCTAssertTrue(review.waitForNonExistence(timeout: 8))

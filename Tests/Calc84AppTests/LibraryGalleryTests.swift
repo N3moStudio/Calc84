@@ -243,6 +243,7 @@ final class LibraryGalleryTests: XCTestCase {
             attachment.lifetime = .keepAlways
             add(attachment)
         }
+        try await captureGalleryViewers(sheet: sheet, scene: scene, root: root, vault: vault, ids: ids)
         #else
         throw XCTSkip("The synthetic gallery is simulator-only.")
         #endif

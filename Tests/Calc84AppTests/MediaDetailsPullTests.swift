@@ -4,6 +4,33 @@ import UniformTypeIdentifiers
 @testable import Calc84
 
 final class MediaDetailsPullTests: XCTestCase {
+    func testZoomAlignsCroppedGridToActualMediaAndIgnoresLetterbox() throws {
+        let phone = CGRect(x: 0, y: 0, width: 400, height: 860)
+        let cell = CGSize(width: 80, height: 80)
+        let wide = try XCTUnwrap(MediaZoomAlignment.rect(media: CGSize(width: 1600, height: 900),
+                                                         thumbnail: cell, in: phone))
+        XCTAssertEqual(wide, CGRect(x: 87.5, y: 317.5, width: 225, height: 225))
+        let tall = try XCTUnwrap(MediaZoomAlignment.rect(media: CGSize(width: 300, height: 600),
+                                                         thumbnail: cell, in: phone))
+        XCTAssertEqual(tall, CGRect(x: 0, y: 230, width: 400, height: 400))
+        XCTAssertNil(MediaZoomAlignment.rect(media: .zero, thumbnail: cell, in: phone))
+        XCTAssertNil(MediaZoomAlignment.rect(media: cell, thumbnail: .zero, in: phone))
+        XCTAssertNil(MediaZoomAlignment.rect(media: cell, thumbnail: cell, in: .zero))
+    }
+
+    @MainActor
+    func testInfoTracksAndRetractsWithoutLiftingForReduceMotion() {
+        let drag = MediaDismissal()
+        drag.pullInfo(CGPoint(x: 0, y: -96), height: 800, reduceMotion: false)
+        XCTAssertEqual(drag.infoReveal, 0.5, accuracy: 0.001)
+        drag.pullInfo(CGPoint(x: 0, y: -12), height: 800, reduceMotion: false)
+        XCTAssertEqual(drag.infoReveal, 0.0625, accuracy: 0.001)
+        drag.showInfo(false, reduceMotion: false)
+        XCTAssertEqual(drag.infoReveal, 0)
+        drag.pullInfo(CGPoint(x: 0, y: -120), height: 800, reduceMotion: true)
+        XCTAssertEqual(drag.infoReveal, 0)
+    }
+
     @MainActor
     func testViewerDateDistinguishesCaptureFromImport() {
         let taken = Date(timeIntervalSince1970: 1_310_000_000)

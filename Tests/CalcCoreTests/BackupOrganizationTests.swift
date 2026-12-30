@@ -22,6 +22,102 @@ final class BackupOrganizationTests: XCTestCase {
         try repo.add(data: Data([number]), name: "\(number).jpg", contentType: "public.jpeg").id
     }
 
+    func testDuplicateCopiesAllResourcesAndPrivacyWithoutChangingTheSource() throws {
+        let key = VaultCode.generateRecovery()
+        let repo = try library(password: key)
+        let image = directory.appendingPathComponent("test.jpg")
+        let movie = directory.appendingPathComponent("test.mov")
+        try Data([1, 2]).write(to: image)
+        try Data(repeating: 3, count: VaultLimits.chunkBytes + 200).write(to: movie)
+        let captured = Date(timeIntervalSince1970: 1_530_000_042)
+        try repo.addMedia(file: image, name: "test.jpg", contentType: "public.jpeg",
+                          details: .init(captured: captured, latitude: 40.29, longitude: -76.65),
+                          companion: movie, companionType: "com.apple.quicktime-movie", thumbnail: Data([4, 5]))
+        let id = try XCTUnwrap(repo.items.first { $0.visible }?.id)
+        try repo.update(id: id, favorite: true)
+        try repo.organize(ids: [id], albums: ["Trip", "Garden"], tags: ["Beach", "beach"], mode: .add)
+        try repo.setPreviewHidden(ids: [id], enabled: true)
+        try repo.setDeletionProtection(ids: [id], enabled: true)
+        try repo.setCloudLock(ids: [id], enabled: true)
+        let old = try XCTUnwrap(repo.items.first { $0.id == id })
+        let newID = try repo.duplicate(old)
+        XCTAssertNotEqual(newID, old.id)
+        let new = try XCTUnwrap(repo.items.first { $0.id == newID })
+        XCTAssertTrue(new.isPreviewHidden && new.isDeletionProtected)
+        XCTAssertTrue(new.favorite == true)
+        XCTAssertEqual(new.albumNames, old.albumNames)
+        XCTAssertGreaterThan(new.order(in: "Trip"), old.order(in: "Trip"))
+        XCTAssertEqual(new.tags, old.tags)
+        XCTAssertEqual(new.captured, captured)
+        XCTAssertEqual(new.latitude, old.latitude)
+        XCTAssertEqual(new.longitude, old.longitude)
+        XCTAssertGreaterThanOrEqual(new.added, old.added)
+        XCTAssertEqual(repo.items.count, 6)
+        XCTAssertEqual(repo.items.first { $0.id == id }, old)
+        for (a, b) in [(id, newID), (try XCTUnwrap(old.companionID), try XCTUnwrap(new.companionID)),
+                       (try XCTUnwrap(old.thumbnailID), try XCTUnwrap(new.thumbnailID))] {
+            XCTAssertNotEqual(a, b)
+            XCTAssertEqual(try repo.contents(of: a), try repo.contents(of: b))
+            XCTAssertThrowsError(try repo.remove(id: b))
+        }
+        let file = directory.appendingPathComponent("duplicate.calc84backup")
+        try repo.exportBackup(to: file)
+        let restored = VaultRepository(root: directory.appendingPathComponent("restored"))
+        try restored.restore(from: file, password: key)
+        for store in [repo, restored] {
+            store.lock()
+            try store.unlock(password: key)
+            let policy = try store.cloudPreferences()
+            for provider in CloudProvider.backupProviders {
+                XCTAssertEqual(policy[provider].blocked, [id, newID])
+            }
+            XCTAssertEqual(store.items.filter(\.visible).count, 2)
+            XCTAssertTrue(store.items.filter(\.visible).allSatisfy { $0.isPreviewHidden && $0.isDeletionProtected })
+        }
+    }
+
+    func testDuplicateKeepsPartialCloudBlockAndRejectsStaleOrDeletedSelection() throws {
+        let repo = try library()
+        let id = try photo(1, in: repo)
+        let stale = try XCTUnwrap(repo.items.first)
+        try repo.setCloudPolicy(.init(mode: .automatic, blocked: [id]), provider: .mega)
+        try repo.setCloudPolicy(.init(mode: .manual, selected: [id]), provider: .koofr)
+        try repo.update(id: id, favorite: true)
+        XCTAssertThrowsError(try repo.duplicate(stale))
+        let newID = try repo.duplicate(XCTUnwrap(repo.items.first))
+        let prefs = try repo.cloudPreferences()
+        XCTAssertEqual(prefs.mega.blocked, [id, newID])
+        XCTAssertEqual(prefs.koofr.selected, [id])
+        XCTAssertTrue(prefs.koofr.blocked.isEmpty)
+        try repo.update(id: newID, deleted: true)
+        let deleted = try XCTUnwrap(repo.items.first { $0.id == newID })
+        XCTAssertThrowsError(try repo.duplicate(deleted))
+        try repo.remove(id: newID)
+        XCTAssertEqual(try repo.contents(of: id), Data([1]))
+        repo.lock()
+        XCTAssertThrowsError(try repo.duplicate(stale))
+    }
+
+    func testDuplicateFailureAfterStagingAnOriginalLeavesNoNewResources() throws {
+        let repo = try library()
+        let file = directory.appendingPathComponent("frame.jpg")
+        try Data([1, 2]).write(to: file)
+        try repo.addMedia(file: file, name: "test.jpg", contentType: "public.jpeg", details: .init(),
+                          companion: nil, companionType: nil, thumbnail: Data([3]))
+        let before = repo.items
+        let original = try XCTUnwrap(before.first { $0.visible })
+        let thumbnailID = try XCTUnwrap(original.thumbnailID)
+        let thumbnailURL = repo.root.appendingPathComponent(thumbnailID.uuidString + ".enc")
+        let saved = try Data(contentsOf: thumbnailURL)
+        try FileManager.default.removeItem(at: thumbnailURL)
+        XCTAssertThrowsError(try repo.duplicate(original))
+        try saved.write(to: thumbnailURL)
+        XCTAssertEqual(repo.items, before)
+        let files = try FileManager.default.contentsOfDirectory(atPath: repo.root.path).filter { $0.hasSuffix(".enc") }
+        XCTAssertEqual(Set(files), Set(["index.enc"] + before.map { $0.id.uuidString + ".enc" }))
+        XCTAssertEqual(try repo.contents(of: original.id), Data([1, 2]))
+    }
+
     func testDetailsTagEditCommitsOncePersistsAndRestoresWithoutChangingTheOriginal() throws {
         let key = VaultCode.generateRecovery()
         let repo = try library(password: key)

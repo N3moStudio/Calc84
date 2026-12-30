@@ -219,6 +219,42 @@ final class DeviceAccessTests: XCTestCase {
         XCTAssertTrue(permanent.matches(trash, session: generation))
     }
 
+    func testSevenOfTenKeepsThreeLocksAndAllowsACloudOnlyItem() async throws {
+        let engine = VaultEngine(root: root.appendingPathComponent("mixed"))
+        _ = try await engine.create(password: VaultCode.generateRecovery())
+        var items = [VaultItem]()
+        for i in 0..<10 {
+            items = try await engine.add(data: Data([UInt8(i)]), name: "\(i).jpg", contentType: "public.jpeg")
+        }
+        let protected = Set(items.prefix(3).map(\.id))
+        let cloudOnly = items[3].id
+        _ = try await engine.setCloudLock(ids: [cloudOnly], enabled: true)
+        let guarded = try await engine.setDeletionProtection(ids: protected, enabled: true)
+        let generation = UUID()
+        let review = LibraryDeletion(items: guarded, generation: generation, permanently: false)
+        XCTAssertEqual(review.title, "Delete 7 of 10?")
+        XCTAssertEqual(review.reviewAction, "Review 3 Locked")
+        XCTAssertEqual(review.confirmAction, "Move 7 to Recently Deleted")
+        XCTAssertEqual(Set(review.locked.map(\.id)), protected)
+        let eligible = Set(review.eligible.map(\.id))
+        XCTAssertTrue(eligible.contains(cloudOnly))
+        XCTAssertTrue(review.matches(Array(guarded.reversed()), session: generation))
+        let changed = try await engine.setDeletionProtection(ids: [guarded[0].id], enabled: false)
+        XCTAssertFalse(review.matches(changed, session: generation))
+        let original = try await engine.setDeletionProtection(ids: protected, enabled: true)
+        XCTAssertTrue(review.matches(original, session: generation))
+        let moved = try await engine.updateMany(ids: eligible, deleted: true)
+        XCTAssertEqual(Set(moved.filter { $0.deletedAt == nil }.map(\.id)), protected)
+        XCTAssertEqual(Set(moved.filter { $0.deletedAt != nil }.map(\.id)), eligible)
+        XCTAssertFalse(review.matches(moved, session: generation))
+        let restored = try await engine.updateMany(ids: eligible, deleted: false)
+        let prefs = try await engine.cloudPreferences()
+        XCTAssertEqual(restored.filter { $0.deletedAt == nil }.count, 10)
+        for provider in CloudProvider.backupProviders {
+            XCTAssertTrue(prefs[provider].blocked.contains(cloudOnly))
+        }
+    }
+
     func testReplacementRejectsWrongCodeAndDestinationInsideApp() async throws {
         let engine = VaultEngine(root: root.appendingPathComponent("library"))
         let old = VaultCode.generateRecovery()

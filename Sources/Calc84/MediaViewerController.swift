@@ -72,6 +72,15 @@ final class MediaViewerController: UIHostingController<AnyView>, UIAdaptivePrese
                 dismissal.nativeSource = { [weak self] id in self?.zoomSource(for: id) != nil }
                 let options = UIViewController.Transition.ZoomOptions()
                 options.dimmingColor = UIColor.black.withAlphaComponent(0.25)
+                options.alignmentRectProvider = { [weak self] context in
+                    guard let self, !self.finished, !self.closingForPrivacy,
+                          self.previews.zoomedID == nil,
+                          self.vault?.permitsThumbnail(self.currentID, generation: self.initialSession) == true,
+                          let cell = context.sourceView as? UIImageView, let image = cell.image,
+                          let destination = context.zoomedViewController.viewIfLoaded else { return nil }
+                    return MediaZoomAlignment.rect(media: image.size, thumbnail: cell.bounds.size,
+                                                   in: destination.bounds)
+                }
                 options.interactiveDismissShouldBegin = { [weak self] context in
                     // willBegin describes UIKit’s default decision. Our viewer
                     // accepts downward intent anywhere on the media itself.

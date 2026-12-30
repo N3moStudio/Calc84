@@ -265,6 +265,8 @@ No setting/action moved or removed. Existing cloud connections and recovery copi
 
 ## Candidate following build 41
 
+Snap Options has shortcuts to Albums & Tags, Date & Location, Details and Lock & Return. The quick actions are Copy for a visible still, Duplicate and Hide or Show. Copy uses a metadata-free still on a local one-minute clipboard after confirmation. Duplicate stays encrypted and carries its own thumbnail and paired video. It keeps album membership, tags, favorites, capture data, provider blocks and protections. A manual upload selection applies to the original only.
+
 | Location | Owner and behavior |
 | --- | --- |
 | Details → Hide Preview | Optional encrypted item flag. Confirm before making a preview visible. Independent of Photo Lock. |

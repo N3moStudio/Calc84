@@ -142,6 +142,10 @@ public actor VaultEngine {
         try repository.setDeletionProtection(ids: ids, enabled: enabled)
         return repository.items
     }
+    public func duplicate(_ item: VaultItem) throws -> (items: [VaultItem], preferences: CloudPreferences) {
+        try repository.duplicate(item)
+        return (repository.items, try repository.cloudPreferences())
+    }
     public func updateMany(ids: Set<UUID>, album: String? = nil, deleted: Bool? = nil, permanently: Bool = false) throws -> [VaultItem] {
         if permanently { try repository.removeMany(ids: ids) }
         else { try repository.updateMany(ids: ids, album: album, deleted: deleted) }

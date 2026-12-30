@@ -6,7 +6,40 @@ import Combine
 
 /// AVKit draws the current preview, including any embedded subtitles. Only
 /// MediaPreviewAsset owns playback, cleanup and the lifetime of its local URL.
-struct MediaVideoSurface: UIViewControllerRepresentable {
+struct MediaVideoSurface: View {
+    let player: AVPlayer
+    let item: AVPlayerItem
+    let poster: UIImage?
+    @State private var atPoster = true
+    @State private var failed = false
+
+    var body: some View {
+        ZStack {
+            MediaAVController(player: player)
+            // AVKit initially has no drawable frame. Retain the existing
+            // preview until real playback or a seek, including on slow opens.
+            if atPoster, let poster {
+                Image(uiImage: poster).resizable().scaledToFit().allowsHitTesting(false)
+            }
+            if failed {
+                Label("Video can’t play", systemImage: "exclamationmark.triangle")
+                    .padding().background(.black.opacity(0.8), in: Capsule())
+            }
+        }
+        .onReceive(player.publisher(for: \.timeControlStatus).receive(on: RunLoop.main)) { status in
+            if status == .playing { atPoster = false }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.timeJumpedNotification,
+                                                      object: item).receive(on: RunLoop.main)) { _ in
+            if player.currentTime().seconds > 0 { atPoster = false }
+        }
+        .onReceive(item.publisher(for: \.status).receive(on: RunLoop.main)) { state in
+            failed = state == .failed
+        }
+    }
+}
+
+private struct MediaAVController: UIViewControllerRepresentable {
     let player: AVPlayer
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {

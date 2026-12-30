@@ -513,6 +513,26 @@ final class VaultModel: ObservableObject {
             await textSearch.load(vault: self)
         } catch { if unlocked, ticket == generation { message = error.localizedDescription } }
     }
+    func duplicate(_ expected: VaultItem, generation ticket: UUID) async throws {
+        guard unlocked, !busy, !interrupted, generation == ticket, expected.visible,
+              expected.deletedAt == nil, items.contains(expected) else { throw VaultError.changed }
+        let token = beginOperation()
+        defer { endOperation(token) }
+        func size(_ id: UUID?) -> Int? {
+            guard let id else { return nil }
+            return items.first(where: { $0.id == id })?.byteCount
+        }
+        let bytes = try StorageBudget.stagedPhoto(primary: expected.byteCount,
+            motion: size(expected.companionID), thumbnail: size(expected.thumbnailID))
+        try StoragePreflight.require(bytes: bytes)
+        try Task.checkCancellation()
+        let result = try await engine.duplicate(expected)
+        guard recordCommittedChange(in: ticket) else { throw VaultError.locked }
+        cloudPreferences = result.preferences
+        items = result.items
+        scheduleAutomaticBackup()
+    }
+
     func replaceTags(id: UUID, expected: [String], tags: [String]) async -> Bool {
         let ticket = generation
         guard !busy, permitsOverview(id, generation: ticket) else { return false }

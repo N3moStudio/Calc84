@@ -152,7 +152,7 @@ def device_choices():
 
 FILTER_SCREENS = ['filter-all', 'filter-photos', 'deleted-sort']
 LIBRARY_FILTERS = ['library-all', 'library-sort', 'library-videos', 'library-added', 'library-details', 'library-grid']
-GALLERY_SCREENS = ['gallery-light', 'gallery-dark', 'gallery-accessibility', 'gallery-month']
+GALLERY_SCREENS = ['gallery-light', 'gallery-dark', 'gallery-accessibility', 'gallery-month', 'gallery-photo', 'gallery-video']
 HIDDEN_SCREENS = ['cover-controls', 'concealed', 'hidden-manager', 'hidden-sort', 'consent', 'preview-duration', 'preview-session']
 BACKUP_SCREENS = ['backup-layout-default', 'backup-layout-manual', 'backup-layout-end']
 STUDIO_SCREENS = ['size-ultra', 'size-extra-compact', 'size-compact', 'size-small', 'size-standard',
@@ -165,7 +165,7 @@ WALKS = {
         'walk-calculator-camera-button', 'walk-calculator-camera']),
     'testMediaWalkthrough': ('walk-media', [
         'walk-library', 'walk-selection', 'walk-album-editor', 'walk-albums', 'walk-album-options', 'walk-album-grid',
-        'walk-search-empty', 'walk-search-results', 'walk-viewer', 'walk-tags-edit',
+        'walk-search-empty', 'walk-search-results', 'walk-viewer', 'walk-viewer-options', 'walk-info', 'walk-tags-edit',
         'walk-new-album', 'walk-utilities', 'walk-collapsed', 'walk-album-choices', 'walk-collections',
         'walk-album-list', 'walk-add-albums', 'walk-folder', 'walk-album-cover', 'walk-add-snaps']),
     'testReusableTagsWalkthrough': ('walk-tags', [

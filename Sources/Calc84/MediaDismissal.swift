@@ -2,6 +2,21 @@
 import SwiftUI
 import UIKit
 
+/// Match the part of the fitted image that was visible in the cropped
+/// thumbnail. In particular, the black bars around a movie are not content.
+enum MediaZoomAlignment {
+    static func rect(media: CGSize, thumbnail: CGSize, in bounds: CGRect) -> CGRect? {
+        let sizes = [media.width, media.height, thumbnail.width, thumbnail.height, bounds.width, bounds.height]
+        guard sizes.allSatisfy({ $0.isFinite && $0 > 0 }),
+              bounds.midX.isFinite, bounds.midY.isFinite else { return nil }
+        let fit = min(bounds.width / media.width, bounds.height / media.height)
+        let scale = min(media.width * fit / thumbnail.width, media.height * fit / thumbnail.height)
+        let w = thumbnail.width * scale, h = thumbnail.height * scale
+        guard w.isFinite, h.isFinite, w > 0, h > 0 else { return nil }
+        return CGRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h)
+    }
+}
+
 /// UIKit drives the zoom when there is a permitted source. Other visits move
 /// the live page directly, without capturing an image or handing it to the grid.
 struct MediaDragAppearance: Equatable {

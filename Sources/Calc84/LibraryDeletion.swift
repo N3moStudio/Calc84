@@ -73,8 +73,9 @@ struct LibraryDeletion: Identifiable {
         if protectedCount > 0 {
             let kept = protectedCount == 1 ? "1 item has Photo Lock and will stay." :
                 "\(protectedCount.formatted()) items have Photo Lock and will stay."
+            let moving = eligible.count == 1 ? "1 item will move" : "\(eligible.count.formatted()) items will move"
             let action = permanently ? "Deleting the others can’t be undone. Copies in Photos and past backups will stay." :
-                "You can restore the rest from Recently Deleted."
+                "\(moving) to Recently Deleted. You can restore them there."
             return kept + " " + action
         }
         if permanently {
@@ -154,8 +155,10 @@ private struct LockedSelectionReview: View {
             .navigationTitle(request.eligible.isEmpty ? "Photo Locked" : "Review Selection")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(request.eligible.isEmpty ? "Done" : "Cancel", action: cancel)
+                if request.eligible.isEmpty || !valid {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done", action: cancel)
+                    }
                 }
             }
         }
@@ -189,14 +192,31 @@ private struct LockedSelectionReview: View {
         }
         .safeAreaInset(edge: .bottom) {
             if let action = request.confirmAction {
-                Button(role: .destructive, action: confirm) {
-                    Text(action).font(.headline).multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity, minHeight: 44)
+                let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) :
+                    AnyLayout(HStackLayout(spacing: 12))
+                layout {
+                    Button(action: confirm) {
+                        Text("\(request.permanently ? "Delete" : "Move") \(request.eligible.count.formatted())")
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .background(Color.primary.opacity(0.09), in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .foregroundStyle(.primary)
+                    .accessibilityLabel(action)
+                    .accessibilityIdentifier("library.delete.eligible")
+                    .disabled(vault.busy || !valid)
+                    Button(action: cancel) {
+                        Text("Cancel").fontWeight(.semibold)
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .background(.blue, in: Capsule())
+                            .contentShape(Capsule())
+                    }
+                    .foregroundStyle(.white)
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("library.delete.cancel")
                 }
-                .accessibilityIdentifier("library.delete.eligible")
-                .buttonStyle(.borderedProminent).tint(.red)
-                .buttonBorderShape(.capsule)
-                .disabled(vault.busy || !valid)
+                .buttonStyle(.plain)
+                .font(.body)
                 .padding(.horizontal, 20).padding(.bottom, 12)
             }
         }
