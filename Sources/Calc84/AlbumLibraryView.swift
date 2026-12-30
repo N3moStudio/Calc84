@@ -1,6 +1,5 @@
 #if os(iOS)
 import SwiftUI
-import ImageIO
 import UniformTypeIdentifiers
 import CalcCore
 
@@ -647,11 +646,13 @@ struct LibraryThumbnail: View {
         let engine: ObjectIdentifier
         let generation: UUID
         let accessID: UUID?
+        let size: MediaPreviewDecoder.Size
     }
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.calc84Theme) private var theme
     let item: VaultItem
     let engine: VaultEngine
+    var size: MediaPreviewDecoder.Size = .album
     @State private var image: UIImage?
     @State private var loaded: ThumbnailRequest?
     @State private var request = UUID()
@@ -663,7 +664,7 @@ struct LibraryThumbnail: View {
     }
     private var currentRequest: ThumbnailRequest {
         ThumbnailRequest(id: item.id, hidden: concealed, engine: ObjectIdentifier(engine),
-                         generation: vault.generation, accessID: item.isPreviewHidden ? vault.previewAccess?.id : nil)
+                         generation: vault.generation, accessID: item.isPreviewHidden ? vault.previewAccess?.id : nil, size: size)
     }
     var body: some View {
         let key = currentRequest
@@ -680,10 +681,7 @@ struct LibraryThumbnail: View {
             guard !concealed else { return }
             guard item.thumbnailID != nil || (item.byteCount <= 8 * 1024 * 1024 && UTType(item.contentType)?.conforms(to: .image) == true),
                   let data = try? await engine.contents(id: item.thumbnailID ?? item.id), !Task.isCancelled else { return }
-            let decoded = await Task.detached(priority: .utility) { () -> UIImage? in
-                guard let source = CGImageSourceCreateWithData(data as CFData, nil), let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 300, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary) else { return nil }
-                return UIImage(cgImage: bitmap)
-            }.value
+            let decoded = await MediaPreviewDecoder.decode(.data(data), size: size)
             guard !Task.isCancelled, request == ticket, vault.generation == generation,
                   !concealed, key == currentRequest else { return }
             loaded = key; image = decoded

@@ -129,4 +129,6 @@ Center the capture date and time between Back and Snap Options in a compact glas
 
 Use native interactive zoom to a permitted, visible source on iOS 18 and later. In a private visit move the live page with the finger and allow dragging back to cancel. Never send a one-time image to a thumbnail or transition. Honor Reduce Motion. Swipe up or tap Info for a half-height sheet. Lead with tags for an eligible snap. Expand for tag editing, the import date, backup status and protection switches. Preserve per-provider choices and direct access to lock from Snap Options.
 
+Bind each grid cell when it returns to the screen, even if UIKit kept the cell offscreen. Prepare its image in the background. Size the filmstrip for a 44-point tile, keep thumbnail decoding separate from full-size viewing and check permission again before displaying the result. Keep the existing grid in place when a preview grant changes.
+
 Show Temporarily is shared by Settings and the Hidden utility. Distinguish showing thumbnails from skipping prompts. Give both an end time and End Now. An earlier interruption or lock ends access. Never add newly hidden or imported items to an existing grant.

@@ -7,6 +7,40 @@ import ImageIO
 import UniformTypeIdentifiers
 import CalcCore
 
+/// Resolve orientation, limit pixel count and finish decoding before exposing
+/// a UIImage to a view. The caller still rechecks session and item ownership.
+enum MediaPreviewDecoder {
+    enum Source: Sendable { case data(Data), file(URL) }
+    enum Size: Int, Sendable {
+        case filmstrip = 132   // 44 points at 3x
+        case album = 300
+        case grid = 420
+        case full = 2_048
+    }
+
+    static func decode(_ input: Source, size: Size, priority: TaskPriority = .utility) async -> UIImage? {
+        guard !Task.isCancelled else { return nil }
+        let worker = Task.detached(priority: priority) { () -> UIImage? in
+            guard !Task.isCancelled else { return nil }
+            let options = [kCGImageSourceShouldCache: false] as CFDictionary
+            let source: CGImageSource?
+            switch input {
+            case .data(let data): source = CGImageSourceCreateWithData(data as CFData, options)
+            case .file(let url): source = CGImageSourceCreateWithURL(url as CFURL, options)
+            }
+            guard let source, !Task.isCancelled,
+                  let pixels = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceThumbnailMaxPixelSize: size.rawValue,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceShouldCacheImmediately: true
+                  ] as CFDictionary), !Task.isCancelled else { return nil }
+            return UIImage(cgImage: pixels)
+        }
+        return await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+    }
+}
+
 struct RevealVisit: Equatable {
     let itemID: UUID
     let generation: UUID
@@ -195,7 +229,7 @@ final class MediaPreviewAsset: ObservableObject {
                 if image == nil, let id = item.thumbnailID {
                     if let data = try? await vault.engine.contents(id: id) {
                         try valid(vault, generation, request)
-                        let thumbnail = await Task.detached(priority: .userInitiated) { UIImage(data: data)?.preparingForDisplay() }.value
+                        let thumbnail = await MediaPreviewDecoder.decode(.data(data), size: .grid, priority: .userInitiated)
                         try valid(vault, generation, request); thumbnailImage = thumbnail; image = thumbnail
                     }
                     try valid(vault, generation, request)
@@ -211,15 +245,7 @@ final class MediaPreviewAsset: ObservableObject {
                 }
                 try valid(vault, generation, request)
                 if !retained, UTType(item.contentType)?.conforms(to: .image) == true {
-                    let decoded = await Task.detached(priority: .userInitiated) {
-                        guard let source = CGImageSourceCreateWithURL(source as CFURL, nil),
-                              let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                                kCGImageSourceThumbnailMaxPixelSize: 2048,
-                                kCGImageSourceCreateThumbnailWithTransform: true,
-                                kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else { return UIImage?.none }
-                        return UIImage(cgImage: bitmap)
-                    }.value
+                    let decoded = await MediaPreviewDecoder.decode(.file(source), size: .full, priority: .userInitiated)
                     try valid(vault, generation, request); image = decoded ?? image
                 }
                 url = source; retained = true

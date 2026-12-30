@@ -448,7 +448,7 @@ private struct MediaFilmstrip: View {
         } label: {
             ZStack {
                 if vault.permitsThumbnail(item.id, generation: generation) {
-                    LibraryThumbnail(item: item, engine: vault.engine)
+                    LibraryThumbnail(item: item, engine: vault.engine, size: .filmstrip)
                     if item.isVideoPreview {
                         Image(systemName: "play.fill")
                             .font(.system(size: 10)).foregroundStyle(.white)

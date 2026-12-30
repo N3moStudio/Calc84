@@ -2,7 +2,6 @@
 import SwiftUI
 import Combine
 import UIKit
-import ImageIO
 import UniformTypeIdentifiers
 import CalcCore
 
@@ -1025,14 +1024,7 @@ final class MemoryCell: UICollectionViewCell {
                 if !Task.isCancelled, self?.revision == token, allowed(), self?.itemID == item.id { self?.showPreviewUnavailable() }
                 return
             }
-            let worker = Task.detached(priority: .utility) { () -> UIImage? in
-                guard !Task.isCancelled, let source = CGImageSourceCreateWithData(data as CFData, nil), let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 420,
-                    kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary) else { return nil }
-                guard !Task.isCancelled else { return nil }
-                return UIImage(cgImage: bitmap)
-            }
-            let image = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            let image = await MediaPreviewDecoder.decode(.data(data), size: .grid)
             guard !Task.isCancelled, let self, self.revision == token, allowed(), self.itemID == item.id else { return }
             guard let image else { self.showPreviewUnavailable(); return }
             if !item.isPreviewHidden {

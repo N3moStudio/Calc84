@@ -188,7 +188,7 @@ extension LibraryGalleryTests {
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height
         ])
         let adapter = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelBufferPixelFormatType_32BGRA,
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
             kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height
         ])
         guard writer.canAdd(input) else { throw CocoaError(.fileWriteUnknown) }
@@ -196,7 +196,7 @@ extension LibraryGalleryTests {
         guard writer.startWriting() else { throw writer.error ?? CocoaError(.fileWriteUnknown) }
         defer { if writer.status == .writing { writer.cancelWriting() } }
         writer.startSession(atSourceTime: .zero)
-        let pool = try XCTUnwrap(adapter.pixelBufferPool)
+        let pool: CVPixelBufferPool = try XCTUnwrap(adapter.pixelBufferPool)
         let deadline = ContinuousClock.now.advanced(by: .seconds(10))
         for frame in 0..<24 {
             while !input.isReadyForMoreMediaData, writer.status == .writing, ContinuousClock.now < deadline {

@@ -818,6 +818,31 @@ final class MemoryGridTests: XCTestCase {
         XCTAssertFalse(vault.permitsHiddenVisit(id, generation: ticket))
     }
 
+    func testPreviewDecoderBoundsGridAndFilmstripAndHonorsCancellation() async throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let size = CGSize(width: 1024, height: 512)
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor.orange.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        let data = try XCTUnwrap(image.jpegData(compressionQuality: 0.85))
+        for target: MediaPreviewDecoder.Size in [.filmstrip, .grid, .album] {
+            let result = await MediaPreviewDecoder.decode(.data(data), size: target)
+            let pixels = try XCTUnwrap(result?.cgImage)
+            XCTAssertEqual(pixels.width, target.rawValue)
+            XCTAssertEqual(pixels.height, target.rawValue / 2)
+        }
+        let unreadable = await MediaPreviewDecoder.decode(.data(Data()), size: .album)
+        XCTAssertNil(unreadable)
+        let pending = Task { @MainActor in
+            await MediaPreviewDecoder.decode(.data(data), size: .grid)
+        }
+        pending.cancel()
+        let result = await pending.value
+        XCTAssertNil(result)
+    }
+
     func testViewerLookupRefreshesForReorderingConcealmentAndRemovedPages() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
