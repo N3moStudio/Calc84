@@ -70,7 +70,7 @@ struct VaultSettingsView: View {
         let backups = query.matchesBackups
         let cloud = query.matchesCloudCopies
         let privacy = query.matchesPrivacy
-        let hidePreview = query.matches("Hide Preview Hidden thumbnails")
+        let hidePreview = query.matches("Hide Preview Hidden thumbnails show temporarily timer skip prompts session")
         let photoLock = query.matches("Photo Lock Locked deletion protection protected")
         let cloudLock = query.matchesCloudLock
         let protection = privacy || hidePreview || photoLock || cloudLock

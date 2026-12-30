@@ -125,10 +125,12 @@ final class Calc84UITests: XCTestCase {
         let protected = app.descendants(matching: .any).matching(
             NSPredicate(format: "label BEGINSWITH 'Photo, ' AND label CONTAINS[c] 'protected from deletion'")).firstMatch
         XCTAssertTrue(protected.waitForExistence(timeout: 10))
-        XCTAssertTrue((protected.value as? String)?.contains("Never upload to MEGA or Koofr") == true)
+        XCTAssertTrue(protected.label.contains("Photo Lock"))
+        XCTAssertTrue(protected.label.contains("new cloud uploads"))
+        XCTAssertFalse((protected.value as? String)?.contains("Cloud Lock") == true)
         protected.press(forDuration: 0.85)
-        XCTAssertTrue(trash.waitForExistence(timeout: 8))
-        XCTAssertFalse(trash.isEnabled)
+        XCTAssertTrue(app.buttons["library.selection.reviewLocked"].waitForExistence(timeout: 8))
+        XCTAssertFalse(trash.exists)
         XCTAssertFalse(app.buttons["library.selection.more"].exists)
         XCTAssertTrue(app.staticTexts["1 Snap Selected"].exists)
         capture("review-protected")
@@ -831,7 +833,26 @@ final class Calc84UITests: XCTestCase {
         try importSeededPhoto()
         tap("Keep Originals")
         let photo = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Photo, '")).firstMatch
-        XCTAssertTrue(photo.waitForExistence(timeout: 10))
+        let covered = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Hidden photo'")).firstMatch
+        func waitForThumbnail() {
+            waitForStableControl(photo)
+            XCTAssertTrue(observeUI { !(photo.value as? String ?? "").contains("Loading preview") })
+            XCTAssertFalse((photo.value as? String ?? "").contains("Preview unavailable"))
+            XCTAssertFalse(covered.exists)
+        }
+        func sampleCenter(_ tile: XCUIElement) throws -> [UInt8] {
+            let frame = tile.frame
+            return try calculatorPixels(at: CGPoint(x: frame.midX, y: frame.midY))
+        }
+        func checkCover(line: UInt = #line) throws {
+            waitForStableControl(covered, line: line)
+            XCTAssertFalse(photo.exists, line: line)
+            // A blank tile can still be tappable and labelled correctly.
+            let pixels = try sampleCenter(covered)
+            XCTAssertGreaterThan(Int(pixels.max() ?? 0) - Int(pixels.min() ?? 0), 40, "Blank cover", line: line)
+        }
+        waitForThumbnail()
+        let original = try sampleCenter(photo)
         photo.tap()
         tap("Snap Options"); tap("Details")
         let hide = app.switches["media.hidePreview"].firstMatch
@@ -849,17 +870,21 @@ final class Calc84UITests: XCTestCase {
         let toggle = hide.switches.firstMatch.exists ? hide.switches.firstMatch : hide
         XCTAssertTrue(toggle.isEnabled && toggle.isHittable)
         toggle.tap()
-        let covered = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Hidden photo'")).firstMatch
+        let options = app.buttons["Snap Options"].firstMatch
+        let question = app.staticTexts["View hidden photo?"]
         func resumeAfterLock() {
             waitForInteractive(app.buttons["Equals"])
             let display = app.descendants(matching: .any).matching(identifier: "Calculator display").firstMatch
             XCTAssertEqual(display.value as? String, "0")
-            XCTAssertFalse(app.buttons["Snap Options"].exists)
+            XCTAssertFalse(options.exists)
+            XCTAssertFalse(question.exists)
+            XCTAssertFalse(photo.exists)
             XCTAssertFalse(covered.exists)
             enter("963852"); holdEquals()
             waitForInteractive(covered)
+            XCTAssertFalse(photo.exists)
         }
-        waitForInteractive(covered)
+        try checkCover()
         capture("review-concealed")
         XCTAssertFalse(app.buttons["library.hidden"].exists)
         let add = app.buttons["Add to Library"].firstMatch
@@ -878,8 +903,7 @@ final class Calc84UITests: XCTestCase {
         let segment = app.segmentedControls.buttons["Hidden"].firstMatch
         waitForInteractive(segment)
         XCTAssertTrue(segment.isSelected)
-        waitForInteractive(covered)
-        XCTAssertFalse(photo.exists)
+        try checkCover()
         XCTAssertFalse(app.buttons["preview.apply"].firstMatch.isEnabled)
         let hiddenSort = app.buttons["hidden.sortMenu"].firstMatch
         waitForInteractive(hiddenSort)
@@ -935,18 +959,27 @@ final class Calc84UITests: XCTestCase {
         back()
         closeLibrarySettings()
         waitForInteractive(covered)
-        let question = app.staticTexts["View hidden photo?"]
-        let checkbox = app.buttons["Don’t ask again for this session"]
+        let checkbox = app.buttons["Show all previews this session"]
+        let close = app.buttons["media.viewer.close"].firstMatch
+        let yes = app.buttons["Yes"].firstMatch
+        let no = app.buttons["No"].firstMatch
         func ask() {
             waitForInteractive(covered)
+            XCTAssertFalse(photo.exists)
             covered.tap()
             XCTAssertTrue(question.waitForExistence(timeout: 8))
             XCTAssertEqual(checkbox.value as? String, "Unchecked")
-            XCTAssertFalse(app.buttons["Snap Options"].exists && app.buttons["Snap Options"].isHittable)
+            XCTAssertFalse(options.exists && options.isHittable)
+        }
+        func grantSession() {
+            ask()
+            checkbox.tap()
+            XCTAssertEqual(checkbox.value as? String, "Checked")
+            yes.tap()
+            waitForStableControl(options)
+            XCTAssertFalse(question.exists)
         }
         ask()
-        let yes = app.buttons["Yes"].firstMatch
-        let no = app.buttons["No"].firstMatch
         for control in [checkbox, yes, no] {
             waitForInteractive(control)
             XCTAssertGreaterThanOrEqual(control.frame.height, 43.9)
@@ -955,45 +988,136 @@ final class Calc84UITests: XCTestCase {
         XCTAssertLessThan(yes.frame.maxX, no.frame.minX)
         XCTAssertLessThan(checkbox.frame.maxY, yes.frame.minY)
         capture("review-consent")
-        checkbox.tap(); tap("No")
+        checkbox.tap(); no.tap()
         XCTAssertTrue(question.waitForNonExistence(timeout: 8))
-        ask(); tap("Yes")
-        waitForInteractive(app.buttons["Snap Options"])
+        ask(); yes.tap()
+        waitForStableControl(options)
+        XCTAssertFalse(question.exists)
         let center = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.press(forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: 0, dy: 22)),
+                     withVelocity: .slow, thenHoldForDuration: 0.35)
+        waitForStableControl(options)
+        XCTAssertFalse(question.exists)
         center.press(forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: 0, dy: 130)),
                      withVelocity: .slow, thenHoldForDuration: 0.2)
-        XCTAssertTrue(app.buttons["Snap Options"].waitForNonExistence(timeout: 8))
-        waitForInteractive(covered)
-        ask(); checkbox.tap(); tap("Yes")
-        tap("Close")
-        waitForInteractive(covered)
-        covered.tap()
-        waitForInteractive(app.buttons["Snap Options"])
+        XCTAssertTrue(options.waitForNonExistence(timeout: 8))
+        try checkCover()
+
+        grantSession()
+        close.tap()
+        waitForThumbnail()
+        let revealed = try sampleCenter(photo)
+        let changed = zip(original, revealed).filter { abs(Int($0.0) - Int($0.1)) > 64 }
+        XCTAssertLessThan(changed.count, original.count / 8, "The original thumbnail did not return")
+        try captureCalculator("preview-session")
+        photo.tap()
+        waitForStableControl(options)
         XCTAssertFalse(question.exists)
+        options.tap()
         tap("Lock & Return to Calculator")
         resumeAfterLock()
         ask(); checkbox.tap()
-        XCUIDevice.shared.press(.home)
-        app.activate()
+        goHomeAndReturn()
         resumeAfterLock()
-        ask(); checkbox.tap(); tap("Yes")
-        waitForInteractive(app.buttons["Snap Options"])
-        XCUIDevice.shared.press(.home)
-        app.activate()
+        grantSession()
+        goHomeAndReturn()
         resumeAfterLock()
-        ask(); tap("No")
-        waitForInteractive(covered)
+        grantSession()
+        close.tap()
+        waitForThumbnail()
         app.terminate()
         app.launch()
         resumeAfterLock()
         XCTAssertEqual(app.buttons["library.filterMenu"].firstMatch.value as? String, "All, Date Captured, newest first")
-        libraryTabBar.buttons["Collections"].tap()
-        waitForInteractive(hiddenShortcut)
-        hiddenShortcut.tap()
-        waitForInteractive(hiddenSort)
-        XCTAssertEqual(hiddenSort.value as? String, "Date Imported, newest first")
+
+        func openHidden() {
+            libraryTabBar.buttons["Collections"].tap()
+            waitForInteractive(hiddenShortcut)
+            hiddenShortcut.tap()
+            waitForInteractive(hiddenSort)
+            XCTAssertEqual(hiddenSort.value as? String, "Date Imported, newest first")
+        }
+        func returnToLibrary() {
+            hiddenManager.buttons["Done"].tap()
+            XCTAssertTrue(hiddenManager.waitForNonExistence(timeout: 8))
+            let library = libraryTabBar.buttons["Library"]
+            waitForInteractive(library)
+            library.tap()
+            waitForInteractive(app.buttons["library.filterMenu"].firstMatch)
+        }
+        openHidden()
         waitForInteractive(covered)
         XCTAssertFalse(photo.exists)
+        try startTemporaryPreview(skipPromptsOnly: false)
+        waitForThumbnail()
+        let end = app.buttons["preview.end"].firstMatch
+        XCTAssertEqual(end.label, "End Now")
+        end.tap()
+        try checkCover()
+
+        try startTemporaryPreview(skipPromptsOnly: true)
+        returnToLibrary()
+        try checkCover()
+        covered.tap()
+        waitForStableControl(options)
+        XCTAssertFalse(question.exists)
+        close.tap()
+        waitForInteractive(covered)
+        XCTAssertFalse(photo.exists)
+        openHidden()
+        waitForStableControl(end)
+        end.tap()
+        waitForInteractive(app.buttons["preview.temporary"].firstMatch)
+        returnToLibrary()
+        ask(); no.tap()
+        waitForInteractive(covered)
+    }
+
+    private func startTemporaryPreview(skipPromptsOnly: Bool) throws {
+        let temporary = app.buttons["preview.temporary"].firstMatch
+        waitForStableControl(temporary)
+        XCTAssertEqual(temporary.label, "Show Temporarily")
+        temporary.tap()
+        let show = app.buttons["preview.show"].firstMatch
+        let skip = app.buttons["preview.skip"].firstMatch
+        let confirm = app.buttons["preview.confirm"].firstMatch
+        waitForStableControl(show)
+        if skipPromptsOnly {
+            skip.tap()
+            XCTAssertTrue(skip.isSelected)
+            XCTAssertFalse(show.isSelected)
+        } else {
+            XCTAssertTrue(show.isSelected)
+            XCTAssertFalse(skip.isSelected)
+            XCTAssertEqual(show.label, "Show previews")
+            XCTAssertEqual(skip.label, "Skip prompts only")
+            for (id, label) in [("five", "5 minutes"), ("fifteen", "15 minutes"),
+                                ("hour", "1 hour"), ("session", "This session"), ("until", "Until…")] {
+                let row = app.buttons["preview." + id].firstMatch
+                XCTAssertTrue(row.exists && row.isEnabled)
+                XCTAssertEqual(row.label, label)
+                XCTAssertEqual(row.isSelected, id == "fifteen")
+            }
+            try captureCalculator("preview-duration")
+            let untilDate = app.descendants(matching: .any).matching(identifier: "preview.untilDate").firstMatch
+            XCTAssertFalse(untilDate.exists)
+            for id in ["hour", "session", "until", "five"] {
+                let row = app.buttons["preview." + id].firstMatch
+                waitForStableControl(row)
+                row.tap()
+                XCTAssertTrue(row.isSelected)
+                if id == "until" { XCTAssertTrue(untilDate.waitForExistence(timeout: 5)) }
+            }
+            XCTAssertTrue(untilDate.waitForNonExistence(timeout: 5))
+        }
+        waitForStableControl(confirm)
+        XCTAssertEqual(confirm.label, skipPromptsOnly ? "Skip Prompts" : "Show Previews")
+        confirm.tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 8))
+        waitForStableControl(app.buttons["preview.end"].firstMatch)
+        XCTAssertTrue(app.staticTexts[skipPromptsOnly ? "Prompts paused" : "Previews visible"].exists)
+        let timeLimit = NSPredicate(format: "label BEGINSWITH 'Until ' AND label ENDSWITH 'or session end'")
+        XCTAssertTrue(app.staticTexts.matching(timeLimit).firstMatch.exists)
     }
 
     func testOriginalDeletionDenial() throws {

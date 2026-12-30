@@ -1028,16 +1028,22 @@ private struct LibraryPane: View {
                 .accessibilityHint("Add or remove albums and tags for the selected snaps.")
                 .accessibilityIdentifier("library.selection.album")
             }
-            Button(role: .destructive) {
-                deletion = LibraryDeletion(items: selectedItems, generation: vault.generation, permanently: filter == "Recently Deleted")
-            } label: {
-                selectionActionLabel("Delete", symbol: "trash")
+            if !canDelete, !selection.isEmpty {
+                Button {
+                    deletion = LibraryDeletion(items: selectedItems, generation: vault.generation,
+                                               permanently: filter == "Recently Deleted")
+                } label: { selectionActionLabel("Review Locked", symbol: "lock.fill") }
+                .accessibilityIdentifier("library.selection.reviewLocked")
+                .accessibilityHint("Photo Lock prevents deletion. Review the selected items.")
+            } else {
+                Button(role: .destructive) {
+                    deletion = LibraryDeletion(items: selectedItems, generation: vault.generation,
+                                               permanently: filter == "Recently Deleted")
+                } label: { selectionActionLabel("Delete", symbol: "trash") }
+                .accessibilityLabel("Delete")
+                .accessibilityHint("Photo Locked items stay in your library.")
+                .accessibilityIdentifier("library.selection.delete")
             }
-            .disabled(!canDelete)
-            .opacity(canDelete ? 1 : 0.4)
-            .accessibilityLabel("Delete")
-            .accessibilityHint("Locked items stay in your library.")
-            .accessibilityIdentifier("library.selection.delete")
         }.padding(6).disabled(vault.busy || selection.isEmpty)
     }
     private func selectionActionLabel(_ title: String, symbol: String) -> some View {

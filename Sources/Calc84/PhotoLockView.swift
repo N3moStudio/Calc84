@@ -71,6 +71,7 @@ struct PhotoLockView: View {
     @State private var locked = false
     @State private var selection: Set<UUID> = []
     @State private var removal: ProtectionRequest?
+    @State private var temporarySession: UUID?
 
     init(hiding: Bool = false, initiallyHidden: Bool = false) {
         mode = hiding ? .preview : .photo
@@ -171,6 +172,21 @@ struct PhotoLockView: View {
             .padding(.horizontal)
             .onChange(of: locked) { _, _ in selection.removeAll(); removal = nil }
 
+            if mode == .preview {
+                if let access = vault.previewAccess, vault.revealForSession {
+                    TemporaryPreviewStatus(access: access, end: vault.endPreviewAccess)
+                } else {
+                    Button("Show Temporarily", systemImage: "eye") {
+                        temporarySession = vault.generation
+                    }
+                    .accessibilityIdentifier("preview.temporary")
+                    .disabled(vault.busy || !vault.items.contains { $0.visible && $0.isPreviewHidden && $0.deletedAt == nil })
+                    .frame(minHeight: 44)
+                    .frame(maxWidth: .infinity)
+                    .background(Calc84Palette.color(.surface, theme: theme), in: Capsule())
+                    .padding(.horizontal)
+                }
+            }
             Text(instructions(empty: items.isEmpty))
                 .font(.footnote).foregroundStyle(Calc84Palette.color(.muted, theme: theme))
                 .fixedSize(horizontal: false, vertical: true)
@@ -209,7 +225,10 @@ struct PhotoLockView: View {
         ), presenting: removal, action: { _ in action.label }, message: { _ in warning.message }) { request in
             apply(request, enabled: false)
         }
-        .onChange(of: vault.generation) { _, _ in selection.removeAll(); removal = nil }
+        .sheet(isPresented: Binding(get: { temporarySession != nil }, set: { if !$0 { temporarySession = nil } })) {
+            if let session = temporarySession { TemporaryPreviewSheet(session: session) }
+        }
+        .onChange(of: vault.generation) { _, _ in selection.removeAll(); removal = nil; temporarySession = nil }
     }
 
     private func apply(_ request: ProtectionRequest, enabled: Bool) {

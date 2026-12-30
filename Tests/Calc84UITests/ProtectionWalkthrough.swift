@@ -134,12 +134,12 @@ extension Calc84UITests {
     func testBulkProtectionWalkthrough() throws {
         try selectTwoSeededPhotos()
         let entries = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Photo, '"))
-        let protected = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Hidden photo'"))
+        let covered = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Hidden photo'"))
         let protect = app.buttons["library.protect"].firstMatch
         let sheet = app.navigationBars["Protect"]
         let done = sheet.buttons["Done"]
         func edit() {
-            XCTAssertTrue(protect.isHittable)
+            waitForStableControl(protect)
             protect.tap()
             XCTAssertTrue(sheet.waitForExistence(timeout: 6))
         }
@@ -162,9 +162,29 @@ extension Calc84UITests {
             try checkSwitchThumb(protectionControl(kind, true))
         }
         finish()
-        XCTAssertTrue(protected.element(boundBy: 1).waitForExistence(timeout: 6))
+        XCTAssertTrue(covered.element(boundBy: 1).waitForExistence(timeout: 6))
         XCTAssertFalse(entries.firstMatch.exists)
-        XCTAssertFalse(app.buttons["library.selection.delete"].isEnabled)
+        let trash = app.buttons["library.selection.delete"].firstMatch
+        let reviewLocked = app.buttons["library.selection.reviewLocked"].firstMatch
+        let lockedList = app.navigationBars["Photo Locked"]
+        let lockedRows = app.descendants(matching: .any).matching(identifier: "library.delete.lockedItem")
+        let move = app.buttons["library.delete.eligible"].firstMatch
+        waitForStableControl(reviewLocked)
+        XCTAssertFalse(trash.exists)
+        reviewLocked.tap()
+        let closeLocked = lockedList.buttons["Done"].firstMatch
+        waitForStableControl(closeLocked)
+        XCTAssertTrue(observeUI { lockedRows.count == 2 })
+        for row in lockedRows.allElementsBoundByIndex {
+            XCTAssertEqual(row.label, "Hidden photo")
+        }
+        XCTAssertFalse(move.exists)
+        XCTAssertFalse(trash.exists)
+        try captureCalculator("walk-delete-locked")
+        closeLocked.tap()
+        XCTAssertTrue(lockedList.waitForNonExistence(timeout: 8))
+        waitForInteractive(reviewLocked)
+        XCTAssertTrue(app.staticTexts["2 Snaps Selected"].exists)
         edit()
         for (kind, title, label) in [("preview", "Show Selected Previews?", "Show"),
                                       ("photo", "Unlock Selected Items?", "Unlock"),
@@ -182,8 +202,8 @@ extension Calc84UITests {
         }
         finish()
         XCTAssertTrue(entries.element(boundBy: 1).waitForExistence(timeout: 6))
-        XCTAssertFalse(protected.firstMatch.exists)
-        XCTAssertTrue(app.buttons["library.selection.delete"].isEnabled)
+        XCTAssertFalse(covered.firstMatch.exists)
+        waitForInteractive(trash)
         XCTAssertTrue(app.buttons["library.selection.album"].isHittable)
 
         // Reopen after removing all three protections. The first tap must
@@ -193,9 +213,79 @@ extension Calc84UITests {
         _ = protectionControl("photo", false)
         _ = protectionControl("cloud", false)
         finish()
-        XCTAssertTrue(protected.element(boundBy: 1).waitForExistence(timeout: 6))
+        XCTAssertTrue(covered.element(boundBy: 1).waitForExistence(timeout: 6))
         XCTAssertFalse(entries.firstMatch.exists)
         tap("Cancel")
         assertLibraryTabSelected("Library")
+
+        // The two imports can share a filename. Keep the locked photo visible
+        // and the eligible one covered so we can identify both after the move.
+        waitForStableControl(covered.firstMatch)
+        covered.firstMatch.press(forDuration: 0.85)
+        XCTAssertTrue(app.staticTexts["1 Snap Selected"].waitForExistence(timeout: 6))
+        edit()
+        protectionControl("photo", false).tap()
+        _ = protectionControl("photo", true)
+        protectionControl("preview", true).tap()
+        let show = app.alerts["Show Selected Previews?"]
+        waitForInteractive(show.buttons["Show"])
+        show.buttons["Show"].tap()
+        XCTAssertTrue(show.waitForNonExistence(timeout: 6))
+        _ = protectionControl("preview", false)
+        finish()
+        let kept = entries.firstMatch
+        waitForInteractive(reviewLocked)
+        waitForStableControl(kept)
+        XCTAssertTrue(kept.isSelected && kept.label.contains("Protected from deletion"))
+        let keptLabel = kept.label
+        waitForInteractive(covered.firstMatch)
+        XCTAssertFalse(covered.firstMatch.isSelected)
+        covered.firstMatch.tap()
+        let review = app.navigationBars["Review Selection"]
+        let inspect = app.descendants(matching: .any).matching(identifier: "library.delete.reviewLocked").firstMatch
+        func reviewMixed() {
+            waitForStableControl(trash)
+            XCTAssertFalse(reviewLocked.exists)
+            XCTAssertTrue(app.staticTexts["2 Snaps Selected"].exists)
+            XCTAssertTrue(kept.isSelected && covered.firstMatch.isSelected)
+            XCTAssertEqual(kept.label, keptLabel)
+            trash.tap()
+            XCTAssertTrue(review.waitForExistence(timeout: 6))
+            XCTAssertTrue(app.staticTexts["Delete 1 of 2?"].waitForExistence(timeout: 6))
+            waitForStableControl(inspect)
+            waitForInteractive(move)
+            XCTAssertEqual(move.label, "Move 1 to Recently Deleted")
+        }
+        reviewMixed()
+        try captureCalculator("walk-delete-mixed")
+        inspect.tap()
+        let backToReview = lockedList.buttons.firstMatch
+        waitForStableControl(backToReview)
+        XCTAssertTrue(observeUI { lockedRows.count == 1 })
+        let name = lockedRows.firstMatch.label
+        XCTAssertFalse(name.isEmpty)
+        XCTAssertTrue(keptLabel.hasPrefix("Photo, " + name + ", "))
+        XCTAssertFalse(move.exists && move.isHittable)
+        backToReview.tap()
+        let cancel = review.buttons["Cancel"].firstMatch
+        waitForStableControl(cancel)
+        cancel.tap()
+        XCTAssertTrue(review.waitForNonExistence(timeout: 8))
+        reviewMixed()
+        move.tap()
+        XCTAssertTrue(review.waitForNonExistence(timeout: 8))
+        waitForInteractive(app.buttons["1 Snap"].firstMatch)
+        assertLibraryTabSelected("Library")
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertEqual(kept.label, keptLabel)
+        XCTAssertFalse(covered.firstMatch.exists)
+        app.tabBars.firstMatch.buttons["Collections"].tap()
+        let deleted = app.buttons.matching(NSPredicate(format: "label == 'Recently Deleted'")).firstMatch
+        waitForInteractive(deleted)
+        deleted.tap()
+        waitForInteractive(app.buttons["recentlyDeleted.sortMenu"].firstMatch)
+        waitForInteractive(covered.firstMatch)
+        XCTAssertEqual(covered.count, 1)
+        XCTAssertFalse(entries.firstMatch.exists)
     }
 }

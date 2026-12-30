@@ -638,6 +638,27 @@ public final class VaultRepository {
         guard let manifest else { throw VaultError.locked }
         return manifest.albumPreferences ?? [:]
     }
+    /// One editor save is a single index write, even when it removes and adds
+    /// names together. Never overwrite a more recent edit from a stale sheet.
+    @discardableResult
+    public func replaceTags(id: UUID, expected: [String], tags: [String]) throws -> Bool {
+        guard let key, let header, var next = manifest else { throw VaultError.locked }
+        guard let index = positions[id], next.items[index].visible else { throw VaultError.missing }
+        let item = next.items[index]
+        guard item.deletedAt == nil, !item.isPreviewHidden, (item.tags ?? []) == expected else {
+            throw VaultError.changed
+        }
+        let clean = tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard clean.allSatisfy({ !$0.isEmpty && $0.count <= 64 }) else { throw VaultError.limit }
+        let names = LibraryOrganization.names(clean, limit: 64)
+        guard names.count <= 32 else { throw VaultError.limit }
+        guard names != expected else { return false }
+        next.items[index].tags = names
+        try Task.checkCancellation()
+        try persist(next, key: key, header: header)
+        manifest = next
+        return true
+    }
     @discardableResult
     public func organize(ids: Set<UUID>, albums: [String], tags: [String], mode: OrganizationMode) throws -> Bool {
         guard let key, let header, var next = manifest else { throw VaultError.locked }

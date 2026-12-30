@@ -44,3 +44,7 @@ No change to app ID, icon, calculator state/entry handlers, device credentials, 
 ## Reversal
 
 Revert only this presentation pass relative to the tested 0.12.3 source: six modified Swift views, the two new settings presentation files, documentation/pointer and copied kit/notices. Do not revert the pre-existing backup retention or half-second unlock changes. No persisted-data rollback is necessary because this pass has no migration.
+
+## Viewer, privacy and deletion
+
+Use the same Hide Preview manager in Settings and Collections. Temporary access is an in-memory choice for the current unlock only. No new saved preferences or entitlement changes. The padlock and crossed-out cloud represent separate settings. Mixed deletion shows counts and keeps review read-only. The Details sheet opens at medium height with inline backup status, a separate import date and a route to edit tags on visible snaps. The place index runs offline and has attribution in About → Third-party notices.

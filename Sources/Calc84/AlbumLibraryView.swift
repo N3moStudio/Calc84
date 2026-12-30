@@ -646,6 +646,7 @@ struct LibraryThumbnail: View {
         let hidden: Bool
         let engine: ObjectIdentifier
         let generation: UUID
+        let accessID: UUID?
     }
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.calc84Theme) private var theme
@@ -655,11 +656,17 @@ struct LibraryThumbnail: View {
     @State private var loaded: ThumbnailRequest?
     @State private var request = UUID()
     private var concealed: Bool {
-        item.isPreviewHidden || !vault.unlocked ||
-            (engine === vault.engine && !vault.permitsOverview(item.id, generation: vault.generation))
+        guard vault.unlocked else { return true }
+        guard engine === vault.engine else { return item.isPreviewHidden }
+        guard item.isPreviewHidden else { return !vault.permitsOverview(item.id, generation: vault.generation) }
+        return !vault.permitsThumbnail(item.id, generation: vault.generation)
+    }
+    private var currentRequest: ThumbnailRequest {
+        ThumbnailRequest(id: item.id, hidden: concealed, engine: ObjectIdentifier(engine),
+                         generation: vault.generation, accessID: item.isPreviewHidden ? vault.previewAccess?.id : nil)
     }
     var body: some View {
-        let key = ThumbnailRequest(id: item.id, hidden: concealed, engine: ObjectIdentifier(engine), generation: vault.generation)
+        let key = currentRequest
         GeometryReader { geometry in
             ZStack {
                 Calc84Palette.color(.surface, theme: theme)
@@ -677,7 +684,8 @@ struct LibraryThumbnail: View {
                 guard let source = CGImageSourceCreateWithData(data as CFData, nil), let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 300, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary) else { return nil }
                 return UIImage(cgImage: bitmap)
             }.value
-            guard !Task.isCancelled, request == ticket, vault.generation == generation, !concealed else { return }
+            guard !Task.isCancelled, request == ticket, vault.generation == generation,
+                  !concealed, key == currentRequest else { return }
             loaded = key; image = decoded
         }.onDisappear { request = UUID(); loaded = nil; image = nil }.accessibilityHidden(true)
     }

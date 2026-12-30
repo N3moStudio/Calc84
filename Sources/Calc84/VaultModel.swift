@@ -53,11 +53,58 @@ final class VaultModel: ObservableObject {
     // when a nested sheet is covering the SwiftUI calculator.
     let privacyInterruption = PassthroughSubject<Bool, Never>()
     private var interrupted = false
-    private(set) var revealForSession = false
+    @Published private(set) var previewAccess: TemporaryPreviewAccess?
+    private var previewExpiry: Task<Void, Never>?
+
+    var revealForSession: Bool {
+        unlocked && !interrupted && previewAccess?.active(in: generation) == true
+    }
+
+    var overviewRevealIsActive: Bool {
+        previewAccess?.mode == .showPreviews && revealForSession
+    }
+
+    func permitsHiddenVisit(_ id: UUID, generation ticket: UUID) -> Bool {
+        generation == ticket && revealForSession && previewAccess?.includes(id) == true
+    }
 
     func rememberReveal(generation ticket: UUID) {
-        guard unlocked, generation == ticket, !interrupted else { return }
-        revealForSession = true
+        startPreviewAccess(.showPreviews, until: nil, generation: ticket)
+    }
+
+    @discardableResult
+    func startPreviewAccess(_ mode: TemporaryPreviewAccess.Mode, until: Date?, generation ticket: UUID) -> Bool {
+        guard unlocked, generation == ticket, !interrupted,
+              let access = TemporaryPreviewAccess(mode: mode, session: ticket,
+                  covered: Set(items.lazy.filter { $0.visible && $0.isPreviewHidden }.map(\.id)), until: until)
+        else { return false }
+        previewExpiry?.cancel()
+        previewExpiry = nil
+        previewAccess = access
+        if let deadline = access.deadline {
+            let id = access.id
+            previewExpiry = Task { [weak self] in
+                do { try await ContinuousClock().sleep(until: deadline, tolerance: .zero) }
+                catch { return }
+                guard self?.previewAccess?.id == id else { return }
+                self?.endPreviewAccess()
+            }
+        }
+        return true
+    }
+
+    func endPreviewAccess() {
+        previewExpiry?.cancel()
+        previewExpiry = nil
+        if previewAccess != nil { previewAccess = nil }
+    }
+
+    // Session approval only applies to local browsing. Indexing, wallpaper,
+    // backup reviews and external sharing retain their separate restrictions.
+    func permitsThumbnail(_ id: UUID, generation ticket: UUID) -> Bool {
+        guard unlocked, generation == ticket, !interrupted,
+              let item = items.first(where: { $0.id == id && $0.visible }) else { return false }
+        return !item.isPreviewHidden || (overviewRevealIsActive && previewAccess?.includes(id) == true)
     }
 
     func permitsOverview(_ id: UUID, generation ticket: UUID) -> Bool {
@@ -137,6 +184,10 @@ final class VaultModel: ObservableObject {
                                         notice.name == UIApplication.didEnterBackgroundNotification)
             }.store(in: &lifecycle)
         }
+        privacyNotifications.publisher(for: UIApplication.significantTimeChangeNotification).sink { [weak self] _ in
+            guard let self, let access = self.previewAccess, !access.active(in: self.generation) else { return }
+            self.endPreviewAccess()
+        }.store(in: &lifecycle)
         for name in [UIScene.didActivateNotification, UIApplication.didBecomeActiveNotification] {
             privacyNotifications.publisher(for: name).sink { [weak self] _ in
                 self?.interrupted = false
@@ -376,7 +427,7 @@ final class VaultModel: ObservableObject {
     }
     func lock(forBackground: Bool = false) {
         if !forBackground { interruptedDeletion = nil }
-        revealForSession = false
+        endPreviewAccess()
         let continuing = forBackground && manualRun?.runtime.canContinue == true && manualRun?.cancelled == false
         if !continuing {
             manualRun?.cancel()
@@ -461,6 +512,23 @@ final class VaultModel: ObservableObject {
             albumPreferences = preferences; albumDirectory = directory
             await textSearch.load(vault: self)
         } catch { if unlocked, ticket == generation { message = error.localizedDescription } }
+    }
+    func replaceTags(id: UUID, expected: [String], tags: [String]) async -> Bool {
+        let ticket = generation
+        guard !busy, permitsOverview(id, generation: ticket) else { return false }
+        let token = beginOperation()
+        defer { endOperation(token) }
+        do {
+            let result = try await engine.replaceTags(id: id, expected: expected, tags: tags)
+            guard result.changed else { return unlocked && generation == ticket }
+            guard recordCommittedChange(in: ticket) else { return false }
+            items = result.items
+            scheduleAutomaticBackup()
+            return true
+        } catch {
+            if unlocked, generation == ticket { message = error.localizedDescription }
+            return false
+        }
     }
     func organize(ids: Set<UUID>, albums: [String], tags: [String], mode: OrganizationMode) async -> Bool {
         guard unlocked, !busy else { return false }
@@ -1178,6 +1246,7 @@ final class VaultModel: ObservableObject {
         do {
             let result = try await engine.setPreviewHidden(ids: ids, enabled: enabled)
             guard recordCommittedChange(in: ticket) else { return false }
+            if enabled { endPreviewAccess() }
             items = result
             textSearch.prune(items: result)
             scheduleAutomaticBackup()

@@ -22,6 +22,55 @@ final class BackupOrganizationTests: XCTestCase {
         try repo.add(data: Data([number]), name: "\(number).jpg", contentType: "public.jpeg").id
     }
 
+    func testDetailsTagEditCommitsOncePersistsAndRestoresWithoutChangingTheOriginal() throws {
+        let key = VaultCode.generateRecovery()
+        let repo = try library(password: key)
+        let id = try photo(1, in: repo)
+        try repo.organize(ids: [id], albums: ["Trip"], tags: ["old", "Beach"], mode: .add)
+        try repo.setDeletionProtection(ids: [id], enabled: true)
+        let before = try XCTUnwrap(repo.items.first)
+        let expected = ["Beach", "beach", "coast"]
+        XCTAssertTrue(try repo.replaceTags(id: id, expected: ["old", "Beach"], tags: [" Beach ", "beach", "coast", "coast"]))
+        XCTAssertTrue(LibraryOrganization.matches(try XCTUnwrap(repo.items.first), query: "coast"))
+        XCTAssertFalse(try repo.replaceTags(id: id, expected: expected, tags: expected))
+        let url = directory.appendingPathComponent("review.calc84backup")
+        try repo.exportBackup(to: url)
+        repo.lock()
+        XCTAssertThrowsError(try repo.replaceTags(id: id, expected: expected, tags: []))
+        try repo.unlock(password: key)
+        let restored = VaultRepository(root: directory.appendingPathComponent("restored"))
+        try restored.restore(from: url, password: key)
+        for library in [repo, restored] {
+            let copy = try XCTUnwrap(library.items.first)
+            XCTAssertEqual(copy.tags, expected)
+            XCTAssertEqual(copy.albumNames, before.albumNames)
+            XCTAssertEqual(copy.added, before.added)
+            XCTAssertEqual(copy.captured, before.captured)
+            XCTAssertTrue(copy.isDeletionProtected)
+            XCTAssertEqual(try library.contents(of: copy.id), Data([1]))
+            XCTAssertTrue(try library.replaceTags(id: copy.id, expected: expected, tags: []))
+            XCTAssertEqual(library.items.first?.tags, [])
+        }
+    }
+
+    func testDetailsTagEditRejectsStaleHiddenDeletedAndOversizedInputsWithoutPartialChanges() throws {
+        let repo = try library()
+        let id = try photo(2, in: repo)
+        try repo.organize(ids: [id], albums: [], tags: ["original"], mode: .add)
+        let before = try XCTUnwrap(repo.items.first)
+        for invalid in [["   "], [String(repeating: "x", count: 65)], (0...32).map(String.init)] {
+            XCTAssertThrowsError(try repo.replaceTags(id: id, expected: ["original"], tags: invalid))
+            XCTAssertEqual(repo.items.first, before)
+        }
+        XCTAssertThrowsError(try repo.replaceTags(id: id, expected: [], tags: ["stale"]))
+        try repo.setPreviewHidden(ids: [id], enabled: true)
+        XCTAssertThrowsError(try repo.replaceTags(id: id, expected: ["original"], tags: ["hidden"]))
+        try repo.setPreviewHidden(ids: [id], enabled: false)
+        try repo.update(id: id, deleted: true)
+        XCTAssertThrowsError(try repo.replaceTags(id: id, expected: ["original"], tags: []))
+        XCTAssertEqual(repo.items.first?.tags, ["original"])
+    }
+
     private func source(_ repo: VaultRepository) throws -> ReviewSource {
         try ReviewSource(id: UUID(), root: repo.root, credential: repo.credential())
     }

@@ -141,13 +141,14 @@ final class MemoryGridTests: XCTestCase {
         XCTAssertEqual(update.items, [IndexPath(item: 1, section: 1)])
     }
 
+    private func photo(_ day: Double, hidden: Bool = false) throws -> VaultItem {
+        var values: [String: Any] = ["id": UUID().uuidString, "name": "Sample.jpg",
+                                     "contentType": "public.jpeg", "byteCount": 12, "added": day * 86_400]
+        if hidden { values["previewHidden"] = true }
+        return try JSONDecoder().decode(VaultItem.self, from: JSONSerialization.data(withJSONObject: values))
+    }
+
     func testOverviewDatesExcludeHiddenMonthsAndCountsWithoutReordering() throws {
-        func photo(_ day: Double, hidden: Bool = false) throws -> VaultItem {
-            var values: [String: Any] = ["id": UUID().uuidString, "name": "Sample.jpg",
-                                         "contentType": "public.jpeg", "byteCount": 12, "added": day * 86_400]
-            if hidden { values["previewHidden"] = true }
-            return try JSONDecoder().decode(VaultItem.self, from: JSONSerialization.data(withJSONObject: values))
-        }
         let hiddenYear = try photo(400, hidden: true)
         let hiddenMonth = try photo(100, hidden: true)
         let ordinary = try photo(50)
@@ -207,6 +208,103 @@ final class MemoryGridTests: XCTestCase {
             XCTAssertEqual(label.frame.minX, 16, accuracy: 1)
             XCTAssertEqual(label.frame.maxX, grid.bounds.width - 16, accuracy: 1)
         }
+    }
+
+    func testTwoRetainedRowsRestoreEveryHiddenCoverBeforeDisplayAndAfterScrolling() throws {
+        let records = try (0..<66).map { try photo(1 + Double($0) / 100, hidden: true) }
+        let groups = sections(records)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let vault = VaultModel(engine: VaultEngine(root: root))
+        vault.items = records; vault.unlocked = true
+        let model = MemoryGrid(sections: groups, engine: vault.engine, columns: 3, style: .photoLibrary,
+                               grouping: "Snaps", selection: [groups[0].items[4].id], selecting: true,
+                               busy: false, setSelection: { _ in }, identity: "hidden",
+                               open: { _ in }, action: { _, _ in }, viewerVault: vault)
+        let controller = MemoryGridController(model, typeSize: .large)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = controller
+        window.isHidden = false
+        defer { controller.tearDown(); window.isHidden = true; window.rootViewController = nil }
+        window.layoutIfNeeded()
+        controller.view.setNeedsLayout()
+        controller.view.layoutIfNeeded()
+        let grid = try XCTUnwrap(controller.view.subviews.compactMap { $0 as? UICollectionView }.first)
+        func checkCover(_ cell: MemoryCell, at path: IndexPath) throws {
+            let id = groups[path.section].items[path.item].id
+            XCTAssertEqual(cell.itemID, id)
+            XCTAssertEqual(cell.accessibilityLabel, "Hidden photo")
+            XCTAssertEqual(cell.accessibilityTraits.contains(.selected), model.selection.contains(id))
+            let cover = try XCTUnwrap(cell.transitionView as? HiddenCoverView)
+            XCTAssertFalse(cover.isHidden)
+            XCTAssertTrue(cover.isOpaque)
+            XCTAssertFalse(cover.bounds.isEmpty)
+            XCTAssertEqual(cover.frame, cell.contentView.bounds)
+            let glyph = try XCTUnwrap(cover.subviews.compactMap { $0 as? UIImageView }.first)
+            XCTAssertNotNil(glyph.image)
+            XCTAssertFalse(glyph.bounds.isEmpty)
+        }
+        // Reproduce UIKit retaining the middle two rows. No prepareForReuse,
+        // dequeue, second data-source call or run-loop turn between callbacks.
+        let paths = (3..<9).map { IndexPath(item: $0, section: 0) }
+        let cells = try paths.map { try XCTUnwrap(grid.cellForItem(at: $0) as? MemoryCell) }
+        for (path, cell) in zip(paths, cells) {
+            controller.collectionView(grid, didEndDisplaying: cell, forItemAt: path)
+            XCTAssertNil(cell.itemID)
+            XCTAssertNil(cell.accessibilityLabel)
+            XCTAssertTrue(cell.transitionView is HiddenCoverView)
+        }
+        for (path, cell) in zip(paths, cells) {
+            controller.collectionView(grid, willDisplay: cell, forItemAt: path)
+            try checkCover(cell, at: path)
+        }
+        for row in [60, 18, 0, 39, 0] {
+            grid.scrollToItem(at: IndexPath(item: row, section: 0), at: .top, animated: false)
+            grid.layoutIfNeeded()
+            XCTAssertFalse(grid.indexPathsForVisibleItems.isEmpty)
+            for path in grid.indexPathsForVisibleItems {
+                try checkCover(XCTUnwrap(grid.cellForItem(at: path) as? MemoryCell), at: path)
+            }
+        }
+    }
+
+    func testPreparedCellRetainsValidPixelsButCannotResurrectAfterInterruption() throws {
+        let records = try [item(added: 2), photo(0, hidden: true)]
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let vault = VaultModel(engine: VaultEngine(root: root))
+        vault.items = records; vault.unlocked = true
+        let model = MemoryGrid(sections: sections(records), engine: vault.engine, columns: 5, style: .photoLibrary,
+                               grouping: "Snaps", selection: [], selecting: false, busy: false,
+                               setSelection: { _ in }, identity: "library", open: { _ in }, action: { _, _ in },
+                               viewerVault: vault, documentSession: vault.generation)
+        let controller = MemoryGridController(model, typeSize: .large)
+        defer { controller.tearDown() }
+        let grid = try XCTUnwrap(controller.view.subviews.compactMap { $0 as? UICollectionView }.first)
+        let cell = MemoryCell(frame: CGRect(x: 0, y: 0, width: 80, height: 80))
+        let first = IndexPath(item: 0, section: 0)
+        let hidden = IndexPath(item: 1, section: 0)
+        controller.collectionView(grid, willDisplay: cell, forItemAt: first)
+        let image = try XCTUnwrap(UIImage(systemName: "photo"))
+        cell.prepareTransition(image)
+        let preview = try XCTUnwrap(cell.transitionView as? UIImageView)
+        let prepared = try XCTUnwrap(preview.image)
+        controller.collectionView(grid, willDisplay: cell, forItemAt: first)
+        XCTAssertTrue(preview.image === prepared)
+        controller.collectionView(grid, willDisplay: cell, forItemAt: hidden)
+        XCTAssertNil(preview.image)
+        XCTAssertTrue(cell.transitionView is HiddenCoverView)
+        controller.collectionView(grid, willDisplay: cell, forItemAt: first)
+        cell.prepareTransition(image)
+        XCTAssertFalse(grid.visibleCells.contains(cell))
+        vault.lock()
+        XCTAssertNil(preview.image)
+        XCTAssertNil(cell.itemID)
+        XCTAssertNil(cell.accessibilityLabel)
+        controller.collectionView(grid, willDisplay: cell, forItemAt: first)
+        XCTAssertNil(cell.itemID)
+        XCTAssertNil(cell.accessibilityHint)
     }
 
     func testAlbumCoverScrollsUpdatesAndRetiresOnPrivacyChanges() throws {
@@ -625,6 +723,120 @@ final class MemoryGridTests: XCTestCase {
         cell.prepareTransition(pixels)
         XCTAssertNil(displayed.image)
         XCTAssertNil(cell.accessibilityLabel)
+    }
+
+    func testTemporaryAccessRebindsVisibleGalleryAndClearsMediaOnTheSameTurn() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let engine = VaultEngine(root: root)
+        _ = try await engine.create(password: VaultCode.generateRecovery())
+        let pixels = UIGraphicsImageRenderer(size: CGSize(width: 28, height: 28)).image { ctx in
+            UIColor.orange.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 28, height: 28))
+        }
+        let bytes = try XCTUnwrap(pixels.pngData())
+        let photoURL = root.appendingPathComponent("test.png")
+        try bytes.write(to: photoURL)
+        let items = try await engine.add(file: photoURL, name: "test.png", contentType: "public.png", thumbnail: bytes)
+        let id = try XCTUnwrap(items.first { $0.visible }?.id)
+        let vault = VaultModel(engine: engine)
+        vault.items = try await engine.setPreviewHidden(ids: [id], enabled: true)
+        let hidden = try XCTUnwrap(vault.items.first { $0.id == id })
+        vault.unlocked = true
+        let ticket = vault.generation
+        let model = MemoryGrid(sections: sections([hidden]), engine: engine, columns: 3, style: .photoLibrary,
+                               grouping: "Snaps", selection: [], selecting: false,
+                               busy: false, setSelection: { _ in }, identity: "preview",
+                               open: { _ in }, action: { _, _ in }, viewerVault: vault)
+        let controller = MemoryGridController(model, typeSize: .large)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = controller
+        window.isHidden = false
+        defer { controller.tearDown(); window.isHidden = true; window.rootViewController = nil; vault.lock() }
+        window.layoutIfNeeded()
+        controller.view.layoutIfNeeded()
+        let grid = try XCTUnwrap(controller.view.subviews.compactMap { $0 as? UICollectionView }.first)
+        grid.layoutIfNeeded()
+        let path = IndexPath(item: 0, section: 0)
+        let cell = try XCTUnwrap(grid.cellForItem(at: path) as? MemoryCell)
+        let store = MediaPreviewStore()
+        defer { store.clear() }
+        XCTAssertTrue(cell.transitionView is HiddenCoverView)
+        XCTAssertFalse(vault.startPreviewAccess(.showPreviews, until: .distantPast, generation: ticket))
+        XCTAssertFalse(vault.startPreviewAccess(.showPreviews, until: nil, generation: UUID()))
+        XCTAssertTrue(vault.startPreviewAccess(.skipPrompts, until: nil, generation: ticket))
+        XCTAssertTrue(vault.permitsHiddenVisit(id, generation: ticket))
+        XCTAssertFalse(vault.permitsThumbnail(id, generation: ticket))
+        store.focus(0, items: [hidden], vault: vault, initialThumbnail: pixels)
+        let first = store.asset(for: hidden)
+        XCTAssertNil(first.image, "A prompts-only visit must not reuse a grid image")
+        await first.operation?.value
+        XCTAssertNotNil(first.image)
+        XCTAssertNil(first.grantedThumbnail)
+        XCTAssertTrue(cell.transitionView is HiddenCoverView)
+        vault.endPreviewAccess()
+        XCTAssertNil(first.image)
+        XCTAssertNil(first.url)
+        XCTAssertNil(store.activeID)
+
+        XCTAssertTrue(vault.startPreviewAccess(.showPreviews, until: nil, generation: ticket))
+        XCTAssertTrue(vault.permitsThumbnail(id, generation: ticket))
+        XCTAssertFalse(vault.permitsOverview(id, generation: ticket))
+        XCTAssertNil(vault.wallpaperItem(id, generation: ticket))
+        for _ in 0..<200 where cell.thumbnail(for: id) == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let displayed = try XCTUnwrap(cell.thumbnail(for: id))
+        XCTAssertTrue(grid.cellForItem(at: path) === cell)
+        XCTAssertTrue(cell.accessibilityLabel?.hasPrefix("Photo, ") == true)
+        store.focus(0, items: [hidden], vault: vault, initialThumbnail: displayed)
+        let current = store.asset(for: hidden)
+        XCTAssertTrue(current.image === displayed, "The first frame is the authorized thumbnail")
+        await current.operation?.value
+        let file = try XCTUnwrap(current.url)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertNotNil(current.grantedThumbnail)
+        XCTAssertNil(store.image(for: id))
+        vault.endPreviewAccess()
+        XCTAssertNil(store.activeID)
+        XCTAssertNil(current.image)
+        XCTAssertNil(current.grantedThumbnail)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertNil(cell.thumbnail(for: id))
+        XCTAssertTrue(cell.transitionView is HiddenCoverView)
+        XCTAssertEqual(cell.accessibilityLabel, "Hidden photo")
+        XCTAssertTrue(vault.items.contains { $0.id == id && $0.isPreviewHidden })
+
+        XCTAssertTrue(vault.startPreviewAccess(.showPreviews, until: Date.now.addingTimeInterval(0.25), generation: ticket))
+        store.focus(0, items: [hidden], vault: vault, initialThumbnail: pixels)
+        let timed = store.asset(for: hidden)
+        for _ in 0..<200 where vault.previewAccess != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNil(vault.previewAccess)
+        XCTAssertNil(timed.image)
+        XCTAssertNil(timed.url)
+        XCTAssertNil(cell.thumbnail(for: id))
+        XCTAssertTrue(cell.transitionView is HiddenCoverView)
+        XCTAssertFalse(vault.permitsHiddenVisit(id, generation: ticket))
+    }
+
+    func testPreviewGrantDoesNotCrossPrivacyChangesOrNewImports() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let notifications = NotificationCenter()
+        let vault = VaultModel(engine: VaultEngine(root: root), privacyNotifications: notifications)
+        let old = try photo(100, hidden: true)
+        let incoming = try photo(99, hidden: true)
+        vault.items = [old]; vault.unlocked = true
+        let ticket = vault.generation
+        vault.rememberReveal(generation: ticket)
+        vault.items.append(incoming)
+        XCTAssertTrue(vault.permitsHiddenVisit(old.id, generation: ticket))
+        XCTAssertFalse(vault.permitsHiddenVisit(incoming.id, generation: ticket))
+        XCTAssertFalse(vault.permitsThumbnail(incoming.id, generation: ticket))
+        XCTAssertFalse(vault.permitsThumbnail(old.id, generation: UUID()))
+        notifications.post(name: UIScene.willDeactivateNotification, object: nil)
+        XCTAssertNil(vault.previewAccess)
+        XCTAssertFalse(vault.permitsThumbnail(old.id, generation: ticket))
+        XCTAssertFalse(vault.startPreviewAccess(.showPreviews, until: nil, generation: ticket))
     }
 
     func testPagingRevokesVisitAndWallpaperRejectsIneligibleSources() async throws {

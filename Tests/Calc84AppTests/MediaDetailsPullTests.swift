@@ -4,6 +4,48 @@ import UniformTypeIdentifiers
 @testable import Calc84
 
 final class MediaDetailsPullTests: XCTestCase {
+    @MainActor
+    func testViewerDateDistinguishesCaptureFromImport() {
+        let taken = Date(timeIntervalSince1970: 1_310_000_000)
+        let photo = MediaViewerDate(captured: taken)
+        XCTAssertEqual(photo.captured, taken)
+        XCTAssertEqual(photo.sourceLabel, "Date taken")
+        let unknown = MediaViewerDate(captured: nil)
+        XCTAssertNil(unknown.captured)
+        XCTAssertEqual(unknown.sourceLabel, "Date taken unknown")
+        let time = taken.formatted(date: .omitted, time: .shortened)
+        XCTAssertEqual(MediaViewerDate.subtitle(for: taken, now: taken), "Today, " + time)
+        for offset in [1, 5, 8] {
+            let now = Calendar.current.date(byAdding: .day, value: offset, to: taken)!
+            let expected = offset == 1 ? "Yesterday, " + time :
+                offset == 5 ? taken.formatted(.dateTime.weekday(.wide)) + ", " + time :
+                taken.formatted(date: .abbreviated, time: .shortened)
+            XCTAssertEqual(MediaViewerDate.subtitle(for: taken, now: now), expected)
+        }
+    }
+
+    func testSeekingWaitsForPlayableDuration() {
+        for duration in [Double.nan, .infinity, -.infinity, -1, 0, .greatestFiniteMagnitude] {
+            let loading = MediaPlaybackPosition(seconds: 32, duration: duration)
+            XCTAssertEqual(loading.fraction, 0)
+            XCTAssertNil(loading.seekTime(for: 0.75))
+            XCTAssertFalse(loading.atEnd)
+        }
+    }
+
+    func testVideoProgressSeeksAndReplaysWithinItemBounds() {
+        let playing = MediaPlaybackPosition(seconds: 2.5, duration: 10)
+        XCTAssertEqual(playing.fraction, 0.25)
+        XCTAssertEqual(playing.seekTime(for: 0.75), 7.5)
+        XCTAssertEqual(playing.seekTime(for: -1), 0)
+        XCTAssertEqual(playing.seekTime(for: 1.2), 10)
+        XCTAssertNil(playing.seekTime(for: .nan))
+        XCTAssertFalse(playing.atEnd)
+        XCTAssertTrue(MediaPlaybackPosition(seconds: 10, duration: 10).atEnd)
+        XCTAssertEqual(MediaPlaybackPosition(seconds: 11, duration: 10).fraction, 1)
+        XCTAssertEqual(MediaPlaybackPosition(seconds: -.infinity, duration: 10).fraction, 0)
+    }
+
     func testUpwardDragCanRevealPhotoDetailsButStaysWithPDFScrolling() {
         let upward = CGPoint(x: 4, y: -200)
         XCTAssertTrue(MediaDetailsPull.shouldBegin(velocity: upward, contentType: UTType.jpeg.identifier))
@@ -28,17 +70,17 @@ final class MediaDetailsPullTests: XCTestCase {
         XCTAssertFalse(MediaDetailsPull(translation: CGPoint(x: 0, y: 32)).shouldOpen(onRelease: velocity))
     }
 
-    func testDownwardPullIsReservedForRevealedMediaAndRequiresCommit() {
+    func testOnlyOneRecognizerOwnsDownwardMotionAndRequiresCommit() {
         let down = CGPoint(x: 2, y: 240)
         for type in [UTType.jpeg, .quickTimeMovie] {
             XCTAssertFalse(MediaDetailsPull.shouldBegin(velocity: down, contentType: type.identifier))
-            XCTAssertTrue(MediaDetailsPull.shouldBegin(velocity: down, contentType: type.identifier, revealed: true))
+            XCTAssertTrue(MediaDetailsPull.shouldBegin(velocity: down, contentType: type.identifier, directDismissal: true))
             XCTAssertFalse(MediaDetailsPull.shouldBegin(velocity: CGPoint(x: 300, y: 210),
-                                                        contentType: type.identifier, revealed: true))
+                                                        contentType: type.identifier, directDismissal: true))
             XCTAssertTrue(MediaDetailsPull.shouldBegin(velocity: CGPoint(x: 0, y: -200),
-                                                       contentType: type.identifier, revealed: true))
+                                                       contentType: type.identifier, directDismissal: true))
         }
-        XCTAssertFalse(MediaDetailsPull.shouldBegin(velocity: down, contentType: UTType.pdf.identifier, revealed: true))
+        XCTAssertFalse(MediaDetailsPull.shouldBegin(velocity: down, contentType: UTType.pdf.identifier, directDismissal: true))
         let committed = MediaDetailsPull(translation: CGPoint(x: 3, y: 110))
         XCTAssertTrue(committed.shouldDismiss(onRelease: .zero))
         XCTAssertFalse(committed.shouldOpen(onRelease: .zero))
@@ -47,5 +89,49 @@ final class MediaDetailsPullTests: XCTestCase {
         XCTAssertFalse(short.shouldDismiss(onRelease: .zero))
         XCTAssertTrue(short.shouldDismiss(onRelease: CGPoint(x: 0, y: 700)))
         XCTAssertFalse(MediaDetailsPull(translation: CGPoint(x: 0, y: -110)).shouldDismiss(onRelease: .zero))
+    }
+
+    func testDismissalTracksFingerAndReversesBeforeRelease() {
+        let drags = [0, 36, 150, 36, 0].map {
+            MediaDragAppearance.dragging(CGPoint(x: 6, y: $0), height: 850, reduceMotion: false)
+        }
+        XCTAssertEqual(drags.first, MediaDragAppearance())
+        XCTAssertEqual(drags[1].offset, CGSize(width: 6, height: 36))
+        XCTAssertEqual(drags[2].offset.height, 150)
+        XCTAssertLessThan(drags[2].scale, drags[1].scale)
+        XCTAssertLessThan(drags[2].controls, drags[1].controls)
+        XCTAssertLessThan(drags[2].backdrop, drags[1].backdrop)
+        XCTAssertEqual(drags[1], drags[3])
+        XCTAssertEqual(drags.last, MediaDragAppearance())
+        XCTAssertFalse(MediaDetailsPull(translation: .zero).shouldDismiss(onRelease: CGPoint(x: 0, y: 750)))
+    }
+
+    func testReducedMotionUsesOnlyFadingAndHorizontalMovementNeverDismisses() {
+        let reduced = MediaDragAppearance.dragging(CGPoint(x: 8, y: 140), height: 393, reduceMotion: true)
+        XCTAssertEqual(reduced.offset, .zero)
+        XCTAssertEqual(reduced.scale, 1)
+        XCTAssertLessThan(reduced.media, 1)
+        XCTAssertLessThan(reduced.controls, 1)
+        XCTAssertFalse(MediaDragAppearance.downward(.zero))
+        XCTAssertFalse(MediaDragAppearance.downward(CGPoint(x: 0, y: -140)))
+        XCTAssertFalse(MediaDragAppearance.downward(CGPoint(x: 210, y: 150)))
+        XCTAssertTrue(MediaDragAppearance.downward(CGPoint(x: 10, y: 110)))
+    }
+
+    @MainActor
+    func testTransportAndFilmstripExcludeDismissalUntilControlsAreHidden() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let footer = UIView(frame: CGRect(x: 0, y: 638, width: 390, height: 152))
+        window.addSubview(footer)
+        let interaction = MediaDismissal()
+        interaction.footer = footer
+        XCTAssertTrue(interaction.startsOnControls(CGPoint(x: 225, y: 661), in: window))
+        XCTAssertTrue(interaction.startsOnControls(CGPoint(x: 96, y: 718), in: window))
+        XCTAssertFalse(interaction.startsOnControls(CGPoint(x: 180, y: 360), in: window))
+        interaction.controlsHidden = true
+        XCTAssertFalse(interaction.startsOnControls(CGPoint(x: 225, y: 661), in: window))
+        interaction.drag(CGPoint(x: 8, y: 124), height: 844, reduceMotion: false)
+        interaction.reset(animated: false)
+        XCTAssertEqual(interaction.appearance, MediaDragAppearance())
     }
 }

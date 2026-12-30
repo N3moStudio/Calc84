@@ -107,6 +107,9 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     }
     private lazy var grid = UICollectionView(frame: .zero, collectionViewLayout: layout)
     private let images = NSCache<NSUUID, UIImage>()
+    // UIKit can prepare a cell before it enters visibleCells. A privacy
+    // interruption must also cancel those reads and purge their pixels.
+    private let preparedCells = NSHashTable<MemoryCell>.weakObjects()
     private let scrubber = MonthScrubber()
     private let month = UILabel()
     private var hideMonth: DispatchWorkItem?
@@ -118,6 +121,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     private var measuredMonthSize = CGSize.zero
     private var restoredVisibility = true
     private var lockObserver: AnyCancellable?
+    private var accessObserver: AnyCancellable?
     private var dragSelection: GridDragSelection?
     private var mediaHost: MediaViewerController?
     init(_ model: MemoryGrid, typeSize: DynamicTypeSize) { self.model = model; self.typeSize = typeSize; super.init(nibName: nil, bundle: nil) }
@@ -179,9 +183,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     }
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        if !restoredVisibility, model.viewerVault?.unlocked != false {
-            restoredVisibility = true; grid.reloadData(); view.setNeedsLayout()
-        }
+        restoreVisibleContent()
     }
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
@@ -195,17 +197,44 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         lockObserver = model.viewerVault?.$unlocked.dropFirst().sink { [weak self] unlocked in
             if !unlocked { self?.clearImages() }
         }
+        accessObserver = model.viewerVault?.$previewAccess.dropFirst().sink { [weak self] access in
+            // Individual cells synchronously drop exposed images on revocation.
+            // Rebind only the affected cells once @Published has stored its value.
+            // Reloading the collection would flash every row and move the scroll position.
+            let token = access?.id
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let vault = self.model.viewerVault, vault.unlocked,
+                      self.restoredVisibility, vault.previewAccess?.id == token else { return }
+                self.refreshCoveredItems()
+            }
+        }
+    }
+    private func refreshCoveredItems() {
+        UIView.performWithoutAnimation {
+            for path in grid.indexPathsForVisibleItems where item(at: path)?.isPreviewHidden == true {
+                if let cell = grid.cellForItem(at: path) as? MemoryCell { bind(cell, at: path) }
+            }
+        }
     }
     @objc private func resumeVisibleContent() {
-        guard viewIfLoaded?.window != nil, model.viewerVault?.unlocked != false else { return }
-        if !restoredVisibility { restoredVisibility = true; grid.reloadData(); view.setNeedsLayout() }
+        guard viewIfLoaded?.window != nil else { return }
+        restoreVisibleContent()
+    }
+    private func restoreVisibleContent() {
+        guard !restoredVisibility, model.viewerVault?.unlocked != false else { return }
+        restoredVisibility = true
+        UIView.performWithoutAnimation {
+            grid.reloadData()
+            grid.layoutIfNeeded()
+        }
+        view.setNeedsLayout()
     }
     @objc private func releaseCache() { images.removeAllObjects() }
     func tearDown() {
         // SwiftUI calls this while destroying its view graph. Purge private
         // content synchronously without publishing back into that same graph.
         mediaHost?.closeForPrivacy(); mediaHost = nil
-        lockObserver = nil
+        lockObserver = nil; accessObserver = nil
         clearImages()
         NotificationCenter.default.removeObserver(self)
     }
@@ -218,7 +247,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         }
         grid.layer.removeAllAnimations(); grid.alpha = 1
         images.removeAllObjects()
-        for cell in grid.visibleCells.compactMap({ $0 as? MemoryCell }) { cell.clear() }
+        for cell in preparedCells.allObjects { cell.clear() }
     }
     func update(_ next: MemoryGrid, typeSize: DynamicTypeSize) {
         let typeChanged = self.typeSize != typeSize; self.typeSize = typeSize
@@ -279,7 +308,8 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
                     self.grid.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
                 }
             }
-            if newLayout && !coverChanged && !reset && view.window != nil && mediaHost == nil && !UIAccessibility.isReduceMotionEnabled {
+            if newLayout && !newContent && !coverChanged && !reset && restoredVisibility &&
+                view.window != nil && !grid.visibleCells.isEmpty && mediaHost == nil && !UIAccessibility.isReduceMotionEnabled {
                 UIView.transition(with: grid, duration: 0.15, options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState], animations: change)
             } else { UIView.performWithoutAnimation(change) }
         } else if selectionChanged || themeChanged {
@@ -304,12 +334,15 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         guard !model.selecting, let vault = model.viewerVault else { model.open(item); return }
         guard vault.unlocked, mediaHost == nil, presentedViewController == nil, view.window != nil else { return }
         dragSelection?.cancel()
+        let thumbnail = path(for: item.id).flatMap { grid.cellForItem(at: $0) as? MemoryCell }?.thumbnail(for: item.id)
         let host = MediaViewerController(items: model.sections.flatMap(\.items), initial: item.id, vault: vault,
+            initialThumbnail: thumbnail,
             sourceView: { [weak self] id, preview in self?.transitionSource(id: id, preview: preview) },
             closed: { [weak self, weak vault] id in
                 guard let self else { return }
                 self.mediaHost = nil
                 if vault?.unlocked == true {
+                    self.refreshCoveredItems()
                     // The iOS 17/Reduce Motion fallback also returns to the current
                     // item, although it doesn't ask for a native zoom source.
                     _ = self.transitionSource(id: id, preview: nil)
@@ -325,8 +358,8 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     }
     private func transitionSource(id: UUID, preview: UIImage?) -> UIView? {
         guard model.viewerVault?.unlocked == true, let path = path(for: id) else { return nil }
-        if !restoredVisibility { restoredVisibility = true; grid.reloadData(); view.setNeedsLayout() }
-        if grid.cellForItem(at: path) == nil { grid.scrollToItem(at: path, at: .centeredVertically, animated: false) }
+        restoreVisibleContent()
+        if !grid.indexPathsForVisibleItems.contains(path) { grid.scrollToItem(at: path, at: .centeredVertically, animated: false) }
         grid.layoutIfNeeded()
         guard let cell = grid.cellForItem(at: path) as? MemoryCell, cell.itemID == id else { return nil }
         cell.prepareTransition(preview)
@@ -352,9 +385,29 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     }
     func collectionView(_ collectionView: UICollectionView, cellForItemAt path: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "photo", for: path) as! MemoryCell
-        if restoredVisibility, model.viewerVault?.unlocked != false, let item = item(at: path) {
+        bind(cell, at: path)
+        return cell
+    }
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt path: IndexPath) {
+        // A cell cleared by didEndDisplaying can reappear without another
+        // dequeue. Restore its cover synchronously, before the first frame.
+        guard let cell = cell as? MemoryCell else { return }
+        bind(cell, at: path)
+    }
+    private func bind(_ cell: MemoryCell, at path: IndexPath) {
+        guard restoredVisibility, model.viewerVault?.unlocked != false, let item = item(at: path),
+              model.documentSession == nil || model.documentSession == model.viewerVault?.generation else {
+            cell.clear()
+            return
+        }
+        // Preserve a valid prefetched thumbnail or in-flight read. The
+        // selection, theme and backup indicators may have changed offscreen.
+        let covered = item.isPreviewHidden && !mayShowThumbnail(item)
+        if cell.itemID != item.id || cell.isCovered != covered {
+            preparedCells.add(cell)
             cell.configure(item, engine: model.engine, cache: images, vault: model.viewerVault,
                            documentSession: model.documentSession)
+            guard cell.itemID == item.id else { return }
             cell.configureTypography(typeSize)
             cell.contentView.layer.cornerRadius = model.style == .photoLibrary ? 3 :
                 (model.style == .nightroom || model.style == .timeline ? 12 : 0)
@@ -363,11 +416,14 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
                 guard let self, !self.model.busy else { return false }
                 self.model.beginSelection?(item); return true
             })]
-            cell.showBackup(model.indicators.status(item.id), excluded: model.indicators.exclusions(item.id))
-            cell.setSelection((dragSelection?.selection ?? model.selection).contains(item.id),
-                              selecting: model.selecting, theme: model.theme)
-        } else { cell.clear() }
-        return cell
+        }
+        cell.showBackup(model.indicators.status(item.id), excluded: model.indicators.exclusions(item.id))
+        cell.setSelection((dragSelection?.selection ?? model.selection).contains(item.id),
+                          selecting: model.selecting, theme: model.theme)
+    }
+    private func mayShowThumbnail(_ item: VaultItem) -> Bool {
+        guard let vault = model.viewerVault, vault.engine === model.engine else { return false }
+        return vault.permitsThumbnail(item.id, generation: vault.generation)
     }
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt path: IndexPath) {
         // A tap only activates the tile. The model owns selection by UUID,
@@ -439,7 +495,10 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         if let header = view as? MonthHeader, header.accessibilityLabel == nil { configureHeader(header, at: indexPath) }
     }
     func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
-        (cell as? MemoryCell)?.clear()
+        guard let cell = cell as? MemoryCell else { return }
+        // Drop the identity and media immediately. A generic opaque cover
+        // can stay in place while UIKit finishes a scroll or transition.
+        cell.clear(keepingCover: cell.isCovered)
     }
     @objc private func holdToSelect(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began, !model.selecting, !model.busy,
@@ -773,10 +832,16 @@ final class MemoryCell: UICollectionViewCell {
     private var task: Task<Void, Never>?
     private var hasThumbnail = false
     private var visibility: AnyCancellable?
+    private var previewPermission: AnyCancellable?
     private(set) var itemID: UUID?
     private let cover = HiddenCoverView(frame: .zero)
     private var revision = UUID()
+    fileprivate var isCovered: Bool { !cover.isHidden }
     var transitionView: UIView { cover.isHidden ? photo : cover }
+    func thumbnail(for id: UUID) -> UIImage? {
+        guard itemID == id, !isCovered, hasThumbnail else { return nil }
+        return photo.image
+    }
     func prepareTransition(_ image: UIImage?) {
         if itemID != nil, cover.isHidden, !hasThumbnail, let image {
             clearFileCaption()
@@ -882,19 +947,34 @@ final class MemoryCell: UICollectionViewCell {
     }
     func configure(_ item: VaultItem, engine: VaultEngine, cache: NSCache<NSUUID, UIImage>,
                    vault: VaultModel? = nil, documentSession: UUID? = nil) {
-        clear(); itemID = item.id
-        let token = revision
         let session = vault?.generation
         if let documentSession {
             guard let vault, vault.engine === engine, session == documentSession else { clear(); return }
         }
+        let accessID = item.isPreviewHidden ? vault?.previewAccess?.id : nil
         let allowed: () -> Bool = { [weak vault] in
-            guard let session else { return true }
-            return vault?.permitsOverview(item.id, generation: session) == true
+            guard let session else { return !item.isPreviewHidden }
+            guard let vault else { return false }
+            if item.isPreviewHidden {
+                guard accessID != nil, accessID == vault.previewAccess?.id, vault.engine === engine else { return false }
+                return vault.permitsThumbnail(item.id, generation: session)
+            }
+            return vault.permitsOverview(item.id, generation: session)
         }
-        guard !item.isPreviewHidden, allowed() else {
+        guard allowed() else {
             conceal(item, cache: cache)
             return
+        }
+        clear(); itemID = item.id
+        let token = revision
+        if item.isPreviewHidden {
+            // Revealed thumbnails belong only to this cell and this grant.
+            // Never put them in the shared image cache or use a pre-hide entry.
+            cache.removeObject(forKey: item.id as NSUUID)
+            previewPermission = vault?.$previewAccess.dropFirst().sink { [weak self] next in
+                guard let self, self.revision == token, self.itemID == item.id, next?.id != accessID else { return }
+                self.conceal(item, cache: cache)
+            }
         }
         // Retire even cached transition sources synchronously. Details can
         // dismiss the viewer before the next grouped library snapshot arrives.
@@ -905,7 +985,7 @@ final class MemoryCell: UICollectionViewCell {
                 self.clear()
                 return
             }
-            if next.isPreviewHidden { self.conceal(next, cache: cache) }
+            if next.isPreviewHidden && (!item.isPreviewHidden || !allowed()) { self.conceal(next, cache: cache) }
             else if self.fileCaption.text != nil, next.name != item.name || next.deletedAt != nil {
                 self.clear()
             }
@@ -918,9 +998,9 @@ final class MemoryCell: UICollectionViewCell {
         let kind = UTType(item.contentType)?.conforms(to: .movie) == true ? "Video" : item.companionID != nil ? "Live Photo" : UTType(item.contentType)?.conforms(to: .image) == true ? "Photo" : "File"
         accessibilityLabel = [kind, item.name, item.chronologicalDate.formatted(date: .abbreviated, time: .omitted),
                               duration.text, item.favorite == true ? "Favorite" : nil,
-                              item.isDeletionProtected ? "Protected from deletion" : nil].compactMap { $0 }.joined(separator: ", ")
+                              item.isDeletionProtected ? "Photo Lock, Protected from deletion and new cloud uploads" : nil].compactMap { $0 }.joined(separator: ", ")
         setNeedsLayout()
-        if let image = cache.object(forKey: item.id as NSUUID) {
+        if !item.isPreviewHidden, let image = cache.object(forKey: item.id as NSUUID) {
             photo.image = image; hasThumbnail = true; placeholder.isHidden = true
             return
         }
@@ -955,17 +1035,22 @@ final class MemoryCell: UICollectionViewCell {
             let image = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
             guard !Task.isCancelled, let self, self.revision == token, allowed(), self.itemID == item.id else { return }
             guard let image else { self.showPreviewUnavailable(); return }
-            cache.setObject(image, forKey: item.id as NSUUID, cost: (image.cgImage?.bytesPerRow ?? 0) * (image.cgImage?.height ?? 0))
+            if !item.isPreviewHidden {
+                cache.setObject(image, forKey: item.id as NSUUID, cost: (image.cgImage?.bytesPerRow ?? 0) * (image.cgImage?.height ?? 0))
+            }
             self.photo.image = image; self.hasThumbnail = true; self.placeholder.isHidden = true
             self.previewStatus = nil; self.updateAccessibility()
         }
     }
     private func conceal(_ item: VaultItem, cache: NSCache<NSUUID, UIImage>) {
-        clear()
-        cache.removeObject(forKey: item.id as NSUUID)
-        itemID = item.id
-        cover.isHidden = false
-        accessibilityLabel = item.isVideoPreview ? "Hidden video" : "Hidden photo"
+        UIView.performWithoutAnimation {
+            clear(keepingCover: true)
+            cache.removeObject(forKey: item.id as NSUUID)
+            itemID = item.id
+            cover.frame = contentView.bounds
+            cover.layoutIfNeeded()
+            accessibilityLabel = item.isVideoPreview ? "Hidden video" : "Hidden photo"
+        }
     }
     private func showPreviewUnavailable() {
         placeholder.image = UIImage(systemName: "exclamationmark.triangle")
@@ -977,14 +1062,16 @@ final class MemoryCell: UICollectionViewCell {
             backupStatus = nil; updateAccessibility()
             return
         }
-        let excluded = protectionLock.isHidden ? explicit : CloudProvider.backupProviders
+        // A padlock already explains Photo Lock. Mark actual cloud preferences
+        // separately so turning off Photo Lock doesn't appear to change them.
+        let excluded = explicit
         let state: BackupIndicators.State = protectionLock.isHidden ? status : .none
         exclusionShield.isHidden = excluded.isEmpty
         let allBlocked = excluded.count == CloudProvider.backupProviders.count
-        exclusionShield.image = excluded.isEmpty ? nil : UIImage(systemName: allBlocked ? "shield.fill" : "shield")
+        exclusionShield.image = excluded.isEmpty ? nil : UIImage(systemName: allBlocked ? "icloud.slash.fill" : "shield")
         waiting.isHidden = state != .waiting
         if state == .transferring { transfer.startAnimating() } else { transfer.stopAnimating() }
-        var labels = excluded.isEmpty ? [] : ["Never upload to " + excluded.map(\.title).joined(separator: " or ")]
+        var labels = excluded.isEmpty ? [] : [(allBlocked ? "Cloud Lock, " : "") + "Never upload to " + excluded.map(\.title).joined(separator: " or ")]
         if state == .waiting { labels.append("No verified cloud copy") }
         if state == .transferring { labels.append("Backing up") }
         backupStatus = labels.isEmpty ? nil : labels.joined(separator: ", ")
@@ -1008,9 +1095,9 @@ final class MemoryCell: UICollectionViewCell {
         accessibilityHint = selecting ? (selected ? "Double-tap to deselect." : "Double-tap to select.") : "Double-tap to open."
         setNeedsLayout()
     }
-    func clear() {
-        visibility = nil
-        revision = UUID(); cover.isHidden = true
+    func clear(keepingCover: Bool = false) {
+        visibility = nil; previewPermission = nil
+        revision = UUID(); cover.isHidden = !keepingCover
         previewStatus = nil; protectionLock.isHidden = true
         showBackup(.none)
         task?.cancel(); task = nil; photo.image = nil; itemID = nil; hasThumbnail = false

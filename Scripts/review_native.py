@@ -153,7 +153,7 @@ def device_choices():
 FILTER_SCREENS = ['filter-all', 'filter-photos', 'deleted-sort']
 LIBRARY_FILTERS = ['library-all', 'library-sort', 'library-videos', 'library-added', 'library-details', 'library-grid']
 GALLERY_SCREENS = ['gallery-light', 'gallery-dark', 'gallery-accessibility', 'gallery-month']
-HIDDEN_SCREENS = ['cover-controls', 'concealed', 'hidden-manager', 'hidden-sort', 'consent']
+HIDDEN_SCREENS = ['cover-controls', 'concealed', 'hidden-manager', 'hidden-sort', 'consent', 'preview-duration', 'preview-session']
 BACKUP_SCREENS = ['backup-layout-default', 'backup-layout-manual', 'backup-layout-end']
 STUDIO_SCREENS = ['size-ultra', 'size-extra-compact', 'size-compact', 'size-small', 'size-standard',
                   'size-large', 'size-largest'] + ['mode-' + mode for mode in DISPLAY_MODES]
@@ -165,13 +165,14 @@ WALKS = {
         'walk-calculator-camera-button', 'walk-calculator-camera']),
     'testMediaWalkthrough': ('walk-media', [
         'walk-library', 'walk-selection', 'walk-album-editor', 'walk-albums', 'walk-album-options', 'walk-album-grid',
-        'walk-search-empty', 'walk-search-results', 'walk-viewer',
+        'walk-search-empty', 'walk-search-results', 'walk-viewer', 'walk-tags-edit',
         'walk-new-album', 'walk-utilities', 'walk-collapsed', 'walk-album-choices', 'walk-collections',
         'walk-album-list', 'walk-add-albums', 'walk-folder', 'walk-album-cover', 'walk-add-snaps']),
     'testReusableTagsWalkthrough': ('walk-tags', [
         'walk-tag-suggestions', 'walk-tag-selection', 'walk-tag-bulk', 'walk-tag-options', 'walk-tag-remove', 'walk-tag-find']),
     'testCloudLockSettings': ('cloud-lock', ['cloud-settings', 'cloud-manager', 'cloud-locked']),
-    'testBulkProtectionWalkthrough': ('walk-protection', ['walk-protect', 'walk-protected']),
+    'testBulkProtectionWalkthrough': ('walk-protection', ['walk-protect', 'walk-protected',
+        'walk-delete-mixed', 'walk-delete-locked']),
     'testHiddenOrderWalkthrough': ('walk-hidden', [
         'walk-hidden-menu', 'walk-hidden-order', 'walk-hidden-restored']),
     'testDeletedOrderWalkthrough': ('walk-deleted', [

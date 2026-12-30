@@ -55,7 +55,7 @@ def source_resources():
     # silently become an approved payload just because it exists on the runner.
     files = {APP + 'AppIcon.png': ROOT / 'AppIcon.png'}
     resources = SOURCE / 'Resources'
-    for name in ['README.txt', 'Calc84Icon.png', *('Icons/' + n + '.png' for n in ALTERNATES)]:
+    for name in ['README.txt', 'Calc84Icon.png', 'NearbyCities.dat', *('Icons/' + n + '.png' for n in ALTERNATES)]:
         files[RESOURCES + name] = resources / name
     for directory in ('ThirdParty', 'NativeSettingsKit'):
         notices = list((resources / directory).iterdir())

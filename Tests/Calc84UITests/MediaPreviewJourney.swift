@@ -1,6 +1,54 @@
 import XCTest
 
 extension Calc84UITests {
+    /// The unlocked photo fixture should have a date between the two top
+    /// controls, and five separate actions within reach at the bottom.
+    func checkViewerPhotoControls() throws {
+        let close = app.buttons["media.viewer.close"]
+        let menu = app.buttons["Snap Options"]
+        let date = app.descendants(matching: .any).matching(identifier: "media.viewer.date").firstMatch
+        waitForStableControl(close)
+        waitForInteractive(menu)
+        XCTAssertTrue(date.waitForExistence(timeout: 5))
+        XCTAssertTrue(["Date taken unknown", "Date taken"].contains(date.label))
+        XCTAssertFalse(date.label.contains("Imported"))
+        XCTAssertFalse(try XCTUnwrap(date.value as? String).isEmpty)
+        XCTAssertLessThanOrEqual(close.frame.maxX, date.frame.minX)
+        XCTAssertLessThanOrEqual(date.frame.maxX, menu.frame.minX)
+        XCTAssertLessThan(date.frame.maxY, app.frame.midY)
+        let actions = [("share", "Share"), ("favorite", "Add to Favs"), ("details", "Show Details"),
+                       ("adjust", "Edit Date & Location"), ("delete", "Delete")]
+        var trailing = app.frame.minX
+        var row: CGFloat?
+        for (id, label) in actions {
+            let action = app.buttons["media.viewer." + id]
+            waitForInteractive(action)
+            XCTAssertEqual(action.label, label)
+            let frame = action.frame
+            XCTAssertGreaterThanOrEqual(min(frame.width, frame.height), 43.9)
+            XCTAssertGreaterThanOrEqual(frame.minX, trailing - 0.5)
+            XCTAssertGreaterThan(frame.minY, app.frame.midY)
+            XCTAssertLessThanOrEqual(frame.maxY, app.frame.maxY)
+            if let row { XCTAssertEqual(frame.midY, row, accuracy: 1) }
+            row = frame.midY
+            trailing = frame.maxX
+        }
+        XCTAssertLessThanOrEqual(trailing, app.frame.maxX)
+    }
+
+    func checkMediumDetails() {
+        let bar = app.navigationBars["Details"]
+        waitForStableControl(bar.buttons["Done"])
+        let window = app.windows.firstMatch.frame
+        XCTAssertGreaterThan(bar.frame.minY, window.minY + window.height * 0.28)
+        XCTAssertLessThan(bar.frame.minY, window.minY + window.height * 0.7)
+        let tags = app.buttons["media.editTags"].firstMatch
+        waitForInteractive(tags)
+        XCTAssertEqual(tags.label, "Add or Edit Tags")
+        XCTAssertGreaterThanOrEqual(tags.frame.minY, bar.frame.maxY - 1)
+        XCTAssertLessThan(tags.frame.maxY, window.maxY - 34)
+    }
+
     /// Start on the actual Details sheet, even on a taller phone. A fixed
     /// scroll can return to the medium detent without ever moving its list.
     func revealDetailsControl(_ control: XCUIElement) {
@@ -25,6 +73,7 @@ extension Calc84UITests {
                 bar.exists && bar.frame.minY < window.frame.height * 0.28
             }, object: nil)
             XCTAssertEqual(XCTWaiter.wait(for: [expanded], timeout: 5), .completed)
+            waitForStableControl(bar.buttons["Done"])
             measure()
         }
         for _ in 0..<3 where !ready() {

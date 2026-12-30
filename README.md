@@ -20,7 +20,9 @@ Keep the same app identity and data container when updating. Do not uninstall Ca
 | Change the look | Tap the gear beside History and choose **Appearance**. Pick Dark, Light or System. Dark is the default. |
 | Browse photos and videos | Open the three-line menu to filter or sort. Tap the active Library tab to step back one filter. Switching to Search or Albums and back keeps your place. Choose All to reset. |
 | Organize your library | Select items to add albums and tags. Open Albums → Utilities for automatic groups. Drag the handle on the right edge of the Library to browse by month and year. |
-| Manage hidden previews | Open **Settings → Hide Preview → Hidden** in the library. |
+| Manage hidden previews | Open **Settings → Hide Preview**. Use **Show Temporarily** to uncover previews or just skip prompts until a timer ends or you leave the app. Choose **End Now** to cover them sooner. |
+| View or edit a snap | Swipe down to return, or swipe up for Details. The title uses capture time and an approximate nearby town when available. Details keeps the original import date separate. |
+| Review locks | A padlock means Photo Lock. A crossed-out cloud means Cloud Lock. An outline shield means one provider is excluded. Select a mix to see exactly what can be deleted and review the locked items. |
 | Correct a capture date | Open item details and choose **Edit Date & Location**. Save to Photos uses the saved date when available. The original file keeps its embedded tags. |
 | Bring in files | In Library, tap **+ → Import from Files → Choose Files**, review the selection and tap **Add to Library**. |
 | Check an archive | Open **Settings → Backups → Check a Backup**. Use the key originally saved for that archive. |

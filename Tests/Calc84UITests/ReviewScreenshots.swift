@@ -34,18 +34,28 @@ extension Calc84UITests {
     private func checkExpandedDetails() throws {
         let bar = app.navigationBars["Details"]
         let window = app.windows.firstMatch
+        let tags = app.buttons["media.editTags"].firstMatch
         let editor = app.buttons["media.editMetadata"].firstMatch
+        let file = app.descendants(matching: .any).matching(identifier: "media.fileSummary").firstMatch
         let imported = app.descendants(matching: .any).matching(identifier: "media.imported").firstMatch
+        let status = app.descendants(matching: .any).matching(identifier: "media.backupStatus").firstMatch
+        let cloudLock = app.switches["media.cloudLock"].firstMatch
+        revealDetailsControl(cloudLock)
+        waitForStableControl(cloudLock)
         XCTAssertTrue(imported.waitForExistence(timeout: 5))
         XCTAssertLessThan(bar.frame.minY, window.frame.height * 0.28)
         var lowerEdge = bar.frame.maxY
-        for row in [app.switches["media.hidePreview"].firstMatch, app.switches["media.protect"].firstMatch,
-                    app.switches["media.cloudLock"].firstMatch, editor, imported] {
+        for row in [tags, editor, file, imported, status, app.switches["media.hidePreview"].firstMatch,
+                    app.switches["media.protect"].firstMatch, cloudLock] {
             XCTAssertTrue(row.exists)
             XCTAssertGreaterThanOrEqual(row.frame.minY, lowerEdge - 1)
             XCTAssertLessThan(row.frame.maxY, window.frame.maxY - 34)
             lowerEdge = row.frame.maxY
         }
+        XCTAssertTrue(tags.isHittable)
+        XCTAssertEqual(tags.label, "Add or Edit Tags")
+        XCTAssertFalse(file.label.isEmpty)
+        XCTAssertEqual(status.label, "Backup Status")
         XCTAssertTrue(editor.isHittable)
         let summary = try XCTUnwrap(editor.value as? String)
         XCTAssertTrue(summary.contains("Date taken"))
@@ -289,10 +299,12 @@ extension Calc84UITests {
         XCTAssertTrue(info.waitForExistence(timeout: 8))
         XCTAssertTrue(info.isHittable && close.isHittable)
         XCTAssertGreaterThanOrEqual(min(info.frame.width, info.frame.height), 43.9)
+        try checkViewerPhotoControls()
         info.tap()
         let details = app.navigationBars["Details"]
         XCTAssertTrue(details.waitForExistence(timeout: 8))
         XCTAssertTrue(details.buttons["Done"].isHittable)
+        checkMediumDetails()
         try recordReview("review-library-details")
         #if !CALC84_BASELINE
         try checkExpandedDetails()
@@ -305,6 +317,14 @@ extension Calc84UITests {
         XCTAssertTrue(details.waitForNonExistence(timeout: 5))
         XCTAssertTrue(info.waitForExistence(timeout: 5))
         XCTAssertTrue(info.isHittable && close.isHittable)
+        let adjust = app.buttons["media.viewer.adjust"]
+        waitForInteractive(adjust)
+        adjust.tap()
+        let metadata = app.navigationBars["Date & Location"]
+        waitForInteractive(metadata.buttons["Cancel"])
+        metadata.buttons["Cancel"].tap()
+        XCTAssertTrue(metadata.waitForNonExistence(timeout: 5))
+        waitForInteractive(close)
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
         XCTAssertTrue(info.waitForNonExistence(timeout: 5))
@@ -460,16 +480,20 @@ extension Calc84UITests {
         XCTAssertTrue(photo.waitForExistence(timeout: 10))
         photo.tap()
         XCTAssertTrue(app.buttons["Snap Options"].waitForExistence(timeout: 10))
+        #if !CALC84_BASELINE
+        try checkViewerPhotoControls()
+        #endif
         try recordReview("review-viewer")
         let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.63))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -110)),
                     withVelocity: .slow, thenHoldForDuration: 0.2)
         XCTAssertTrue(app.navigationBars["Details"].waitForExistence(timeout: 10))
-        try recordReview("review-details")
         let editor = app.buttons["media.editMetadata"].firstMatch
         #if !CALC84_BASELINE
+        checkMediumDetails()
         try checkExpandedDetails()
         #endif
+        try recordReview("review-details")
         revealDetailsControl(editor)
         editor.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.navigationBars["Date & Location"].waitForExistence(timeout: 10))

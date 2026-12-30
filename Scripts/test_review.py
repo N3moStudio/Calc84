@@ -318,12 +318,12 @@ class ReviewTests(unittest.TestCase):
         import copy
         import re
         from review_native import WALKS, WALK_METHODS, WALK_SCREENS, validate_candidate_phase
-        self.assertEqual((len(WALK_METHODS), len(WALK_SCREENS)), (8, 51))
+        self.assertEqual((len(WALK_METHODS), len(WALK_SCREENS)), (8, 54))
         for method, prefix in [('testHiddenOrderWalkthrough', 'walk-hidden'),
                                ('testDeletedOrderWalkthrough', 'walk-deleted')]:
             self.assertEqual(WALKS[method], (prefix, [prefix + '-' + state for state in ('menu', 'order', 'restored')]))
         self.assertTrue({'walk-collections', 'walk-album-list', 'walk-add-albums', 'walk-folder',
-                         'walk-album-cover', 'walk-add-snaps'} <= set(WALKS['testMediaWalkthrough'][1]))
+                         'walk-album-cover', 'walk-add-snaps', 'walk-tags-edit'} <= set(WALKS['testMediaWalkthrough'][1]))
         report = dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-2', defaultDevice='iPhone 17 Pro Max',
                       runs={}, extraScreens={}, display={}, passed=sorted(WALK_METHODS), activityExtension=True)
         for method, (group, states) in WALKS.items():
@@ -430,7 +430,7 @@ class ReviewTests(unittest.TestCase):
     def test_journey_filters_and_details_evidence(self):
         from review_native import FILTER_SCREENS, HIDDEN_SCREENS
         self.assertEqual(FILTER_SCREENS, ['filter-all', 'filter-photos', 'deleted-sort'])
-        self.assertEqual(HIDDEN_SCREENS, ['cover-controls', 'concealed', 'hidden-manager', 'hidden-sort', 'consent'])
+        self.assertEqual(HIDDEN_SCREENS, ['cover-controls', 'concealed', 'hidden-manager', 'hidden-sort', 'consent', 'preview-duration', 'preview-session'])
         swift = (ROOT / 'Tests' / UI / 'Calc84UITests.swift').read_text()
         for state in FILTER_SCREENS + [HIDDEN_SCREENS[0], 'hidden-manager', 'hidden-sort']:
             self.assertIn('try captureCalculator("' + state + '")', swift)

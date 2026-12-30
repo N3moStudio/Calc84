@@ -91,13 +91,14 @@ struct RevealPrompt: View {
                     Image(systemName: remember ? "checkmark.square.fill" : "square")
                         .resizable().scaledToFit().frame(width: 20, height: 20)
                         .accessibilityHidden(true)
-                    Text("Don’t ask again for this session")
+                    Text("Show all previews this session")
                         .font(.subheadline).multilineTextAlignment(.leading)
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .accessibilityValue(remember ? "Checked" : "Unchecked")
+            .accessibilityHint("Show hidden thumbnails and skip prompts until you lock or leave Calc84.")
             HStack(spacing: 10) {
                 Button { accept(remember) } label: {
                     Text("Yes").frame(maxWidth: .infinity, minHeight: 48)

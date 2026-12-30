@@ -136,7 +136,7 @@ final class BackupReviewTests: XCTestCase {
         XCTAssertEqual(status.status(a), .none)
         let cell = MemoryCell(frame: .init(x: 0, y: 0, width: 80, height: 80))
         cell.showBackup(status.status(a), excluded: status.exclusions(a))
-        XCTAssertEqual(cell.accessibilityValue, "Never upload to MEGA or Koofr")
+        XCTAssertEqual(cell.accessibilityValue, "Cloud Lock, Never upload to MEGA or Koofr")
         cell.prepareForReuse()
         XCTAssertNil(cell.accessibilityValue)
         status.enabled = false

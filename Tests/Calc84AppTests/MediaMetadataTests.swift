@@ -41,7 +41,72 @@ final class MediaMetadataTests: XCTestCase {
         let details = await MediaBridge.metadata(url, type: "public.jpeg")
         XCTAssertEqual(try XCTUnwrap(details.captured).timeIntervalSince1970, expected.timeIntervalSince1970 + 0.125, accuracy: 0.002)
         XCTAssertEqual(details.latitude, -33.75); XCTAssertEqual(details.longitude, -118.25)
+        let bitmap = try XCTUnwrap(UIImage(data: before)?.cgImage)
+        let facts = await MediaFileFacts.read(url, type: "public.jpeg")
+        XCTAssertEqual(facts.resolution, "\(bitmap.width) × \(bitmap.height)")
+        XCTAssertNil(facts.duration)
         XCTAssertEqual(try Data(contentsOf: url), before, "Metadata extraction must not rewrite originals")
+    }
+    func testDetailsOmitUnavailableMetadataAndRespectPixelOrientation() async throws {
+        XCTAssertEqual(MediaFileFacts.pixels(4032, 3024, swapped: true), "3024 × 4032")
+        XCTAssertEqual(MediaFileFacts.pixels(4032, 3024, swapped: false), "4032 × 3024")
+        XCTAssertNil(MediaFileFacts.pixels(0, 3024, swapped: false))
+        let file = root.appendingPathComponent("unreadable.jpg")
+        try Data("test".utf8).write(to: file)
+        let unreadable = await MediaFileFacts.read(file, type: "public.jpeg")
+        XCTAssertEqual(unreadable, MediaFileFacts())
+        let other = await MediaFileFacts.read(file, type: "public.plain-text")
+        XCTAssertEqual(other, MediaFileFacts())
+    }
+    func testDetailTagEditsPreserveCaseAndCommaLabels() {
+        var draft = MediaTagDraft(tags: ["Paris, France", "trip", "old"])
+        XCTAssertFalse(draft.canSave)
+        draft.tags[1].text = "Trip"
+        draft.tags.removeLast()
+        draft.input = "trip, Trip,  Trip , co"
+        XCTAssertEqual(draft.suggestions(in: ["Coast", "Garden", "coast"]), ["Coast", "coast"])
+        draft.add("Coast")
+        XCTAssertEqual(draft.proposed, ["Paris, France", "Trip", "trip", "Coast"])
+        XCTAssertTrue(draft.input.isEmpty)
+        draft.add("sand, sea")
+        draft.input = "  summer, summer , "
+        XCTAssertEqual(draft.proposed, ["Paris, France", "Trip", "trip", "Coast", "sand, sea", "summer"])
+        XCTAssertTrue(draft.canSave)
+        XCTAssertEqual(draft.original, ["Paris, France", "trip", "old"])
+        draft.input = ""
+        draft.tags.removeAll()
+        XCTAssertTrue(draft.canSave)
+        XCTAssertEqual(draft.proposed, [])
+    }
+    func testDetailTagEditorRefusesOversizeChangesAndFiltersPrivateSuggestions() throws {
+        var draft = MediaTagDraft(tags: (1...31).map { "tag-\($0)" })
+        draft.input = String(repeating: "a", count: 65)
+        XCTAssertFalse(draft.canSave)
+        draft.input = String(repeating: "a", count: 64)
+        XCTAssertTrue(draft.canSave)
+        draft.add()
+        draft.input = "one too many"
+        XCTAssertFalse(draft.canSave)
+        draft.input = ""
+        draft.tags[0].text = "   "
+        XCTAssertFalse(draft.canSave)
+
+        let library = VaultRepository(root: root.appendingPathComponent("Test library"))
+        try library.create(password: "disposable tag editor fixture")
+        let visible = try library.add(data: Data([1]), name: "open.jpg", contentType: "public.jpeg")
+        let concealed = try library.add(data: Data([2]), name: "covered.jpg", contentType: "public.jpeg")
+        try library.organize(ids: [visible.id], albums: [], tags: ["visible"], mode: .add)
+        try library.organize(ids: [concealed.id], albums: [], tags: ["private"], mode: .add)
+        try library.setPreviewHidden(ids: [concealed.id], enabled: true)
+        let hidden = try XCTUnwrap(library.items.first { $0.id == concealed.id })
+        var deleted = try item(details: .init())
+        deleted.tags = ["removed"]
+        deleted.deletedAt = expected
+        XCTAssertTrue(MediaTagDraft.editable(visible))
+        XCTAssertFalse(MediaTagDraft.editable(hidden))
+        XCTAssertFalse(MediaTagDraft.editable(deleted))
+        let saved = LibraryOrganization.reusableTags(in: library.items + [deleted])
+        XCTAssertEqual(MediaTagDraft(tags: []).suggestions(in: saved), ["visible"])
     }
     func testSavedPhotosAdjustmentsWinAndLegacyItemsRecoverEmbeddedValues() async throws {
         let url = try jpeg()
@@ -114,5 +179,8 @@ final class MediaMetadataTests: XCTestCase {
         let details = await MediaBridge.metadata(url, type: "com.apple.quicktime-movie")
         XCTAssertEqual(try XCTUnwrap(details.captured).timeIntervalSince1970, expected.timeIntervalSince1970, accuracy: 0.01)
         XCTAssertEqual(details.latitude, 33.75); XCTAssertEqual(details.longitude, -118.25)
+        let facts = await MediaFileFacts.read(url, type: "com.apple.quicktime-movie")
+        XCTAssertEqual(facts.resolution, "32 × 32")
+        XCTAssertEqual(try XCTUnwrap(facts.duration), try XCTUnwrap(details.duration), accuracy: 0.01)
     }
 }

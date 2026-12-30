@@ -1,0 +1,17 @@
+Geographical data © GeoNames contributors
+https://www.geonames.org/
+
+The source data and this adapted place index are available under the
+Creative Commons Attribution 4.0 International License (CC BY 4.0).
+https://creativecommons.org/licenses/by/4.0/
+
+Calc84 selected populated places, omitted unused fields, combined identical
+coordinates, added US state abbreviations and assigned distance limits by
+population. The resulting binary index includes 55,090 places. A nearby
+place is an estimate based on a center point. Data is provided as is, without
+warranty. GeoNames does not endorse Calc84.
+
+GeoNames cities1000 data dated 2026-12-30
+https://download.geonames.org/export/dump/cities1000.zip
+SHA-256 of cities1000.txt
+b9651c917a3f934314f0db259690315394d92ba1747ae49d428cb137ed092130

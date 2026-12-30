@@ -474,11 +474,31 @@ extension Calc84UITests {
             Thread.sleep(forTimeInterval: dwell)
             XCTAssertTrue(options.isHittable)
             if details {
+                try checkViewerPhotoControls()
+                let a = app.buttons["media.viewer.thumbnail.0"]
+                let b = app.buttons["media.viewer.thumbnail.1"]
+                waitForStableControl(b)
+                checkTarget(a)
+                checkTarget(b, beside: [app.buttons["media.viewer.details"]])
+                // Adjacent filmstrip targets may share an edge.
+                XCTAssertLessThanOrEqual(a.frame.maxX, b.frame.minX + 0.5)
+                XCTAssertTrue(b.isSelected && !a.isSelected)
+                XCTAssertLessThanOrEqual(b.frame.maxY, app.buttons["media.viewer.details"].frame.minY)
                 try captureCalculator("walk-viewer")
+                // Both images use the same seed. Verify which page is active
+                // before editing the second one's tags.
+                a.tap()
+                XCTAssertTrue(observeUI { a.isSelected && !b.isSelected })
+                waitForStableControl(b)
+                b.tap()
+                XCTAssertTrue(observeUI { b.isSelected && !a.isSelected })
                 options.tap()
+                let lock = app.buttons.matching(NSPredicate(format: "label == %@", "Lock & Return to Calculator"))
+                XCTAssertTrue(observeUI { lock.allElementsBoundByIndex.contains(where: { $0.isHittable }) })
                 tap("Details")
                 let info = app.navigationBars["Details"]
                 XCTAssertTrue(info.waitForExistence(timeout: 5))
+                try verifyViewerTagEdits(reopening: item)
                 tap("Done")
                 XCTAssertTrue(info.waitForNonExistence(timeout: 5))
                 ready(close)
@@ -547,5 +567,93 @@ extension Calc84UITests {
         visit(library, showing: app.buttons["library.filterMenu"])
         ready(app.buttons["2 Snaps"])
         checkGrid(columns: 5)
+    }
+
+    /// Both snaps start with the shared tag "coastal". Reopen the viewer
+    /// between writes so an unsaved editor draft cannot satisfy this check.
+    private func verifyViewerTagEdits(reopening photo: XCUIElement) throws {
+        let details = app.navigationBars["Details"]
+        let row = app.buttons["media.editTags"].firstMatch
+        let editor = app.navigationBars["Tags"]
+        let field = app.textFields["media.tags.field"]
+        let existing = app.textFields.matching(identifier: "media.tags.existing")
+        let save = app.buttons["media.tags.save"]
+        let keyboard = app.keyboards.firstMatch
+        func checkTags(_ names: [String], line: UInt = #line) {
+            waitForInteractive(row, line: line)
+            XCTAssertTrue(observeUI {
+                let tags = (row.value as? String ?? "").components(separatedBy: " · ")
+                return tags.count == names.count && Set(tags) == Set(names)
+            }, "Details didn't reflect the saved tags", line: line)
+        }
+        func openEditor() {
+            waitForStableControl(row)
+            row.tap()
+            XCTAssertTrue(editor.waitForExistence(timeout: 5))
+            waitForStableControl(field)
+            XCTAssertTrue(field.label == "Add tags" || field.placeholderValue == "Add tags")
+            XCTAssertTrue(save.exists && !save.isEnabled)
+            XCTAssertEqual(save.label, "Save")
+        }
+        func commit(_ expected: [String]) {
+            waitForInteractive(save)
+            save.tap()
+            XCTAssertTrue(editor.waitForNonExistence(timeout: 10))
+            XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+            checkTags(expected)
+        }
+        func remove(_ name: String) {
+            let button = app.buttons.matching(identifier: "media.tags.remove")
+                .matching(NSPredicate(format: "label == %@", "Remove " + name)).firstMatch
+            waitForStableControl(button)
+            button.tap()
+            XCTAssertTrue(button.waitForNonExistence(timeout: 5))
+        }
+
+        checkMediumDetails()
+        checkTags(["coastal"])
+        openEditor()
+        XCTAssertEqual(existing.count, 1)
+        field.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        field.typeText("wave, sunset\n")
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(existing.count, 3)
+        commit(["coastal", "wave", "sunset"])
+
+        details.buttons["Done"].tap()
+        XCTAssertTrue(details.waitForNonExistence(timeout: 5))
+        let close = app.buttons["media.viewer.close"]
+        waitForInteractive(close)
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        waitForStableControl(photo)
+        photo.tap()
+        let info = app.buttons["media.viewer.details"]
+        waitForInteractive(info)
+        info.tap()
+        checkMediumDetails()
+        checkTags(["coastal", "wave", "sunset"])
+        openEditor()
+        remove("coastal")
+        let suggestion = app.buttons.matching(identifier: "media.tags.suggestion").firstMatch
+        waitForStableControl(suggestion)
+        XCTAssertTrue(suggestion.label.contains("coastal"))
+        XCTAssertEqual(existing.count, 2)
+        try captureCalculator("walk-tags-edit")
+        suggestion.tap()
+        XCTAssertTrue(suggestion.waitForNonExistence(timeout: 5))
+        let wave = existing.element(boundBy: 0)
+        waitForStableControl(wave)
+        XCTAssertEqual(wave.value as? String, "wave")
+        wave.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        wave.typeText("s")
+        XCTAssertEqual(wave.value as? String, "waves")
+        commit(["coastal", "waves", "sunset"])
+        openEditor()
+        remove("waves")
+        remove("sunset")
+        commit(["coastal"])
     }
 }

@@ -5,27 +5,42 @@ import CalcCore
 
 /// Freeze both the affected IDs and the kind of operation before presenting
 /// the alert. A filter change can never turn a move into a permanent deletion.
-struct LibraryDeletion {
+struct LibraryDeletion: Identifiable {
+    let id = UUID()
     let generation: UUID
     let eligible: [VaultItem]
-    let protectedCount: Int
+    let locked: [VaultItem]
+    var protectedCount: Int { locked.count }
+    var total: Int { eligible.count + locked.count }
     let permanently: Bool
 
     init(items: [VaultItem], generation: UUID, permanently: Bool) {
         self.generation = generation
         self.permanently = permanently
         eligible = items.filter { !$0.isDeletionProtected }
-        protectedCount = items.count - eligible.count
+        locked = items.filter(\.isDeletionProtected)
     }
 
     func matches(_ current: [VaultItem], session: UUID) -> Bool {
         guard session == generation, !eligible.isEmpty else { return false }
+        guard stillLocked(in: current, session: session) else { return false }
         let ids = Set(eligible.map(\.id))
         guard ids.count == eligible.count else { return false }
         let found = current.filter { ids.contains($0.id) }
         return found.count == eligible.count && found.allSatisfy {
             $0.visible && !$0.isDeletionProtected && ($0.deletedAt != nil) == permanently
         } && Set(found.map(\.id)) == ids
+    }
+
+    func stillLocked(in current: [VaultItem], session: UUID) -> Bool {
+        guard session == generation else { return false }
+        guard !locked.isEmpty else { return true }
+        let ids = Set(locked.map(\.id))
+        let found = current.filter { ids.contains($0.id) && $0.visible && $0.isDeletionProtected }
+        // Invalidate the review if a lock, name, or a privacy flag changed.
+        guard ids.count == locked.count, found.count == ids.count, Set(found.map(\.id)) == ids else { return false }
+        let byID = Dictionary(uniqueKeysWithValues: found.map { ($0.id, $0) })
+        return locked.allSatisfy { byID[$0.id] == $0 }
     }
 
     private var subject: String {
@@ -36,21 +51,38 @@ struct LibraryDeletion {
         return type?.conforms(to: .image) == true ? "Photo" : "File"
     }
     var title: String {
-        if eligible.isEmpty { return "Protected from Deletion" }
+        if eligible.isEmpty { return "Photo Lock Is On" }
+        if protectedCount > 0 {
+            let count = "\(eligible.count.formatted()) of \(total.formatted())"
+            return permanently ? "Permanently Delete \(count)?" : "Delete \(count)?"
+        }
         return permanently ? "Permanently Delete \(subject)?" : "Delete \(subject)?"
+    }
+    var reviewAction: String {
+        "Review \(protectedCount.formatted()) Locked"
+    }
+    var confirmAction: String? {
+        guard !eligible.isEmpty else { return nil }
+        if permanently { return "Permanently Delete \(eligible.count.formatted())" }
+        return "Move \(eligible.count.formatted()) to Recently Deleted"
     }
     var detail: String {
         if eligible.isEmpty {
-            return "Turn off Photo Lock in Details or Settings first."
+            return "All selected items have Photo Lock. Nothing can be deleted."
         }
-        let excluded = protectedCount == 0 ? "" : (protectedCount == 1
-            ? "\n\n1 protected item will stay." : "\n\n\(protectedCount.formatted()) protected items will stay.")
+        if protectedCount > 0 {
+            let kept = protectedCount == 1 ? "1 item has Photo Lock and will stay." :
+                "\(protectedCount.formatted()) items have Photo Lock and will stay."
+            let action = permanently ? "Deleting the others can’t be undone. Copies in Photos and past backups will stay." :
+                "You can restore the rest from Recently Deleted."
+            return kept + " " + action
+        }
         if permanently {
-            return "This can’t be undone. Copies in previous backups and Photos will stay." + excluded
+            return "This can’t be undone. Copies in previous backups and Photos will stay."
         }
         return (eligible.count == 1
             ? "This \(subject.lowercased()) will move to Recently Deleted. You can restore it there at any time."
-            : "These items will move to Recently Deleted. You can restore them there at any time.") + excluded
+            : "These items will move to Recently Deleted. You can restore them there at any time.")
     }
 }
 
@@ -61,20 +93,140 @@ private struct LibraryDeletionAlert: ViewModifier {
 
     func body(content: Content) -> some View {
         content.photoSafetyAlert(pending?.title ?? "", isPresented: Binding(
-            get: { pending != nil && vault.unlocked },
+            get: { pending?.locked.isEmpty == true && vault.unlocked },
             set: { if !$0 { pending = nil } }
         ), presenting: pending, action: { request in
             request.eligible.isEmpty ? nil : (request.permanently ? "Delete" : "Move")
-        }, message: { $0.detail }) { request in
-            Task { @MainActor in
-                guard vault.unlocked, !vault.busy,
-                      request.matches(vault.items, session: vault.generation) else { return }
-                if await vault.updateMany(request.eligible, deleted: true, permanently: request.permanently) {
-                    completed()
-                }
+        }, message: { $0.detail }, perform: delete)
+        .sheet(item: Binding(get: {
+            guard let request = pending, !request.locked.isEmpty, vault.unlocked else { return nil as LibraryDeletion? }
+            return request
+        }, set: { pending = $0 })) { request in
+            LockedSelectionReview(request: request, cancel: { pending = nil }) {
+                guard pending?.id == request.id else { return }
+                pending = nil
+                delete(request)
             }
         }
         .onChange(of: vault.generation) { _, _ in pending = nil }
+    }
+
+    private func delete(_ request: LibraryDeletion) {
+        Task { @MainActor in
+            guard vault.unlocked, !vault.busy,
+                  request.matches(vault.items, session: vault.generation) else { return }
+            if await vault.updateMany(request.eligible, deleted: true, permanently: request.permanently) {
+                completed()
+            }
+        }
+    }
+}
+
+/// Keep review read-only. Hidden media stay opaque even if the user previously
+/// approved viewing them, and no action here changes any protection setting.
+private struct LockedSelectionReview: View {
+    let request: LibraryDeletion
+    let cancel: () -> Void
+    let confirm: () -> Void
+    @EnvironmentObject private var vault: VaultModel
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.calc84Theme) private var theme
+    @State private var detent = PresentationDetent.medium
+
+    private var valid: Bool {
+        guard vault.unlocked else { return false }
+        if request.eligible.isEmpty { return request.stillLocked(in: vault.items, session: vault.generation) }
+        return request.matches(vault.items, session: vault.generation)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if !valid {
+                    ContentUnavailableView("Selection Changed", systemImage: "lock", description:
+                        Text("Nothing was deleted. Select your items again."))
+                } else if request.eligible.isEmpty {
+                    lockedList
+                } else {
+                    summary
+                }
+            }
+            .navigationTitle(request.eligible.isEmpty ? "Photo Locked" : "Review Selection")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(request.eligible.isEmpty ? "Done" : "Cancel", action: cancel)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large], selection: $detent)
+        .presentationDragIndicator(.visible)
+        .onAppear { if textSize.isAccessibilitySize || request.eligible.isEmpty { detent = .large } }
+        .onChange(of: valid) { _, allowed in if !allowed { cancel() } }
+    }
+
+    private var summary: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                Text(request.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text(request.detail).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                NavigationLink {
+                    lockedList.navigationTitle("Photo Locked")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .onAppear { detent = .large }
+                } label: {
+                    HStack(spacing: 12) {
+                        Label(request.reviewAction, systemImage: "lock.fill")
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right").font(.footnote.bold()).foregroundStyle(.secondary)
+                    }
+                    .padding()
+                    .background(Calc84Palette.color(.surface, theme: theme), in: RoundedRectangle(cornerRadius: 18))
+                }
+                .buttonStyle(.plain).accessibilityIdentifier("library.delete.reviewLocked")
+            }
+            .padding(.horizontal, 20).padding(.vertical, 16)
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let action = request.confirmAction {
+                Button(role: .destructive, action: confirm) {
+                    Text(action).font(.headline).multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .accessibilityIdentifier("library.delete.eligible")
+                .buttonStyle(.borderedProminent).tint(.red)
+                .buttonBorderShape(.capsule)
+                .disabled(vault.busy || !valid)
+                .padding(.horizontal, 20).padding(.bottom, 12)
+            }
+        }
+    }
+
+    private var lockedList: some View {
+        List {
+            Section {
+                ForEach(request.locked) { item in
+                    HStack(spacing: 12) {
+                        Group {
+                            if item.isPreviewHidden { HiddenCover() }
+                            else { LibraryThumbnail(item: item, engine: vault.engine) }
+                        }
+                        .frame(width: 56, height: 56)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .accessibilityHidden(true)
+                        Text(item.isPreviewHidden ? (item.isVideoPreview ? "Hidden video" : "Hidden photo") : item.name)
+                            .lineLimit(2).truncationMode(.middle)
+                        Spacer(minLength: 0)
+                        Image(systemName: "lock.fill").foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("library.delete.lockedItem")
+                }
+            } header: { Text("These items will stay") } footer: {
+                Text("Photo Lock prevents deletion. You can turn it off separately in Details or Settings.")
+            }
+        }
     }
 }
 
