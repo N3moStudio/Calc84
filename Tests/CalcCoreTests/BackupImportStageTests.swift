@@ -56,6 +56,127 @@ final class BackupImportStageTests: XCTestCase {
         return job
     }
 
+    func testChangingPhotoLockOnDiskInvalidatesPendingMoveAndPermanentRemoval() throws {
+        let item = try repo.add(data: bytes, name: "second.jpg", contentType: "public.jpeg")
+        let stale = VaultRepository(root: root)
+        try stale.unlock(credential: credential)
+        try repo.setDeletionProtection(ids: [item.id], enabled: true)
+        let protected = try Data(contentsOf: index)
+        XCTAssertThrowsError(try stale.updateMany(ids: [item.id], deleted: true))
+        XCTAssertThrowsError(try stale.remove(id: item.id))
+        XCTAssertEqual(try Data(contentsOf: index), protected)
+        try reopen()
+        XCTAssertTrue(repo.items.first { $0.id == item.id }?.isDeletionProtected == true)
+        XCTAssertEqual(try repo.contents(of: item.id), bytes)
+    }
+
+    func testPurgeCannotRemoveAnUnownedFileOrDetachAnotherPhotosPreview() throws {
+        let photo = try repo.add(data: bytes, name: "second.jpg", contentType: "public.jpeg")
+        let thumbnail = try repo.add(data: Data([1, 2, 3]), name: "thumb.jpg", contentType: "public.jpeg")
+        try repo.associate(primary: photo.id, companion: nil, thumbnail: thumbnail.id)
+        let unknown = UUID()
+        try bytes.write(to: url(unknown))
+        let saved = try Data(contentsOf: index)
+        XCTAssertThrowsError(try repo.removeMany(ids: [unknown, photo.id]))
+        XCTAssertThrowsError(try repo.remove(id: thumbnail.id))
+        XCTAssertEqual(try Data(contentsOf: index), saved)
+        XCTAssertEqual(try Data(contentsOf: url(unknown)), bytes)
+        try reopen()
+        XCTAssertEqual(try repo.contents(of: photo.id), bytes)
+        XCTAssertEqual(try repo.contents(of: thumbnail.id), Data([1, 2, 3]))
+    }
+
+    func testInterruptedRemovalResumesOnlyAfterTheExactCommitAndUnlock() throws {
+        // The valid earlier index contains only the protected original. Reuse
+        // it to simulate an atomic commit that drops the entire second snap.
+        let after = try Data(contentsOf: index)
+        let photo = try repo.add(data: bytes, name: "second.jpg", contentType: "public.jpeg")
+        let thumb = try repo.add(data: Data([4]), name: "thumb.jpg", contentType: "public.jpeg")
+        let mov = try repo.add(data: Data([5]), name: "paired.mov", contentType: "com.apple.quicktime-movie")
+        try repo.associate(primary: photo.id, companion: mov.id, thumbnail: thumb.id)
+        try repo.update(id: photo.id, deleted: true)
+        let ids: Set<UUID> = [photo.id, thumb.id, mov.id]
+        let before = try Data(contentsOf: index)
+        var early = try staged()
+        try early.recordRemoval(ids: ids, after: after, header: header, key: key)
+        try reopen()
+        XCTAssertEqual(try Data(contentsOf: index), before)
+        XCTAssertFalse(fm.fileExists(atPath: early.directory.path))
+        for id in ids { _ = try repo.contents(of: id) }
+
+        var late = try staged()
+        try late.recordRemoval(ids: ids, after: after, header: header, key: key)
+        repo.lock()
+        try VaultRepository.write(after, to: index)
+        // Interrupted again, after just the preview was removed.
+        try fm.removeItem(at: url(thumb.id))
+        XCTAssertThrowsError(try repo.unlock(password: "unrelated disposable recovery"))
+        XCTAssertTrue(fm.fileExists(atPath: url(mov.id).path))
+        XCTAssertTrue(fm.fileExists(atPath: url(photo.id).path))
+        try reopen()
+        try reopen()
+        XCTAssertEqual(try Data(contentsOf: index), after)
+        for id in ids { XCTAssertFalse(fm.fileExists(atPath: url(id).path)) }
+        XCTAssertFalse(fm.fileExists(atPath: late.directory.path))
+    }
+
+    func testInterruptedRemovalPreservesReplacementsAndUnrelatedFiles() throws {
+        let after = try Data(contentsOf: index)
+        let item = try repo.add(data: bytes, name: "second.jpg", contentType: "public.jpeg")
+        var job = try staged()
+        try job.recordRemoval(ids: [item.id], after: after, header: header, key: key)
+        repo.lock()
+        try VaultRepository.write(after, to: index)
+        try fm.moveItem(at: url(item.id), to: folder.appendingPathComponent("held"))
+        let replacement = Data(repeating: 0x25, count: bytes.count)
+        let unrelated = url(UUID())
+        try replacement.write(to: url(item.id))
+        try bytes.write(to: unrelated)
+        try reopen()
+        XCTAssertEqual(try Data(contentsOf: url(item.id)), replacement)
+        XCTAssertEqual(try Data(contentsOf: unrelated), bytes)
+        XCTAssertFalse(fm.fileExists(atPath: job.directory.path))
+    }
+
+    func testRemovalRefusesAmbiguousOwnershipAndReceiptFailure() throws {
+        let first = try repo.add(data: bytes, name: "a.jpg", contentType: "public.jpeg")
+        let second = try repo.add(data: bytes, name: "b.jpg", contentType: "public.jpeg")
+        let thumb = try repo.add(data: Data([1]), name: "thumb.jpg", contentType: "public.jpeg")
+        try repo.associate(primary: first.id, companion: nil, thumbnail: thumb.id)
+        try repo.associate(primary: second.id, companion: nil, thumbnail: thumb.id)
+        let before = try Data(contentsOf: index)
+        XCTAssertThrowsError(try repo.remove(id: first.id))
+        let blocked = root.appendingPathComponent(".calc84-imports")
+        try bytes.write(to: blocked)
+        XCTAssertThrowsError(try repo.removeMany(ids: [first.id, second.id]))
+        XCTAssertEqual(try Data(contentsOf: index), before)
+        XCTAssertEqual(try Data(contentsOf: blocked), bytes)
+        try reopen()
+        XCTAssertEqual(try repo.contents(of: thumb.id), Data([1]))
+        XCTAssertEqual(try repo.contents(of: first.id), bytes)
+        XCTAssertEqual(try repo.contents(of: second.id), bytes)
+    }
+
+    func testRemovalNeverTreatsAnUnselectedOriginalAsAnAttachment() throws {
+        let first = try repo.add(data: bytes, name: "one.jpg", contentType: "public.jpeg")
+        let second = try repo.add(data: bytes, name: "two.jpg", contentType: "public.jpeg")
+        let valid = repo.items
+        for motion in [false, true] {
+            var linked = VaultManifest(items: valid)
+            let i = try XCTUnwrap(linked.items.firstIndex { $0.id == first.id })
+            if motion { linked.items[i].companionID = second.id }
+            else { linked.items[i].thumbnailID = second.id }
+            let fixture = try VaultCrypto.seal(JSONEncoder().encode(linked), key: key,
+                                               context: VaultRepository.context(header, "manifest"))
+            try VaultRepository.write(fixture, to: index)
+            try reopen()
+            XCTAssertThrowsError(try repo.remove(id: first.id))
+            XCTAssertEqual(try Data(contentsOf: index), fixture)
+            XCTAssertEqual(try repo.contents(of: first.id), bytes)
+            XCTAssertEqual(try repo.contents(of: second.id), bytes)
+        }
+    }
+
     func testOnlyAuthenticatedUnlockReclaimsUnpublishedAndPartlyMovedImports() throws {
         let before = try Data(contentsOf: index)
         let early = try staged()

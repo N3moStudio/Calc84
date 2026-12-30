@@ -10,9 +10,9 @@ import Darwin
 import Glibc
 #endif
 
-/// Private, same-volume scratch space for *this* destination. A cancelled
-/// import rolls back immediately. After process termination a later launch
-/// can reclaim the exact same work without sweeping arbitrary .enc files.
+/// Private, same-volume scratch space for *this* destination. A later launch
+/// can finish an interrupted import rollback or permanent removal without
+/// sweeping arbitrary .enc files.
 struct BackupImportStage {
     private static let launch = UUID()
     private static let manager = FileManager.default
@@ -73,6 +73,8 @@ struct BackupImportStage {
         let folder: Identity
         let work: Identity
         let destination: Identity
+        // Retain the existing receipt encoding. Only this exact encrypted
+        // index permits cleanup: before an import or after a permanent delete.
         var previousIndex: Data?
         var resources = [Resource]()
     }
@@ -137,13 +139,17 @@ struct BackupImportStage {
         try VaultRepository.write(bytes, to: job.appendingPathComponent("receipt"))
     }
 
+    private func validateLocation() throws {
+        guard try Identity(root, directory: true) == receipt.destination,
+              try Identity(job, directory: true) == receipt.folder,
+              try Identity(directory, directory: true) == receipt.work else { throw VaultError.changed }
+    }
+
     /// Publish only new reserved IDs. The existing index remains byte-for-byte
     /// unchanged until all moves and the final review checks have succeeded.
     mutating func publish(ids: [UUID], index: Data, header: VaultHeader, key: SymmetricKey) throws {
         guard !ids.isEmpty else { return }
-        guard try Identity(root, directory: true) == receipt.destination,
-              try Identity(job, directory: true) == receipt.folder,
-              try Identity(directory, directory: true) == receipt.work else { throw VaultError.changed }
+        try validateLocation()
         receipt.resources = try ids.map { id in
             try Task.checkCancellation()
             let file = directory.appendingPathComponent(id.uuidString + ".enc")
@@ -159,9 +165,37 @@ struct BackupImportStage {
         }
     }
 
+    /// The caller has already checked ownership and Photo Lock. Bind each
+    /// existing file to the index which will no longer reference it. A crash
+    /// before that index is committed must leave every original in place.
+    mutating func recordRemoval(ids: Set<UUID>, after index: Data, header: VaultHeader, key: SymmetricKey) throws {
+        try validateLocation()
+        receipt.resources = try ids.compactMap { id in
+            try Task.checkCancellation()
+            let file = root.appendingPathComponent(id.uuidString + ".enc")
+            do { return Resource(id: id, file: try Identity(file, directory: false)) }
+            catch let error as NSError where error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT) {
+                return nil // No file to reclaim and no authority to remove a later replacement.
+            }
+        }
+        receipt.previousIndex = Data(SHA256.hash(data: index))
+        try save((header, key))
+    }
+
+    static func remove(ids: Set<UUID>, from root: URL, header: VaultHeader, key: SymmetricKey,
+                       after index: Data, commit: () throws -> Void) throws {
+        var stage = try Self(root: root, library: (header, key))
+        var committed = false
+        defer { stage.finish(removingFiles: committed) }
+        try stage.recordRemoval(ids: ids, after: index, header: header, key: key)
+        try Task.checkCancellation()
+        try commit()
+        committed = true
+    }
+
     /// Cleanup is repeatable even after a second interruption. A replaced or
     /// inaccessible path is left alone. Keep the receipt on an I/O failure.
-    private static func rollback(_ receipt: Receipt, in root: URL) throws {
+    private static func removeTrackedFiles(_ receipt: Receipt, in root: URL) throws {
         for resource in receipt.resources {
             let file = root.appendingPathComponent(resource.name)
             do {
@@ -176,12 +210,16 @@ struct BackupImportStage {
     }
 
     func finish(committed: Bool) {
+        finish(removingFiles: !committed)
+    }
+
+    private func finish(removingFiles: Bool) {
         do {
             _ = try Identity(base, directory: true)
             guard try Identity(job, directory: true) == receipt.folder,
                   try Identity(base.deletingLastPathComponent(), directory: true) == receipt.destination
             else { throw VaultError.changed }
-            if !committed { try Self.rollback(receipt, in: root) }
+            if removingFiles { try Self.removeTrackedFiles(receipt, in: root) }
             try Self.discard(job, in: base, receipt: receipt)
         } catch { Self.retry.add(receipt.transaction) }
     }
@@ -235,7 +273,7 @@ struct BackupImportStage {
                     let reserved = Set(receipt.resources.map(\.id))
                     if !reserved.isSubset(of: keep) {
                         guard keep.isDisjoint(with: reserved), Data(SHA256.hash(data: index)) == previous else { continue }
-                        try rollback(receipt, in: root)
+                        try removeTrackedFiles(receipt, in: root)
                     }
                 }
                 try discard(job, in: base, receipt: receipt)

@@ -632,6 +632,8 @@ public final class VaultRepository {
         }
         next.touchAlbums(changedAlbums)
         cleanAlbumCovers(&next)
+        // Another open instance may have applied Photo Lock after the review.
+        if deleted != nil { _ = try committedIndex() }
         try persist(next, key: key, header: header); manifest = next
     }
     public func albumPreferences() throws -> [String: AlbumPreference] {
@@ -873,17 +875,35 @@ public final class VaultRepository {
         guard !requested.isEmpty else { return }
         var ids = requested
         for item in next.items where requested.contains(item.id) {
-            if let companion = item.companionID { ids.insert(companion) }
-            if let thumbnail = item.thumbnailID { ids.insert(thumbnail) }
+            if let companion = item.companionID {
+                guard self.item(for: companion)?.isCompanion == true else { throw VaultError.changed }
+                ids.insert(companion)
+            }
+            if let thumbnail = item.thumbnailID {
+                guard self.item(for: thumbnail)?.isThumbnail == true else { throw VaultError.changed }
+                ids.insert(thumbnail)
+            }
         }
         try checkDeletion(ids, in: next.items)
+        // Only primary items can be selected. Fail the entire operation if a
+        // stale selection includes an unknown ID or a surviving owner would
+        // lose its thumbnail or paired video.
+        _ = try selectedIndices(requested)
         next.items.removeAll { ids.contains($0.id) }
+        guard next.items.allSatisfy({ item in
+            item.companionID.map(ids.contains) != true && item.thumbnailID.map(ids.contains) != true
+        }) else { throw VaultError.changed }
         next.cloudPreferences?.remove(ids)
         cleanAlbumCovers(&next)
-        // Commit the complete selection once before removing encrypted assets.
-        // A failed manifest write leaves all selected files and metadata intact.
-        try persist(next, key: key, header: header); manifest = next
-        for id in ids { try? fm.removeItem(at: assetURL(id)) }
+        // Prepare the exact index once. An authenticated unlock can then
+        // finish deleting only these files if iOS stops the app after commit.
+        let index = try encryptedIndex(next, key: key, header: header)
+        try BackupImportStage.remove(ids: ids, from: root, header: header, key: key, after: index) {
+            _ = try committedIndex()
+            try Task.checkCancellation()
+            try Self.write(index, to: root.appendingPathComponent("index.enc"))
+            manifest = next
+        }
     }
 
     public func cloudPreferences() throws -> CloudPreferences {
@@ -1960,11 +1980,14 @@ public final class VaultRepository {
     }
     private func assetURL(_ id: UUID) -> URL { root.appendingPathComponent(id.uuidString + ".enc") }
     static func context(_ header: VaultHeader, _ item: String) -> String { "Calc84/v\(header.version)/\(header.id.uuidString)/\(item)" }
-    private func persist(_ next: VaultManifest, key: SymmetricKey, header: VaultHeader) throws {
+    private func encryptedIndex(_ next: VaultManifest, key: SymmetricKey, header: VaultHeader) throws -> Data {
         try LibraryOrganization.validate(next)
         let encoded = try JSONEncoder().encode(next)
         guard encoded.count + 28 <= VaultLimits.manifestBytes else { throw VaultError.limit }
-        try Self.write(VaultCrypto.seal(encoded, key: key, context: Self.context(header, "manifest")), to: root.appendingPathComponent("index.enc"))
+        return try VaultCrypto.seal(encoded, key: key, context: Self.context(header, "manifest"))
+    }
+    private func persist(_ next: VaultManifest, key: SymmetricKey, header: VaultHeader) throws {
+        try Self.write(encryptedIndex(next, key: key, header: header), to: root.appendingPathComponent("index.enc"))
     }
     private static func decodeManifest(_ encrypted: Data, header: VaultHeader, key: SymmetricKey) throws -> VaultManifest {
         let data = try VaultCrypto.open(encrypted, key: key, context: context(header, "manifest"))
