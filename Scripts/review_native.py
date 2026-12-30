@@ -386,6 +386,7 @@ class Review:
                                   r'QA_DETAILS bar=\d{1,4} row=-?\d{1,4} ready=(?:true|false)|'
                                   r'QA_TAB line=\d{1,4} arrived=(?:true|false) library=(?:true|false) collections=(?:true|false) search=(?:true|false)|'
                                   r'QA_EXPORT verified=(?:true|false) check=(?:true|false) cancelled=(?:true|false) locked=(?:true|false)|'
+                                  r'QA_FILE_ERROR kind=(?:1[0-6]|[0-9]) recover=(?:true|false)\b|'
                                   r'QA_BOUNDS line=\d{1,4} x=-?\d{1,4} y=-?\d{1,4} w=\d{1,4} h=\d{1,4}|'
                                   r'QA_TARGET line=\d{1,4} exists=(?:true|false) enabled=(?:true|false) hit=(?:true|false)|'
                                   r'QA_(?:NUMBERED|CAMERA|SETUP|SORT|REIMPORT) state=[01]{7}\b|'

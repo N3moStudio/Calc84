@@ -394,6 +394,21 @@ extension Calc84UITests {
         guard apply.waitForExistence(timeout: 30) else {
             // Keep field contents, filenames and errors out of the log.
             let inline = app.descendants(matching: .any)["backup.reviewError"].firstMatch
+            if inline.exists {
+                // Only emit a fixed category for this synthetic test. Never
+                // include the underlying error, which can name a Files URL.
+                let categories = [
+                    "password is incorrect", "incomplete or unsupported",
+                    "Free up at least", "already exists", "Unlock your library",
+                    "could not be found", "library changed", "this version supports",
+                    "permission", "doesn’t exist", "couldn’t be opened", "couldn’t be saved",
+                    "no such file", "cancelled", "Use at least 14", "couldn’t be moved"
+                ]
+                let label = inline.label
+                let category = categories.firstIndex { label.localizedCaseInsensitiveContains($0) } ?? categories.count
+                let recover = app.buttons["Recover Intact Files"].exists
+                print("QA_FILE_ERROR kind=\(category) recover=\(recover)")
+            }
             let state = [review.exists && review.isEnabled, app.buttons["Cancel Check"].exists,
                          inline.exists, app.alerts["Couldn’t Add Backup"].exists,
                          app.navigationBars["Review Import"].exists, key.exists,

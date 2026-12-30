@@ -100,7 +100,9 @@ jobs:
       - name: Prepare one disposable iPhone 17 Pro Max
         run: |
           test "$(uname -m)" = arm64
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           xcodebuild -version
+          rustup target add aarch64-apple-ios-sim aarch64-apple-ios
           brew install xcodegen
           python3 Scripts/prepare_mega.py --simulator
           python3 Scripts/prepare_simulator.py
@@ -131,7 +133,7 @@ jobs:
       - name: Verify password backup, Files dismissal and photo album journeys
         if: env.CHECKS == 'imports'
         run: python3 -u Scripts/review_native.py --phase imports
-      - name: Verify saved file bytes, password check and import
+      - name: Verify saved bytes, password check, duplicate review and resume
         if: env.CHECKS == 'filecheck'
         run: python3 -u Scripts/review_native.py --phase filecheck
       - name: Verify password export, Files reimport, recovery and background protection
