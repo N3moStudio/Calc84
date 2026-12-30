@@ -66,19 +66,16 @@ jobs:
         # Reuse one simulator build for these checks on a single Mac.
         # Only a full run is eligible for the coverage and acceptance checks.
         include:
-          # Keep the picker and protection walkthrough independent of media setup.
-          - {phase: walkthrough, second: '', host: macos-15}
-          - {phase: setup, second: '', host: macos-15}
-          - {phase: designs, second: '', host: macos-26}
-          - {phase: appearance, second: devices, host: macos-15}
-          - {phase: journey, second: '', host: macos-26}
-          # Keep long Files journeys out of the existing 120-minute journey
-          # step. The second step starts from a fresh 17 Pro Max on this Mac.
+          # Pair short and long groups to request four ARM Macs instead of six.
+          # Each phase retains a separate simulator, result and evidence folder.
+          - {phase: walkthrough, second: devices, host: macos-15}
+          - {phase: setup, second: appearance, host: macos-26}
+          - {phase: journey, second: designs, host: macos-26}
           - {phase: media, second: multi, host: macos-15}
     runs-on: ${{ matrix.host }}
     # Each phase keeps its own time budget. Paired phases reuse the
     # generated project and SDK, never an installed app or a simulator.
-    timeout-minutes: ${{ matrix.second != '' && 235 || matrix.phase == 'walkthrough' && 165 || 145 }}
+    timeout-minutes: ${{ matrix.phase == 'walkthrough' && 260 || 235 }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
       CALC84_SIMULATOR_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-2
@@ -171,7 +168,8 @@ jobs:
           report = json.loads(Path('.build/review/native-review.json').read_text())
           for group, states in {
               'file-password': {'review-file-protection'},
-              'photos-recovery': {'review-photos-interrupted', 'review-photos-after-retry'},
+              'photos-recovery': {'review-photos-interrupted', 'review-photos-stop-confirm', 'review-photos-after-retry'},
+              'photos-partial': {'review-photos-partial', 'review-photos-resumed'},
               'backup-resume': {'review-resume-backup'},
               'backup-route': {
                   'review-overlap-review', 'review-overlap-organization', 'review-overlap-complete', 'review-overlap-library',
@@ -180,15 +178,27 @@ jobs:
           }.items():
               if set(report['extraScreens'].get(group, {})) != states:
                   raise SystemExit('Missing ' + group + ' screenshots')
-          if len(set(report['extraScreens']['photos-recovery'].values())) != 2:
-              raise SystemExit('Photos must show distinct pending and completed states')
+          if len(set(report['extraScreens']['photos-recovery'].values())) != 3:
+              raise SystemExit('Photos must show distinct pending, confirmation and completed states')
           for check in (
+              'Calc84AppTests/PhotosColdLaunchTests/testStageRealPhotosForColdLaunch',
+              'Calc84UITests/Calc84UITests/testPartialPhotoImportSurvivesColdLaunch',
+              'Calc84AppTests/PhotosColdLaunchTests/testVerifyRealPhotosAfterColdLaunch',
               'Calc84UITests/Calc84UITests/testPhotosImportSurvivesTerminationAtAccessPrompt',
+              'Calc84AppTests/QuickCameraTests/testUnavailableOrDeniedCameraCanCloseWithoutCapture',
+              'Calc84AppTests/BackupSelectionTests/testSingleSetupVerifiesOnAddAndCanRetryCreationWithoutThePickerCopy',
+              'Calc84AppTests/BackupSelectionTests/testSingleSetupBindsKeyToSelectionAndDiscardsCancelledOrStaleResults',
+              'Calc84AppTests/LibraryContentStoreTests/testAlbumEditorExplainsOnlyUnchangedVisibleMemberships',
               'Calc84AppTests/PhotoImportInterruptionTests/testPhotoImportRecoversAfterDeactivationAndFreshLibraryUnlock',
+              'Calc84AppTests/PhotoImportInterruptionTests/testRetryKeepsMissingMiddleItemWhenPicksDoNotMatch',
+              'Calc84UITests/Calc84UITests/testPhotosStopInterruptedImportPreservesOriginal',
+              'Calc84AppTests/PhotoImportInterruptionTests/testStopPhotoImportKeepsCommittedCopiesAndPendingFiles',
+              'Calc84AppTests/PhotoImportInterruptionTests/testUnreadablePhotoSelectionRequiresFreshConfirmationAfterRelock',
+              'Calc84AppTests/PhotoImportInterruptionTests/testPhotoImportBannerFitsCompactAndAccessibilityText',
               'Calc84AppTests/PhotosRestoreTests/testPhotosAlreadyStagedDoNotNeedAnotherTemporaryCopy',
           ):
               if check not in report['passed']:
-                  raise SystemExit('Missing Photos import check ' + check)
+                  raise SystemExit('Missing import or camera check ' + check)
           PY
           python3 Scripts/review_gallery.py .build/phases/screens .build/review/native-review.json "$RUNNER_TEMP/Calc84-Comparison"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
