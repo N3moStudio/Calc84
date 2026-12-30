@@ -197,6 +197,7 @@ public actor VaultEngine {
         try repository.restoreRecoverable(from: from, password: password)
     }
     public func restorationRecoveredMetadata() -> Bool { repository.restorationRecoveredMetadata }
+    public func restoredBackupCreatedAt() -> Date? { repository.restoredBackupCreatedAt }
     public func stageForSetup(from source: BackupArchiveSource, password: String) throws -> StagedSetupBackup {
         try repository.stageForSetup(from: source, password: password)
     }
@@ -231,7 +232,8 @@ public actor VaultEngine {
         let verifier = VaultRepository(root: scratch.directory.appendingPathComponent("verify"))
         try verifier.restore(from: from, password: password)
         return BackupVerification(itemCount: verifier.items.filter(\.visible).count,
-                                  metadataRecovered: verifier.restorationRecoveredMetadata)
+                                  metadataRecovered: verifier.restorationRecoveredMetadata,
+                                  backupCreatedAt: verifier.restoredBackupCreatedAt)
     }
 }
 

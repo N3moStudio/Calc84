@@ -40,6 +40,7 @@ public final class VaultRepository {
         positions[id].map { items[$0] }
     }
     public private(set) var restorationRecoveredMetadata = false
+    public private(set) var restoredBackupCreatedAt: Date?
     public var exists: Bool { fm.fileExists(atPath: root.path) }
     public var isUnlocked: Bool { key != nil }
     public var items: [VaultItem] { manifest?.items ?? [] }
@@ -122,6 +123,7 @@ public final class VaultRepository {
     }
     public func lock() {
         key = nil; header = nil; manifest = nil
+        restoredBackupCreatedAt = nil
         photoImportSession = UUID()
     }
 
@@ -981,9 +983,11 @@ public final class VaultRepository {
             records.append(CloudRecord(id: item.id, bytes: length, sha256: try CloudBackup.hash(url)))
             sources[item.id] = url
         }
+        let created = Date()
         let prepared = try Calc84BackupArchive.prepare(header: projection.headerBytes, index: filteredIndex,
-            records: records.map { .init(id: $0.id, bytes: $0.bytes, sha256: $0.sha256) }, key: key)
-        var snapshot = CloudSnapshot(id: UUID(), vaultID: header.id, created: Date(),
+            records: records.map { .init(id: $0.id, bytes: $0.bytes, sha256: $0.sha256) }, key: key,
+            createdAtUnixSeconds: Int64(created.timeIntervalSince1970))
+        var snapshot = CloudSnapshot(id: UUID(), vaultID: header.id, created: created,
             header: projection.headerBytes, index: filteredIndex, records: records)
         snapshot.version = 2; snapshot.archiveEnvelope = prepared.envelope
         return CloudPlan(snapshot: snapshot, sources: sources, itemIDs: projection.selected, revision: projection.revision)
@@ -1173,6 +1177,7 @@ public final class VaultRepository {
     }
 
     public func restore(from source: BackupArchiveSource, password: String) throws {
+        restoredBackupCreatedAt = nil
         guard !exists else { throw VaultError.exists }
         restorationRecoveredMetadata = false
         guard case .single(let backup) = source, try !Calc84BackupArchive.hasSignature(backup) else {
@@ -1224,6 +1229,7 @@ public final class VaultRepository {
     /// Explicit salvage is separate from ordinary restoration; callers must show
     /// the omissions and obtain confirmation before merging this temporary vault.
     public func restoreRecoverable(from backup: URL, password: String) throws -> BackupRecoveryReport {
+        restoredBackupCreatedAt = nil
         guard !exists else { throw VaultError.exists }
         restorationRecoveredMetadata = false
         return try restoreIndexedBackup(from: .single(backup), password: password, allowDamagedResources: true)
@@ -1302,10 +1308,12 @@ public final class VaultRepository {
         try fm.moveItem(at: stage, to: root)
         key = opened.key; header = candidate; manifest = index
         restorationRecoveredMetadata = opened.metadataRecovered
+        restoredBackupCreatedAt = opened.backupCreatedAt
         let originalActive = originalItems.filter { $0.visible && $0.deletedAt == nil }.count
         let restoredActive = index.items.filter { $0.visible && $0.deletedAt == nil }.count
         return BackupRecoveryReport(items: index.items, skippedItemCount: originalActive - restoredActive,
-            damagedResourceCount: damaged, metadataRecovered: opened.metadataRecovered)
+            damagedResourceCount: damaged, metadataRecovered: opened.metadataRecovered,
+            backupCreatedAt: opened.backupCreatedAt)
     }
 
     static func authenticateResource(_ item: VaultItem, at url: URL, key: SymmetricKey, header: VaultHeader,
@@ -1335,7 +1343,8 @@ public final class VaultRepository {
         defer { lock() }
         return try StagedSetupBackup(root: root, credential: credential(),
                                      indexDigest: reviewRevision(validatingIndex: true),
-                                     headerDigest: storedHeaderDigest(), byteCount: bytes)
+                                     headerDigest: storedHeaderDigest(), byteCount: bytes,
+                                     backupCreatedAt: restoredBackupCreatedAt)
     }
 
     private func storedHeaderDigest() throws -> Data {

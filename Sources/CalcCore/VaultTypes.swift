@@ -104,10 +104,12 @@ public struct BackupRecoveryReport: Sendable {
     public let skippedItemCount: Int
     public let damagedResourceCount: Int
     public let metadataRecovered: Bool
+    public let backupCreatedAt: Date?
 }
 public struct BackupVerification: Sendable {
     public let itemCount: Int
     public let metadataRecovered: Bool
+    public let backupCreatedAt: Date?
 }
 
 /// In-memory setup input only. Never persist or log source recovery secrets.
@@ -128,6 +130,7 @@ public struct StagedSetupBackup: Sendable {
     let indexDigest: Data
     let headerDigest: Data
     public let byteCount: Int64
+    public let backupCreatedAt: Date?
 }
 
 public enum SetupInput: Sendable {

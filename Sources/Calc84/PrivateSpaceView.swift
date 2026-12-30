@@ -156,7 +156,13 @@ private struct AccessView: View {
                     Section("Backups to Add") {
                         ForEach(backups) { entry in
                             HStack {
-                                Text(entry.name).lineLimit(2)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(entry.name).lineLimit(2)
+                                    if let date = entry.backupCreationLabel {
+                                        Text(date).font(.footnote).foregroundStyle(Calc84Palette.color(.muted))
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
                                 Spacer()
                                 Button("Remove", role: .destructive) { backups.removeAll { $0.id == entry.id } }
                                     .buttonStyle(.borderless).disabled(vault.busy)

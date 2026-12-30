@@ -1,6 +1,7 @@
 """Independent Python recovery checks against fixtures produced by Swift tests."""
 import json
 import base64
+import datetime as dt
 import hashlib
 import io
 import os
@@ -268,6 +269,7 @@ class SplitRecoveryTests(unittest.TestCase):
                 self.assertTrue(result["complete"])
                 self.assertEqual(result["authenticatedRecords"], 3)
                 self.assertEqual(result["metadataCopies"], ["front", "footer"])
+                self.assertIn("backupCreatedUTC", result)
 
     def test_unsorted_paths_and_explicit_directory_use_original_v3_recovery(self):
         parts = self.split(self.archive)
@@ -410,6 +412,9 @@ class RedundantRecoveryTests(unittest.TestCase):
         self.assertTrue(result["complete"])
         self.assertEqual(result["authenticatedRecords"], 3)
         self.assertEqual(result["metadataCopies"], ["front", "footer"])
+        created = dt.datetime.fromtimestamp(self.catalog["createdAtUnixSeconds"], dt.timezone.utc).isoformat()
+        self.assertEqual(result["backupCreatedUTC"], created)
+        self.assertEqual(json.loads((output / "recovery-report.json").read_text())["backupCreatedUTC"], created)
         metadata = json.loads((output / "metadata.json").read_text(encoding="utf-8"))
         photo = next(item for item in metadata if item["name"].endswith("AUX.jpg"))
         self.assertEqual((output / photo["exportedFilename"]).read_bytes(), b"portable original bytes")
@@ -424,6 +429,15 @@ class RedundantRecoveryTests(unittest.TestCase):
         empty = next(item for item in metadata if item["name"] == "empty.bin")
         self.assertEqual((output / empty["exportedFilename"]).read_bytes(), b"")
         self.assertTrue(json.loads((output / "recovery-report.json").read_text())["complete"])
+
+    def test_earlier_backup_has_no_date_even_after_rename_and_download(self):
+        catalog = dict(self.catalog)
+        catalog.pop("createdAtUnixSeconds", None)
+        source = self.write(self.rewritten(catalog=catalog), "Library-2022-03-04-150000-copy.calc84backup")
+        os.utime(source, (1750000000, 1750000000))
+        result = recover(source, SECRET)
+        self.assertTrue(result["complete"])
+        self.assertNotIn("backupCreatedUTC", result)
 
     def test_footer_recovers_damaged_front_envelope_magic_and_length(self):
         for label, data in (("envelope", bytearray(self.data)), ("magic", bytearray(self.data)),

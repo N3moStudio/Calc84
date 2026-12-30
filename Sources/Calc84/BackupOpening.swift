@@ -11,6 +11,13 @@ final class BackupOpening: ObservableObject {
     enum Ready {
         case setup(OpenedSetupBackup)
         case library(VerifiedBackup)
+
+        var backupCreatedAt: Date? {
+            switch self {
+            case .setup(let opened): opened.stage.backupCreatedAt
+            case .library(let verified): verified.backupCreatedAt
+            }
+        }
     }
 
     struct Password: Identifiable {
@@ -166,9 +173,10 @@ final class BackupOpening: ObservableObject {
                 guard items.contains(where: { $0.visible && $0.deletedAt == nil }) else { throw BackupBatch.EmptyBackup() }
                 let access = try await engine.credential()
                 let spare = await engine.restorationRecoveredMetadata()
+                let createdAt = await engine.restoredBackupCreatedAt()
                 try Task.checkCancellation()
                 return .library(VerifiedBackup(root: directory, access: access, engine: engine,
-                                               file: file, partial: false, spare: spare))
+                                               file: file, partial: false, spare: spare, backupCreatedAt: createdAt))
             }
         } catch {
             await engine.lock()

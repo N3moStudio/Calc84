@@ -15,6 +15,7 @@ final class BackupReviewModel: ObservableObject {
     @Published private(set) var recoveryReport: BackupRecoveryReport?
     @Published private(set) var recoveredMetadata = false
     @Published private(set) var partialRecovery = false
+    private(set) var backupCreatedAt: Date?
     private var stagedCredential: VaultCredential?
     private var generation = UUID()
     private var operation: Task<Void, Never>?
@@ -27,7 +28,7 @@ final class BackupReviewModel: ObservableObject {
         guard !working, credential == nil, recoveryReport == nil else { return }
         let ticket = UUID(); generation = ticket
         working = true; error = nil; canRecover = false; recoveredMetadata = false
-        partialRecovery = recoverIntact; phase = "Preparing backup…"
+        backupCreatedAt = nil; partialRecovery = recoverIntact; phase = "Preparing backup…"
         operation = Task {
             defer { if ticket == generation { working = false; operation = nil }; withExtendedLifetime(backup) {} }
             do {
@@ -35,20 +36,26 @@ final class BackupReviewModel: ObservableObject {
                 phase = recoverIntact ? "Authenticating recoverable files…" : "Checking the recovery key and authenticating every file…"
                 let restored: [VaultItem]
                 let report: BackupRecoveryReport?
+                let spare: Bool
+                let created: Date?
                 if recoverIntact {
                     guard case .single(let file) = backup.source else { throw VaultError.invalidBackup }
                     let recovered = try await engine.restoreRecoverable(from: file, password: key)
                     restored = recovered.items; report = recovered
-                    recoveredMetadata = recovered.metadataRecovered
+                    spare = recovered.metadataRecovered
+                    created = recovered.backupCreatedAt
                 } else {
                     restored = try await engine.restore(from: backup.source, password: key)
                     report = nil
-                    recoveredMetadata = await engine.restorationRecoveredMetadata()
+                    spare = await engine.restorationRecoveredMetadata()
+                    created = await engine.restoredBackupCreatedAt()
                 }
                 try Task.checkCancellation()
                 let access = try await engine.credential()
                 try Task.checkCancellation()
                 guard ticket == generation else { return }
+                recoveredMetadata = spare
+                backupCreatedAt = created
                 items = restored.filter { $0.visible && $0.deletedAt == nil }
                 if let report {
                     // A forensic scan never starts import by itself. Hold its
@@ -74,16 +81,18 @@ final class BackupReviewModel: ObservableObject {
     func takeVerified(file: BackupSelection) -> VerifiedBackup? {
         guard !working, let credential else { return nil }
         let staged = VerifiedBackup(root: root, access: credential, engine: engine, file: file,
-                                    partial: partialRecovery, spare: recoveredMetadata)
+                                    partial: partialRecovery, spare: recoveredMetadata,
+                                    backupCreatedAt: backupCreatedAt)
         root = TemporaryFiles.directory.appendingPathComponent("review-" + UUID().uuidString, isDirectory: true)
         engine = VaultEngine(root: root)
-        items = []; self.credential = nil; canRecover = false
+        items = []; self.credential = nil; canRecover = false; backupCreatedAt = nil
         return staged
     }
     func clear() {
         generation = UUID(); let ticket = generation
         operation?.cancel(); items = []; credential = nil; stagedCredential = nil
         recoveryReport = nil; canRecover = false; error = nil; working = true
+        backupCreatedAt = nil; recoveredMetadata = false; partialRecovery = false
         let pending = operation, engine = engine, root = root
         operation = Task {
             await pending?.value

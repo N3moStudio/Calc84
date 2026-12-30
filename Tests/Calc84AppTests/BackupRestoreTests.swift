@@ -27,7 +27,8 @@ final class BackupRestoreTests: XCTestCase {
         let file = root.appendingPathComponent(name + ".calc84backup")
         try await engine.export(to: file)
         return VerifiedBackup(root: root.appendingPathComponent(name), access: try await engine.credential(),
-                              engine: engine, file: BackupSelection(file), partial: false, spare: false)
+                              engine: engine, file: BackupSelection(file), partial: false, spare: false,
+                              backupCreatedAt: await engine.restoredBackupCreatedAt())
     }
 
     func testOnePhotoRequiresExplicitApprovalAndStopsOfferingAfterRestore() async throws {

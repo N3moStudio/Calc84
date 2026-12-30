@@ -1,5 +1,13 @@
 # Restoring memories and keeping their dates
 
+## Which date will I see after a restore?
+
+If you took a photo in February, added it to Calc84 in March and made a backup in December, restoring that backup keeps the photo in February under **Date Captured** and March under **Date Imported**. **Backup created** shows December while you review the backup. Restoring in January leaves those three dates alone. Skipping an exact duplicate keeps the existing copy’s import date.
+
+After the backup opens, look below the filters in **Review Import**. For several backups, check the dates beside the opened files or tap the backup count. During setup, check **Backups to Add**. A numbered backup set has one date for all its parts.
+
+New exports store the creation time inside the encrypted backup catalog. The app displays that instant in local time. A renamed or downloaded copy keeps the same creation time. **Backup date unavailable** means the file contains no usable creation time. You can still open an older supported backup and restore the dates on its items.
+
 ## If an import from Photos stops
 
 1. Reopen Calc84 and enter your Library code. If the app lost focus, the calculator protects the Library until you unlock it again.
@@ -47,6 +55,7 @@ Keep the originals for full resolution, motion, camera metadata and video.
 The independent recovery tool keeps original bytes and writes the capture time in
 `metadata.json` as `captureDateUTC` and `captureDateUnixMs`. Both are null if the
 archive has no recorded capture date. `addedDateUTC` gives the Calc84 import time.
+When present, `backupCreatedUTC` in `recovery-report.json` gives the separate backup creation time.
 The tool uses that as the filesystem timestamp only if no capture date is available.
 The JSON file can contain private metadata. Keep it separate from public shares.
 

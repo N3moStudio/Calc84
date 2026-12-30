@@ -34,7 +34,9 @@ final class BackupSetRestoreTests: XCTestCase {
         let recovery = VaultCode.generateRecovery(), password = "File " + UUID().uuidString
         let first = try library("first", key: recovery), second = try library("second")
         let movie = Data(repeating: 4, count: VaultLimits.chunkBytes + 73)
-        let still = try first.add(data: Data([1]), name: "live.jpg", contentType: "public.jpeg")
+        let capture = Date(timeIntervalSince1970: 1_530_000_000)
+        let still = try first.add(data: Data([1]), name: "live.jpg", contentType: "public.jpeg",
+                                  details: .init(captured: capture))
         let motion = try first.add(data: movie, name: "live.mov", contentType: "public.movie")
         let thumb = try first.add(data: Data([2]), name: "thumb.jpg", contentType: "public.jpeg")
         try first.associate(primary: still.id, companion: motion.id, thumbnail: thumb.id)
@@ -90,6 +92,9 @@ final class BackupSetRestoreTests: XCTestCase {
         try stagedA.restore(from: .parts(setA), password: recovery)
         try stagedB.restore(from: .parts(setB), password: password)
         try stagedC.restore(from: url, password: singleKey)
+        XCTAssertEqual(stagedA.restoredBackupCreatedAt, try XCTUnwrap(verifiedA.backupCreatedAt))
+        XCTAssertEqual(stagedB.restoredBackupCreatedAt, try XCTUnwrap(verifiedB.backupCreatedAt))
+        XCTAssertNotNil(stagedC.restoredBackupCreatedAt)
         XCTAssertEqual(stagedA.items, first.items)
         XCTAssertEqual(stagedB.items, second.items)
         let sources = try [stagedA, stagedB, stagedC].map {
@@ -119,6 +124,8 @@ final class BackupSetRestoreTests: XCTestCase {
             XCTAssertEqual(originals.filter { $0.deletedAt == nil }.count, 3)
             XCTAssertEqual(originals.filter { $0.deletedAt != nil }.count, setup ? 1 : 0)
             let pair = try XCTUnwrap(originals.first { $0.companionID != nil })
+            XCTAssertEqual(pair.added, still.added)
+            XCTAssertEqual(pair.captured, capture)
             XCTAssertEqual(try target.contents(of: pair.id), Data([1]))
             XCTAssertEqual(try target.contents(of: XCTUnwrap(pair.companionID)), movie)
             XCTAssertEqual(try target.contents(of: XCTUnwrap(pair.thumbnailID)), Data([2]))

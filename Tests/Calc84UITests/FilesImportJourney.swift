@@ -402,6 +402,10 @@ extension Calc84UITests {
     }
 
     private func checkHarborOrganization() throws {
+        let created = app.staticTexts["backup.created"]
+        XCTAssertTrue(created.waitForExistence(timeout: 8))
+        XCTAssertTrue(created.label.hasPrefix("Backup created "))
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(created.frame))
         let row = app.buttons["backup.organization"]
         let summary = "1 new item · 2 albums · 2 tags"
         XCTAssertTrue(row.waitForExistence(timeout: 8))

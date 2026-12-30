@@ -3,31 +3,33 @@ import SwiftUI
 import UniformTypeIdentifiers
 import CalcCore
 
+enum BackupCreationDate {
+    static func label(_ value: Date?) -> String {
+        guard let value else { return "Backup date unavailable" }
+        return "Backup created \(value.formatted(date: .abbreviated, time: .shortened))"
+    }
+}
+
 /// Each file gets a distinct source identity even for two snapshots of the same library.
 final class VerifiedBackup: Identifiable, Sendable {
     let id: UUID
     let source: ReviewSource
     let name: String
+    let backupCreatedAt: Date?
     let shortDate: String?
     let engine: VaultEngine
     let partial: Bool
     let spare: Bool
     let original: URL?
-    init(root: URL, access: VaultCredential, engine: VaultEngine, file: BackupSelection, partial: Bool, spare: Bool) {
+    init(root: URL, access: VaultCredential, engine: VaultEngine, file: BackupSelection,
+         partial: Bool, spare: Bool, backupCreatedAt: Date?) {
         let token = UUID()
         id = token
         source = ReviewSource(id: token, root: root, credential: access)
         name = file.displayName
-        // A provider's modification date may just be the date it downloaded the file.
-        // Use a date only when the original Calc84 export name includes one.
-        let pieces = file.displayName.split(separator: "-")
-        if pieces.count >= 5, pieces.first == "Library" {
-            let date = DateFormatter()
-            date.locale = Locale(identifier: "en_US_POSIX")
-            date.calendar = Calendar(identifier: .gregorian)
-            date.dateFormat = "yyyy-MM-dd"
-            shortDate = date.date(from: pieces[1...3].joined(separator: "-"))?.formatted(.dateTime.month(.abbreviated).day())
-        } else { shortDate = nil }
+        // Files can rename or redownload a copy long after the actual export.
+        self.backupCreatedAt = backupCreatedAt
+        shortDate = backupCreatedAt?.formatted(.dateTime.month(.abbreviated).day())
         self.engine = engine
         self.partial = partial
         self.spare = spare
@@ -254,7 +256,7 @@ struct BackupReviewGrid: View {
                 .disabled(batch.files.count >= 32)
             Section("In this review") {
                 ForEach(Array(batch.files.enumerated()), id: \.element.id) { index, file in
-                    Text("\(index + 1)  \(file.name)")
+                    Text(verbatim: "\(index + 1)  \(file.name)\n\(BackupCreationDate.label(file.backupCreatedAt))")
                 }
             }
         } label: {
@@ -277,6 +279,13 @@ struct BackupReviewGrid: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
                     filters
+                    if batch.files.count == 1, let file = batch.files.first, vault.unlocked, phase == .active {
+                        Text(BackupCreationDate.label(file.backupCreatedAt))
+                            .font(.footnote).foregroundStyle(muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 14).padding(.vertical, 6)
+                            .accessibilityIdentifier("backup.created")
+                    }
                     if let preview = batch.organization, vault.unlocked, phase == .active {
                         BackupOrganizationRow(preview: preview) {
                             if !batch.refreshingOrganization { present(.organization) }
@@ -412,7 +421,8 @@ struct BackupReviewGrid: View {
     }
 
     private func sourceName(_ file: VerifiedBackup, number: Int) -> String {
-        if let date = file.shortDate, batch.files.filter({ $0.shortDate == date }).count == 1 {
+        if batch.files.count > 1, let date = file.shortDate,
+           batch.files.filter({ $0.shortDate == date }).count == 1 {
             return date + " backup"
         }
         return "Backup \(number)"

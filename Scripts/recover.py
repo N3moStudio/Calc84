@@ -329,8 +329,13 @@ def _v3_envelope(raw, secret):
         body_size += length
     if 32 + 2 * len(raw) + body_size > MAX_BACKUP:
         raise ValueError("Backup exceeds the supported size limit.")
+    created = catalog.get("createdAtUnixSeconds")
+    # A file's download time is not its export time. Older catalogs omit this.
+    backup_date = None
+    if type(created) is int and 0 <= created <= 253_402_300_799:
+        backup_date = (dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc) + dt.timedelta(seconds=created)).isoformat()
     return {"raw": raw, "key": key, "context": context, "headerData": header_data,
-            "index": index, "records": records, "bodySize": body_size}
+            "index": index, "records": records, "bodySize": body_size, "backupCreatedUTC": backup_date}
 
 
 def _v3_items(opened):
@@ -512,6 +517,8 @@ def recover_v3(backup, secret, output=None, include_deleted=False, salvage=False
                       "recoverableResources": len(selected & intact), "omittedRecords": omissions,
                       "metadataCopies": opened["metadataCopies"],
                       "output": str(output) if output is not None else None}
+            if opened["backupCreatedUTC"] is not None:
+                result["backupCreatedUTC"] = opened["backupCreatedUTC"]
             if len(opened["metadataCopies"]) < 2:
                 result["redundancyWarning"] = "Only one metadata copy authenticated; create a new verified backup after recovery."
             if stage is not None:

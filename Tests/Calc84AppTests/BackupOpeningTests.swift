@@ -119,6 +119,7 @@ final class BackupOpeningTests: XCTestCase {
         model.setPriority(Set(files.map(\.id)), for: first)
         try await openAndWait(model, matching: files)
         XCTAssertTrue(model.complete)
+        let dates = try files.map { try XCTUnwrap(model.ready[$0.id]?.backupCreatedAt) }
         var entries = try model.finish(matching: files).map { ready -> SetupEntry in
             guard case .setup(let item) = ready else { throw VaultError.invalidBackup }
             return .ready(item)
@@ -128,6 +129,8 @@ final class BackupOpeningTests: XCTestCase {
         entries.append(.queued(.init(backup: BackupSelection(queued), recovery: familyKey)))
         // Ready stages own all the data needed to finish setup.
         for file in parts.urls + [school] { try FileManager.default.removeItem(at: file) }
+        XCTAssertEqual(entries.prefix(2).compactMap(\.backupCreationLabel), dates.map { BackupCreationDate.label($0) })
+        XCTAssertNil(entries.last?.backupCreationLabel)
         XCTAssertGreaterThan(try SetupEntry.additionalBytes(for: entries), 0)
         let engine = VaultEngine(root: path("created"))
         let key = VaultCode.generateRecovery()
@@ -137,6 +140,38 @@ final class BackupOpeningTests: XCTestCase {
         let restored = try await engine.unlock(password: key)
         XCTAssertEqual(restored.map(\.name).sorted(), ["Family.bin", "School.bin", "Travel.bin"])
         XCTAssertTrue(restored.allSatisfy(\.isDeletionProtected))
+    }
+
+    func testOnlyOpenedBackupsShowTheirAuthenticatedDateAcrossSetupAndReview() async throws {
+        let original = try fixture("Family", key: familyKey)
+        let verifier = VaultEngine(root: path("check"))
+        let details = try await verifier.verifyBackupDetails(from: original, password: familyKey)
+        let created = try XCTUnwrap(details.backupCreatedAt)
+        let copy = path("Library-2001-01-01-copy.calc84backup")
+        try FileManager.default.copyItem(at: original, to: copy)
+        try FileManager.default.setAttributes([.modificationDate: created.addingTimeInterval(-86_400)], ofItemAtPath: copy.path)
+
+        // An authenticated older archive has no date, even with a date in its name.
+        let legacy = path("Library-2002-02-02-older.calc84backup")
+        let library = VaultRepository(root: path("Family"))
+        try library.unlock(password: familyKey)
+        defer { library.lock() }
+        try library.exportLegacyBackup(to: legacy)
+        let files = [BackupSelection(copy), BackupSelection(legacy)]
+        for destination in [BackupOpening.Destination.setup, .library] {
+            let model = BackupOpening(files, destination: destination)
+            XCTAssertTrue(model.ready.isEmpty)
+            model.paste([familyKey])
+            try await openAndWait(model, matching: files)
+            let opened = model.finish(matching: files)
+            XCTAssertEqual(opened.count, 2)
+            XCTAssertEqual(opened.first?.backupCreatedAt, created)
+            XCTAssertNil(opened.last?.backupCreatedAt)
+            if destination == .setup {
+                guard case .setup(let older) = opened.last else { return XCTFail("Missing older backup") }
+                XCTAssertEqual(SetupEntry.ready(older).backupCreationLabel, BackupCreationDate.label(nil))
+            }
+        }
     }
 
     func testTwoNumberedSetsShowTheCodesFromTheirFilenames() throws {

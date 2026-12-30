@@ -171,7 +171,8 @@ struct OpenBackupsView: View {
     }
 
     @ViewBuilder private func result(for file: BackupOpening.File) -> some View {
-        let ready = session.ready[file.id] != nil
+        let opened = session.ready[file.id]
+        let ready = opened != nil
         if !ready, let retry = session.retryID {
             HStack(spacing: 12) {
                 Label {
@@ -199,7 +200,16 @@ struct OpenBackupsView: View {
                 if session.checking == file.id { ProgressView().accessibilityLabel("Opening") }
                 else { Text(ready ? "Ready" : "Waiting").font(.subheadline).foregroundStyle(muted) }
             } label: {
-                Label(file.name, systemImage: ready ? "checkmark.circle.fill" : "circle")
+                Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(file.name)
+                        if let opened {
+                            Text(BackupCreationDate.label(opened.backupCreatedAt))
+                                .font(.footnote).foregroundStyle(muted)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                } icon: { Image(systemName: ready ? "checkmark.circle.fill" : "circle") }
             }
         }
     }

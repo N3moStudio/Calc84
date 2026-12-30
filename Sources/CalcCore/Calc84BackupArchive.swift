@@ -41,6 +41,8 @@ public enum Calc84BackupArchive {
         public let bodyStart: UInt64
         public let metadataRecovered: Bool
         public let snapshotID: UUID
+        /// From the authenticated catalog, never a provider's file timestamps.
+        public let backupCreatedAt: Date?
         fileprivate let archiveSize: UInt64
         fileprivate let locations: [UUID: (index: Int, offset: UInt64)]
     }
@@ -54,6 +56,14 @@ public enum Calc84BackupArchive {
         let index: Data
         let records: [Record]
         let headerSHA256: String
+        // Optional for existing ARITHB03 backups. The date belongs to this
+        // snapshot, not its originals or an individual part of a split file.
+        let createdAtUnixSeconds: Int64?
+
+        var backupCreatedAt: Date? {
+            guard let seconds = createdAtUnixSeconds, (0...253_402_300_799).contains(seconds) else { return nil }
+            return Date(timeIntervalSince1970: TimeInterval(seconds))
+        }
     }
     private struct Candidate {
         let raw: Data
@@ -75,7 +85,8 @@ public enum Calc84BackupArchive {
             }
             return Opened(header: envelope.vaultHeader, index: catalog.index, records: catalog.records,
                           key: key, bodyStart: bodyStart, metadataRecovered: metadataRecovered,
-                          snapshotID: envelope.snapshotID, archiveSize: archiveSize, locations: locations)
+                          snapshotID: envelope.snapshotID, backupCreatedAt: catalog.backupCreatedAt,
+                          archiveSize: archiveSize, locations: locations)
         }
     }
 
@@ -105,12 +116,20 @@ public enum Calc84BackupArchive {
     /// verifies actual bytes before completing an archive; read authenticates this
     /// catalog before trusting any length, identity or digest.
     public static func prepare(header: Data, index: Data, records: [Record], key: SymmetricKey) throws -> Prepared {
+        try prepare(header: header, index: index, records: records, key: key,
+                    createdAtUnixSeconds: Int64(Date().timeIntervalSince1970))
+    }
+
+    /// A cloud snapshot and its portable archive share the same creation instant.
+    static func prepare(header: Data, index: Data, records: [Record], key: SymmetricKey,
+                        createdAtUnixSeconds: Int64?) throws -> Prepared {
         try Task.checkCancellation()
         guard !header.isEmpty, header.count <= headerLimit, index.count >= 28,
               index.count <= VaultLimits.manifestBytes else { throw VaultError.invalidBackup }
         try validate(records)
         let snapshotID = UUID()
-        let catalog = Catalog(index: index, records: records, headerSHA256: digest(header))
+        let catalog = Catalog(index: index, records: records, headerSHA256: digest(header),
+                              createdAtUnixSeconds: createdAtUnixSeconds)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let encoded = try encoder.encode(catalog)

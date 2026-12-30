@@ -28,11 +28,16 @@ final class SetupStagedTests: XCTestCase {
 
     func testMultiSetupReusesStagedCopiesWithASeparateFileAndRetry() throws {
         let sourceKey = VaultCode.generateRecovery(), anotherKey = VaultCode.generateRecovery()
+        let start = Date().timeIntervalSince1970.rounded(.down)
         let file = try makeSource(password: sourceKey, "Family")
+        let end = Date().timeIntervalSince1970
         let additional = try makeSource(password: anotherKey, "School")
         let parts = try BackupPartSet.split(file, into: root, partBytes: 503)
         let stage = repo("scratch")
         let opened = try stage.stageForSetup(from: .parts(parts), password: sourceKey)
+        let created = try XCTUnwrap(opened.backupCreatedAt)
+        XCTAssertTrue((start...end).contains(created.timeIntervalSince1970))
+        XCTAssertNil(stage.restoredBackupCreatedAt)
         XCTAssertThrowsError(try stage.credential())
         // The original picker's copies were released after opening.
         for url in parts.urls { try FileManager.default.removeItem(at: url) }

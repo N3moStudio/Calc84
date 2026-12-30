@@ -76,6 +76,12 @@ enum SetupEntry: Identifiable, Sendable {
         case .ready(let entry): entry.name
         }
     }
+    // A waiting file has no authenticated details. Only an opened backup can
+    // show a creation date or explain that its older format has none.
+    var backupCreationLabel: String? {
+        guard case .ready(let opened) = self else { return nil }
+        return BackupCreationDate.label(opened.stage.backupCreatedAt)
+    }
     var source: SetupInput {
         switch self {
         case .queued(let entry): .file(entry.source)

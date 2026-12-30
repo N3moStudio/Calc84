@@ -60,6 +60,26 @@ final class Calc84BackupArchiveTests: XCTestCase {
         }
         XCTAssertFalse(String(decoding: fixture.prepared.envelope, as: UTF8.self).contains("encrypted index fixture"))
     }
+    func testCreationTimeComesOnlyFromTheAuthenticatedCatalogIncludingOlderV3() throws {
+        let archive = try fixture()
+        let opened = try read(archive.url)
+        XCTAssertNotNil(opened.backupCreatedAt)
+
+        // Independent old-format catalogs have no timestamp. Even a plausible
+        // date in the public envelope cannot supply one or override a real one.
+        for seconds: Int64? in [1_500_000_007, nil, -1, Int64.max] {
+            let prepared = try Calc84BackupArchive.prepare(header: header, index: archive.index,
+                records: archive.prepared.records, key: key, createdAtUnixSeconds: seconds)
+            var envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: prepared.envelope) as? [String: Any])
+            XCTAssertNil(envelope["createdAtUnixSeconds"])
+            envelope["createdAtUnixSeconds"] = 1_200_000_000
+            let bytes = try JSONSerialization.data(withJSONObject: envelope)
+            let recovered = try Calc84BackupArchive.authenticateEnvelope(bytes) { _ in self.key }
+            XCTAssertEqual(recovered.backupCreatedAt, seconds == 1_500_000_007 ? Date(timeIntervalSince1970: 1_500_000_007) : nil)
+            XCTAssertEqual(recovered.index, archive.index)
+            XCTAssertEqual(recovered.records, archive.prepared.records)
+        }
+    }
     func testResourceLookupSupportsOutOfOrderAndRepeatedReads() throws {
         let fixture = try fixture(resourceCount: 4)
         let envelope = try Calc84BackupArchive.authenticateEnvelope(fixture.prepared.envelope) { _ in self.key }

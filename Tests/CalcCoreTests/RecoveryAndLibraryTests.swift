@@ -117,6 +117,8 @@ final class RecoveryAndLibraryTests: XCTestCase {
         let backup = try legacyFixture()
         let target = repo("legacy-restored")
         try target.restore(from: backup, password: "original long password")
+        XCTAssertNil(target.restoredBackupCreatedAt)
+        XCTAssertEqual(target.items.first?.added, Date(timeIntervalSince1970: 1_680_000_000))
         XCTAssertEqual(try target.contents(of: target.items[0].id), Data("legacy original bytes".utf8))
         let credential = try target.credential(); target.lock()
         try target.unlock(credential: credential)
@@ -124,6 +126,8 @@ final class RecoveryAndLibraryTests: XCTestCase {
         let updated = folder.appendingPathComponent("updated.c84backup"); try target.exportBackup(to: updated)
         let second = repo("second"); try second.restore(from: updated, password: "original long password")
         XCTAssertEqual(second.items.count, 2)
+        XCTAssertNotNil(second.restoredBackupCreatedAt)
+        XCTAssertEqual(second.items.first { $0.name == "legacy.txt" }?.added, Date(timeIntervalSince1970: 1_680_000_000))
     }
     func testWriteIndependentRecoveryFixturesWhenRequested() throws {
         guard let path = ProcessInfo.processInfo.environment["C84_FIXTURE_DIR"] else { return }
@@ -167,9 +171,16 @@ final class RecoveryAndLibraryTests: XCTestCase {
         XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: folder.path).contains(where: { $0.hasPrefix("verify-") }))
         let empty = try await engine.remove(id: primary.id)
         XCTAssertTrue(empty.isEmpty)
-        let restored = repo("paired-restored"); try restored.restore(from: backup, password: secret)
-        XCTAssertEqual(restored.items.count, 3)
-        XCTAssertEqual(try restored.contents(of: companion), Data("paired resource".utf8))
+        let restored = VaultEngine(root: folder.appendingPathComponent("paired-restored"))
+        let restoredItems = try await restored.restore(from: backup, password: secret)
+        let created = await restored.restoredBackupCreatedAt()
+        let restoredBytes = try await restored.contents(id: companion)
+        XCTAssertNotNil(created)
+        XCTAssertEqual(restoredItems.count, 3)
+        XCTAssertEqual(restoredBytes, Data("paired resource".utf8))
+        await restored.lock()
+        let afterLock = await restored.restoredBackupCreatedAt()
+        XCTAssertNil(afterLock)
     }
     func testFailedCompanionImportRollsBackWithoutChangingExistingItems() async throws {
         let engine = VaultEngine(root: folder.appendingPathComponent("rollback-library"))
