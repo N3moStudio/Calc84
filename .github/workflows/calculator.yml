@@ -173,7 +173,7 @@ jobs:
       - name: Check Files picker selection, import and backup return
         if: env.CHECKS == 'files'
         run: python3 -u Scripts/review_native.py --phase files
-      - name: Check setup, backup resume, document privacy and Hidden after reopening Settings
+      - name: Check Home, Photos resume, Files cancellation, backup setup and privacy after relaunch
         if: env.CHECKS == 'backups'
         run: python3 -u Scripts/review_native.py --phase backups
       - name: Verify calculator accessibility, backup thumbnails and Settings search
