@@ -16,7 +16,7 @@ from inspect_device import (APP, APP_PROMPTS, WIDGET, EXECUTABLES, RESOURCES, SO
 def binary(platform=2, sdk=0x1a0200, minimum=0x110000, cpu=0x0100000c, signature=b''):
     load = struct.pack('<6I', 0x32, 24, platform, minimum, sdk, 0)
     load += struct.pack('<II16s48x', 0x19, 72, b'__TEXT') + struct.pack('<IIQQ', 0x80000028, 24, 152, 0)
-    text = b'\0'.join((*APP_PROMPTS, b'nooo come back and do sum mathhh'))
+    text = b'\0'.join((*APP_PROMPTS, b'nooo come back and do sum mathhh', b'studio.n3mo.calc84.camera.control'))
     if signature:
         load += struct.pack('<4I', 0x1d, 16, 32 + len(load) + 16 + len(text), len(signature))
     header = struct.pack('<8I', 0xfeedfacf, cpu, 0, 2, 3 + bool(signature), len(load), 0, 0)
@@ -46,6 +46,7 @@ class InspectionTests(unittest.TestCase):
         self.path = Path(temporary.name) / 'sample.ipa'
         self.files = {n: p.read_bytes() for n, p in source_resources().items()}
         self.files.update({APP + 'Assets.car': b'BOMStore synthetic',
+                           WIDGET + 'Assets.car': b'BOMStore synthetic',
                            APP + 'PrivacyInfo.xcprivacy': (SOURCE / 'PrivacyInfo.xcprivacy').read_bytes(),
                            APP + 'AppIcon60x60@2x.png': self.files[APP + 'AppIcon.png'],
                            APP + 'PkgInfo': b'APPL????'})
@@ -117,6 +118,17 @@ class InspectionTests(unittest.TestCase):
                         b'Or share from Files', b'Sharing from Files is also available.'):
             with self.subTest(message=message), self.assertRaisesRegex(InvalidPackage, 'Retired share UI'):
                 inspect(self.package({EXECUTABLES[0]: binary() + message}))
+
+    def test_camera_is_a_control_inside_the_original_extension(self):
+        stripped = binary().replace(b'studio.n3mo.calc84.camera.control', b'')
+        with self.assertRaisesRegex(InvalidPackage, 'Missing camera control'):
+            inspect(self.package({EXECUTABLES[1]: stripped}))
+        with self.assertRaisesRegex(InvalidPackage, 'Missing compiled icon catalog'):
+            inspect(self.package({WIDGET + 'Assets.car': b'wrong'}))
+        info = metadata(False)
+        info['NSUserActivityTypes'] = ['other']
+        with self.assertRaisesRegex(InvalidPackage, 'Invalid application metadata'):
+            inspect(self.package({APP + 'Info.plist': plistlib.dumps(info)}))
 
     def test_no_extra_payload_even_when_disguised(self):
         for name in ['other.app/Info.plist', '../data', 'embedded.mobileprovision', 'recipient.pem',

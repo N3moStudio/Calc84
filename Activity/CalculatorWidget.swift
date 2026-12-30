@@ -3,6 +3,16 @@ import SwiftUI
 import WidgetKit
 
 @main
+struct Calc84Widgets: WidgetBundle {
+    var body: some Widget {
+        CalculatorWidget()
+        CameraWidget()
+        if #available(iOSApplicationExtension 18.0, *) {
+            CameraControl()
+        }
+    }
+}
+
 struct CalculatorWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: CalculatorAttributes.self) { context in

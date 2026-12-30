@@ -89,6 +89,10 @@ struct CalculatorView: View {
     @State private var historyHeight: PresentationDetent = .medium
     @State private var showingSettings = false
     @State private var quickCamera: QuickCamera?
+    @AppStorage(CameraIcon.preference) private var cameraIcon = CameraIcon.system
+    @ObservedObject private var cameraShortcut = CameraShortcut.shared
+    @State private var cameraArrival = CameraArrival.idle
+    @State private var sheetInFlight = false
     // Navigation bar, Appearance card and version. iOS adds the bottom safe area.
     private static let compactSettings = PresentationDetent.height(288)
     @State private var settingsHeight = CalculatorView.compactSettings
@@ -167,7 +171,7 @@ struct CalculatorView: View {
                         .frame(width: 0, height: 0).clipped().opacity(0).accessibilityHidden(true)
                 }
             }
-            .sheet(isPresented: $showingSettings) {
+            .sheet(isPresented: $showingSettings, onDismiss: previousSheetDismissed) {
                 NavigationStack {
                     ThemedForm {
                         Section { AppearanceSettingsCard(onOpen: { settingsHeight = .large }) }
@@ -177,40 +181,56 @@ struct CalculatorView: View {
                         .navigationTitle("Calculator Settings").navigationBarTitleDisplayMode(.inline)
                         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingSettings = false } } }
                 }.tint(Calc84Palette.color(.accent, theme: theme))
+                    .onAppear { sheetInFlight = true }
                     .presentationDetents([Self.compactSettings, .large], selection: $settingsHeight)
                     .presentationDragIndicator(.visible)
                     .onChange(of: textSize) { _, size in
                         if size >= .xxLarge { settingsHeight = .large }
                     }
             }
-            .sheet(isPresented: $showingHistory) {
+            .sheet(isPresented: $showingHistory, onDismiss: previousSheetDismissed) {
                 historySheet
+                    .onAppear { sheetInFlight = true }
                     .presentationDetents([.medium, .large], selection: $historyHeight)
                     .presentationDragIndicator(.visible)
                     .modifier(HistorySurface())
             }
-            .fullScreenCover(item: $quickCamera) { camera in
+            .fullScreenCover(item: $quickCamera, onDismiss: previousSheetDismissed) { camera in
                 QuickCameraView(camera: camera)
+                    .onAppear { sheetInFlight = true }
             }
             .fullScreenCover(isPresented: $access, onDismiss: {
                 // A privacy lock already retired this session. A delayed sheet
                 // dismissal must not discard an encrypted backup waiting to save.
                 if presentedGeneration == vault.generation { vault.lock() }
                 presentedGeneration = nil
+                previousSheetDismissed()
             }) {
                 // PrivateSpaceView also closes in response to the model locking.
                 // That notification is a dismissal, not a second explicit Lock.
                 PrivateSpaceView { access = false }.environmentObject(vault)
+                    .onAppear { sheetInFlight = true }
             }
             .alert("Couldn’t Complete", isPresented: Binding(get: { !access && vault.message != nil }, set: { if !$0 { vault.message = nil } })) {
                 Button("Close", role: .cancel) { vault.message = nil }
             } message: { Text(vault.message ?? "") }
             .onAppear { CalculatorActivity.shared.reconcile() }
+            .onChange(of: cameraShortcut.pending, initial: true) { _, pending in
+                if pending { receiveCameraShortcut() }
+            }
+            .onContinueUserActivity(CameraShortcut.widgetKind) { activity in
+                guard activity.userInfo?[WidgetCenter.UserInfoKey.kind] as? String == CameraShortcut.widgetKind else { return }
+                cameraShortcut.request()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+                presentRequestedCamera()
+            }
             .onContinueUserActivity(NSUserActivityTypeLiveActivity) { _ in
-                vault.privacyInterruption.send(true)
-                vault.lock()
+                vault.returnForPublicShortcut()
             }
             .onReceive(vault.privacyInterruption) { background in
+                cameraArrival = .idle
+                cameraShortcut.consume()
                 unlockRequest = nil
                 finishPair(discard: true)
                 // Public appearance settings can own a system icon prompt.
@@ -233,7 +253,40 @@ struct CalculatorView: View {
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { vault.protectSession(background: true) }
+                if phase == .active { presentRequestedCamera() }
             }
+    }
+
+    private func receiveCameraShortcut() {
+        guard cameraShortcut.consume(), quickCamera == nil, cameraArrival == .idle else { return }
+        // The binding can go false before the last presentation has detached.
+        let dismissing = sheetInFlight || access || showingSettings || showingHistory
+        vault.returnForPublicShortcut()
+        cameraArrival.prepare(dismissing: dismissing)
+        presentRequestedCamera()
+    }
+
+    private func previousSheetDismissed() {
+        sheetInFlight = false
+        cameraArrival.didDismiss()
+        presentRequestedCamera()
+    }
+
+    private func presentRequestedCamera() {
+        guard cameraArrival.take(active: scenePhase == .active,
+                                 protectedDataAvailable: UIApplication.shared.isProtectedDataAvailable) else { return }
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { openCamera() }
+    }
+
+    private func openCamera() {
+        guard scenePhase == .active, !access, !showingSettings, !showingHistory, !showingMode,
+              quickCamera == nil, !vault.unlocked else { return }
+        unlockRequest = nil
+        finishPair()
+        let engine = vault.engine
+        quickCamera = QuickCamera { try await engine.identifier() }
     }
 
     private func calculatorToolbar(width: CGFloat) -> some View {
@@ -276,13 +329,17 @@ struct CalculatorView: View {
                 .accessibilityValue(scientific ? "Scientific" : "Basic")
                 .accessibilityHidden(showingMode)
                 .anchorPreference(key: ModeAnchor.self, value: .bounds) { $0 }
-                toolbarButton("Camera", symbol: "camera") {
-                    guard scenePhase == .active, !access, !showingSettings, !showingHistory,
-                          !showingMode, quickCamera == nil else { return }
-                    finishPair()
-                    let engine = vault.engine
-                    quickCamera = QuickCamera { try await engine.identifier() }
+                Button(action: openCamera) {
+                    Group {
+                        if cameraIcon == .system { Image(systemName: "camera") }
+                        else { CameraGlyph(icon: cameraIcon).frame(width: 24, height: 24) }
+                    }
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+                    .dynamicTypeSize(.xSmall ... .xxxLarge)
                 }
+                .accessibilityLabel("Camera")
+                .modifier(CalculatorToolbarSurface(shape: Circle(), ink: ink, fill: functionFill))
+                .accessibilityHidden(showingMode)
             }.font(.system(size: 20, weight: .regular))
         }.frame(width: width)
             .transaction { if reduceMotion { $0.animation = nil } }

@@ -242,6 +242,13 @@ final class VaultModel: ObservableObject {
             exists = await self.engine.exists()
         }
     }
+    /// Public Lock Screen actions revoke private access without discarding an
+    /// encrypted export. They can also arrive while the scene is already active.
+    func returnForPublicShortcut() {
+        privacyInterruption.send(true)
+        lock(forBackground: true)
+    }
+
     func protectSession(background: Bool) {
         let firstInterruption = !interrupted
         interrupted = true

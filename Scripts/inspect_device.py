@@ -69,7 +69,7 @@ def source_resources():
 
 def validate_layout(archive, resources):
     mandatory = {*resources, *EXECUTABLES, APP + 'Assets.car', APP + 'PrivacyInfo.xcprivacy',
-                 APP + 'Info.plist', WIDGET + 'Info.plist'}
+                 APP + 'Info.plist', WIDGET + 'Info.plist', WIDGET + 'Assets.car'}
     allowed = mandatory | {APP + 'PkgInfo', WIDGET + 'PkgInfo'}
     directories = {str(p) + '/' for name in allowed for p in Path(name).parents if p != Path('.')}
     names = archive.namelist()
@@ -108,7 +108,7 @@ def check_info(info, brand, widget):
             require(isinstance(source.get(key), str) and source[key].strip(),
                     'Missing app usage description for ' + key)
             fields[key] = source[key]
-        for key in ('UTExportedTypeDeclarations', 'BGTaskSchedulerPermittedIdentifiers'):
+        for key in ('UTExportedTypeDeclarations', 'BGTaskSchedulerPermittedIdentifiers', 'NSUserActivityTypes'):
             fields[key] = source[key]
         require(info.get('NSSupportsLiveActivities') is True and info.get('UIFileSharingEnabled') is False
                 and info.get('LSSupportsOpeningDocumentsInPlace') is False, 'Invalid app privacy settings')
@@ -193,6 +193,7 @@ def inspect(path):
                                 b'Sharing from Files is also available.')), 'Retired share UI remains')
                 else:
                     require(b'nooo come back and do sum mathhh' in data, 'Missing activity display')
+                    require(b'studio.n3mo.calc84.camera.control' in data, 'Missing camera control')
             elif name.endswith('/Info.plist'):
                 info = plistlib.loads(data)
                 check_info(info, brand, name.startswith(WIDGET))
@@ -208,7 +209,7 @@ def inspect(path):
             elif name.endswith('/PkgInfo'):
                 require(data == (b'APPL????' if name.startswith(APP + 'PkgInfo') else b'XPC!????'),
                         'Unexpected package information')
-            elif name == APP + 'Assets.car':
+            elif name in (APP + 'Assets.car', WIDGET + 'Assets.car'):
                 require(data.startswith(b'BOMStore'), 'Missing compiled icon catalog')
             elif ICON_PNG.fullmatch(name):
                 require(data.startswith(b'\x89PNG\r\n\x1a\n') and data.endswith(b'IEND\xaeB\x60\x82'),

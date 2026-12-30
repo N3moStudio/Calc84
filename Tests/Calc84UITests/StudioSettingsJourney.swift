@@ -208,11 +208,32 @@ extension Calc84UITests {
         system.tap()
         let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: system)
         XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 6), .completed)
+        let camera = app.buttons["appearance.cameraIcon"].firstMatch
+        reveal(camera)
+        waitForStableControl(camera)
+        XCTAssertEqual(camera.value as? String, "System")
+        camera.tap()
+        let retro = app.buttons["cameraIcon.Retro"].firstMatch
+        waitForStableControl(retro)
+        XCTAssertGreaterThanOrEqual(retro.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(retro.frame.width, 44)
+        retro.tap()
+        XCTAssertTrue(observeUI { retro.exists && retro.isSelected })
+        XCTAssertFalse(app.buttons["cameraIcon.System"].firstMatch.isSelected)
+        captureReviewScreen("camera-icons")
         app.terminate()
         app.launch()
         openCalculatorAppearance()
         checkSize("Standard")
         XCTAssertTrue(scrollToDisplayMode("System").isSelected)
+        reveal(camera)
+        XCTAssertEqual(camera.value as? String, "Retro")
+        camera.tap()
+        waitForStableControl(retro)
+        XCTAssertTrue(retro.isSelected)
+        let original = app.buttons["cameraIcon.System"].firstMatch
+        original.tap()
+        XCTAssertTrue(observeUI { original.isSelected })
     }
 
     func testStudioIconSelectionAndRelaunch() {

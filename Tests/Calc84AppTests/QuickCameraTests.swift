@@ -68,6 +68,28 @@ final class QuickCameraTests: XCTestCase {
     }
 
     func testUnavailableOrDeniedCameraCanCloseWithoutCapture() async throws {
+        let requests = CameraShortcut()
+        requests.request()
+        requests.request()
+        XCTAssertTrue(requests.consume())
+        XCTAssertFalse(requests.consume())
+        for waitForSheet in [false, true] {
+            var route = CameraArrival.idle
+            route.prepare(dismissing: waitForSheet)
+            XCTAssertFalse(route.take(active: false, protectedDataAvailable: true))
+            XCTAssertFalse(route.take(active: true, protectedDataAvailable: false))
+            if waitForSheet {
+                XCTAssertFalse(route.take(active: true, protectedDataAvailable: true))
+                route.didDismiss()
+            }
+            XCTAssertTrue(route.take(active: true, protectedDataAvailable: true))
+            route.didDismiss()
+            XCTAssertFalse(route.take(active: true, protectedDataAvailable: true))
+            route.prepare(dismissing: true)
+            route = .idle  // another background or Lock Screen event
+            route.didDismiss()
+            XCTAssertFalse(route.take(active: true, protectedDataAvailable: true))
+        }
         for available in [false, true] {
             let device = CameraFixture()
             device.available = available

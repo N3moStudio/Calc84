@@ -157,13 +157,16 @@ widget_info = dict(CFBundleIdentifier='$(PRODUCT_BUNDLE_IDENTIFIER)', CFBundleEx
 (output / 'ActivityInfo.plist').write_bytes(plistlib.dumps(widget_info))
 spec['targets']['CalculatorActivity'] = {
     'type': 'app-extension', 'platform': 'iOS',
-    'sources': [str(root / 'Activity'), str(root / 'Sources/Calc84/ActivityTypes.swift')],
+    'sources': [str(root / 'Activity'), str(root / 'Sources/Calc84/ActivityTypes.swift'),
+                str(root / 'Sources/Calc84/CameraShortcut.swift'), str(root / 'Sources/Calc84/CameraIcon.swift'),
+                {'path': str(root / 'Icons/CameraIcons.xcassets'), 'buildPhase': 'resources'}],
     'settings': {'base': {'PRODUCT_BUNDLE_IDENTIFIER': 'studio.n3mo.calc84.activity',
                           'INFOPLIST_FILE': str(output / 'ActivityInfo.plist'),
                           'APPLICATION_EXTENSION_API_ONLY': 'YES', 'SKIP_INSTALL': 'YES'}}}
 spec['targets']['Calc84']['dependencies'].append({'target': 'CalculatorActivity', 'embed': True})
 # Build the same icon sets that the device package compiles with actool.
 target = spec['targets']['Calc84']
+target['sources'].append({'path': str(root / 'Icons/CameraIcons.xcassets'), 'buildPhase': 'resources'})
 target['sources'].append({'path': str(catalog(output)), 'buildPhase': 'resources'})
 target['settings']['base'].update(ASSETCATALOG_COMPILER_APPICON_NAME=PRIMARY,
                                   ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES=' '.join(ALTERNATES))

@@ -1,6 +1,7 @@
 import XCTest
 import UIKit
 import ActivityKit
+import WidgetKit
 @testable import Calc84
 
 @MainActor
@@ -46,6 +47,21 @@ final class ActivityPrivacyTests: XCTestCase {
         XCTAssertEqual(widget.bundleIdentifier, "studio.n3mo.calc84.activity")
         XCTAssertEqual(widget.infoDictionary?["CFBundleVersion"] as? String, info?["CFBundleVersion"] as? String)
         XCTAssertNotNil(widget.executableURL)
+        XCTAssertEqual(info?["NSUserActivityTypes"] as? [String], [CameraShortcut.widgetKind])
+        XCTAssertNil(info?["CFBundleURLTypes"])
+        XCTAssertNil(widget.infoDictionary?["NSCameraUsageDescription"])
+        XCTAssertNotEqual(CameraShortcut.controlKind, CameraShortcut.widgetKind)
+        XCTAssertNotEqual(CameraShortcut.widgetKind, NSUserActivityTypeLiveActivity)
+        XCTAssertEqual(CameraIcon.allCases.count, 16)
+        let assets = CameraIcon.allCases.compactMap(\.asset)
+        XCTAssertEqual(Set(assets).count, 15)
+        for name in assets {
+            for bundle in [Bundle.main, widget] {
+                let glyph = try XCTUnwrap(UIImage(named: name, in: bundle, compatibleWith: nil))
+                XCTAssertGreaterThan(glyph.size.width, 0)
+                XCTAssertEqual(glyph.size.width, glyph.size.height, accuracy: 0.01)
+            }
+        }
         for icon in HomeIcon.allCases {
             let url = try XCTUnwrap(widget.url(forResource: icon.rawValue, withExtension: "png"))
             let image = try XCTUnwrap(UIImage(contentsOfFile: url.path)?.cgImage)

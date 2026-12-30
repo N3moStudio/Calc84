@@ -157,7 +157,7 @@ GALLERY_SCREENS = ['gallery-light', 'gallery-dark', 'gallery-accessibility', 'ga
 HIDDEN_SCREENS = ['cover-controls', 'concealed', 'hidden-manager', 'hidden-sort', 'consent', 'preview-duration', 'preview-session']
 BACKUP_SCREENS = ['backup-layout-default', 'backup-layout-manual', 'backup-layout-end']
 STUDIO_SCREENS = ['size-ultra', 'size-extra-compact', 'size-compact', 'size-small', 'size-standard',
-                  'size-large', 'size-largest'] + ['mode-' + mode for mode in DISPLAY_MODES]
+                  'size-large', 'size-largest'] + ['mode-' + mode for mode in DISPLAY_MODES] + ['camera-icons']
 WALKS = {
     'testWalkthroughCalculatorThemeEditingAndReturn': ('walk-calculator', [
         'walk-calculator-settings', 'walk-calculator-theme', 'walk-calculator-result',
@@ -460,6 +460,13 @@ class Review:
                 require(len(marks) == 7, 'Expected all seven activity marks')
                 for mark in marks:
                     require((extension / mark.name).is_file(), 'Missing activity artwork')
+                for bundle in (app, extension):
+                    require((bundle / 'Assets.car').is_file(), 'Missing camera icon catalog')
+                    generated = bundle / 'Metadata.appintents'
+                    if generated.is_dir():
+                        for file in sorted(generated.rglob('*')):
+                            if file.is_file() and re.fullmatch(r'[a-zA-Z0-9_.-]{1,64}', file.name):
+                                print('Generated intent resource', bundle.suffix, file.name, file.stat().st_size, flush=True)
                 self.report['activityExtension'] = True
             if self.phase == 'compile':
                 print('Unsigned arm64 simulator app, widget and test bundles compiled. No simulator executed.')

@@ -105,6 +105,8 @@ In the unlocked Settings, put the code and key, emergency block, Files and cloud
 
 ## Build 41 review refinements
 
+Keep the camera shortcut monochrome. The default button uses the familiar camera symbol. Offer the same 15 extra drawings on both keypads and in the small Lock Screen widget. The glyph is decorative and never changes capture mode, permission requirements or saved media. Keep thumbnails, counters, names, and history off the widget.
+
 Pair History with Settings on the left and Mode with Camera on the right. Keep each target at least 44 pt square in both calculator modes. Camera has a live, full-color viewfinder and no last-shot preview. Use a white photo shutter, a red video shutter and a square stop symbol with a visible timer and Recording label. Show Done throughout. A closed or interrupted camera never starts recording by itself.
 
 Use the gear in Collections for Settings. The calculator gear only opens public appearance and version information. Mark the selected display mode with a checkmark. Keep mode and angle choices in the anchored calculator menu. Fit the sheet to Appearance and app identity, with room for accessibility text.

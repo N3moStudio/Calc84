@@ -164,6 +164,7 @@ struct AppearanceSettingsView: View {
                 if size.isAccessibilitySize { StudioSizeSection() }
                 displayModes
                 if !size.isAccessibilitySize { StudioSizeSection() }
+                CameraIconLink()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding([.horizontal, .top], 16)
@@ -192,6 +193,89 @@ struct AppearanceSettingsView: View {
             .background(Calc84Palette.color(.surface, theme: selectedTheme),
                         in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
+    }
+}
+
+private struct CameraIconLink: View {
+    @AppStorage(CameraIcon.preference) private var selected = CameraIcon.system
+    @Environment(\.calc84Theme) private var theme
+    @Environment(\.dynamicTypeSize) private var type
+    private var muted: Color { Calc84Palette.color(.muted, theme: theme) }
+    private var surface: Color { Calc84Palette.color(.surface, theme: theme) }
+    private var ink: Color { Calc84Palette.color(.text, theme: theme) }
+
+    var body: some View {
+        NavigationLink {
+            choices
+        } label: {
+            HStack(spacing: 12) {
+                CameraGlyph(icon: selected).frame(width: 26, height: 26)
+                let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+                    : AnyLayout(HStackLayout(spacing: 8))
+                layout {
+                    Text("Camera Icon")
+                    if !type.isAccessibilitySize { Spacer(minLength: 0) }
+                    Text(selected.rawValue).foregroundStyle(muted)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.forward").font(.caption.bold()).foregroundStyle(muted)
+            }
+            .foregroundStyle(ink)
+            .padding(.horizontal, 16).padding(.vertical, 14)
+            .frame(minHeight: 54)
+            .background(surface, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(StudioTileStyle())
+        .accessibilityLabel("Camera Icon")
+        .accessibilityValue(Text(selected.rawValue))
+        .accessibilityIdentifier("appearance.cameraIcon")
+    }
+
+    private var choices: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Choose the camera button on your calculator.")
+                    .foregroundStyle(muted)
+                let columns = [GridItem(.adaptive(minimum: type.isAccessibilitySize ? 146 : 82), spacing: 8)]
+                LazyVGrid(columns: columns, spacing: 10) {
+                    ForEach(CameraIcon.allCases) { choice in
+                        let current = choice == selected
+                        Button { selected = choice } label: {
+                            VStack(spacing: 10) {
+                                CameraGlyph(icon: choice)
+                                    .frame(width: 32, height: 32)
+                                Text(choice.rawValue).font(.caption)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .foregroundStyle(ink)
+                            .frame(maxWidth: .infinity, minHeight: 90)
+                            .padding(.vertical, 4)
+                            .background(surface, in: RoundedRectangle(cornerRadius: 20))
+                            .overlay {
+                                if current { RoundedRectangle(cornerRadius: 20).strokeBorder(ink, lineWidth: 2) }
+                            }
+                            .overlay(alignment: .topTrailing) {
+                                if current {
+                                    Image(systemName: "checkmark.circle.fill").font(.system(size: 15))
+                                        .foregroundStyle(ink).padding(7).accessibilityHidden(true)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(StudioTileStyle())
+                        .accessibilityLabel(Text(choice.rawValue))
+                        .accessibilityIdentifier("cameraIcon." + choice.rawValue)
+                        .accessibilityAddTraits(current ? .isSelected : [])
+                    }
+                }
+                Text("To change the Lock Screen widget, customize your Lock Screen and tap the Camera widget.")
+                    .font(.footnote).foregroundStyle(muted)
+            }
+            .padding(16)
+        }
+        .background(Calc84Palette.color(.canvas, theme: theme))
+        .studioPageTitle("Camera Icon")
     }
 }
 #endif

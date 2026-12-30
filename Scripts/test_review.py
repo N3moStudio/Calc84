@@ -172,7 +172,7 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(PALETTE, ['palette-system', 'palette-light', 'palette-dark', 'history'])
         self.assertEqual(STUDIO_SCREENS, [
             'size-ultra', 'size-extra-compact', 'size-compact', 'size-small', 'size-standard',
-            'size-large', 'size-largest', 'mode-system', 'mode-light', 'mode-dark'])
+            'size-large', 'size-largest', 'mode-system', 'mode-light', 'mode-dark', 'camera-icons'])
         approved = PALETTE + STUDIO_SCREENS
         fake = ' '.join('QA_SCREEN ' + name + ' 440 956 3' for name in approved + ['mode-private', 'palette-other'])
         self.assertEqual(capture_geometry(fake), {name: [440, 956, 3] for name in approved})

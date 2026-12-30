@@ -14,6 +14,10 @@
 	<string>41</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>studio.n3mo.calc84.camera</string>
+	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Calc84 uses the camera when you take a photo or record a video. Captures stay in Calc84 and are not copied to Photos.</string>
 	<key>NSMicrophoneUsageDescription</key>
