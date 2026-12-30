@@ -580,7 +580,7 @@ private struct MediaPager: UIViewControllerRepresentable {
         var alive = true
         var interactionRevision: UInt64 = 0
         var operation: UInt64 = 0
-        private var dismissingID: UUID?
+        private var activePull: (itemID: UUID, dismissing: Bool)?
         init(_ parent: MediaPager) { self.parent = parent }
         @objc func toggleControls() {
             guard alive, !transitioning else { return }
@@ -592,35 +592,32 @@ private struct MediaPager: UIViewControllerRepresentable {
             gestureRecognizer is UITapGestureRecognizer && (other as? UITapGestureRecognizer)?.numberOfTapsRequired == 2
         }
         @objc func pullDetails(_ gesture: UIPanGestureRecognizer) {
+            // Keep both directions tied to their starting page. If a zoom or
+            // page change wins, a reversal cannot open Info for a different item.
+            guard let owner = activePull else { return }
+            let valid = alive && !transitioning && parent.previews.zoomedID == nil
+                && parent.previews.activeID == owner.itemID
+            let moving = gesture.state == .began || gesture.state == .changed
+            if !valid || !moving { activePull = nil }
             // Measure in the stationary window. Measuring in the moving page
             // would subtract its own transform and make each update oscillate.
             let window = gesture.view?.window
             let pull = MediaDetailsPull(translation: gesture.translation(in: window))
-            if let id = dismissingID {
-                let valid = alive && !transitioning && parent.previews.zoomedID == nil
-                    && parent.previews.activeID == id
-                if valid && (gesture.state == .began || gesture.state == .changed) {
+            if owner.dismissing {
+                if valid && moving {
                     parent.dismissal.drag(pull.translation, height: window?.bounds.height ?? 0,
                                           reduceMotion: parent.reduceMotion)
-                    return
-                }
-                dismissingID = nil
-                if valid && gesture.state == .ended && pull.shouldDismiss(onRelease: gesture.velocity(in: window)) {
+                } else if valid && gesture.state == .ended && pull.shouldDismiss(onRelease: gesture.velocity(in: window)) {
                     parent.dismissPage()
                 } else {
                     parent.dismissal.reset(animated: valid && !parent.reduceMotion)
                 }
-                return
-            }
-            switch gesture.state {
-            case .began, .changed:
+            } else if valid && moving {
                 parent.dismissal.pullInfo(pull.translation, height: window?.bounds.height ?? 0,
                                           reduceMotion: parent.reduceMotion)
-            case .ended:
-                if alive, !transitioning, parent.previews.zoomedID == nil,
-                   pull.shouldOpen(onRelease: gesture.velocity(in: window)) { parent.showDetails() }
-                else { parent.dismissal.showInfo(false, reduceMotion: parent.reduceMotion) }
-            default:
+            } else if valid && gesture.state == .ended && pull.shouldOpen(onRelease: gesture.velocity(in: window)) {
+                parent.showDetails()
+            } else {
                 parent.dismissal.showInfo(false, reduceMotion: parent.reduceMotion)
             }
         }
@@ -634,7 +631,7 @@ private struct MediaPager: UIViewControllerRepresentable {
             let velocity = pan.velocity(in: pan.view)
             guard MediaDetailsPull.shouldBegin(velocity: velocity, contentType: item.contentType, directDismissal: true) else { return false }
             if velocity.y > 0, !parent.reduceMotion, parent.dismissal.nativeSource?(item.id) == true { return false }
-            dismissingID = velocity.y > 0 ? item.id : nil
+            activePull = (item.id, velocity.y > 0)
             return true
         }
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {

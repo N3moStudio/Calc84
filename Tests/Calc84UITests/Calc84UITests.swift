@@ -1013,13 +1013,16 @@ final class Calc84UITests: XCTestCase {
         ask(); yes.tap()
         waitForStableControl(options)
         XCTAssertFalse(question.exists)
+        let visibleImage = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Imported image")).firstMatch
+        XCTAssertTrue(visibleImage.waitForExistence(timeout: 8))
         let center = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         center.press(forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: 0, dy: 22)),
                      withVelocity: .slow, thenHoldForDuration: 0.35)
         guard observeUI({ options.exists && options.isHittable }) else {
+            let details = app.buttons["media.viewer.details"]
             let state = [
-                options.exists, close.exists, question.exists, covered.exists,
-                app.images["Imported image"].exists, app.buttons["media.viewer.details"].exists,
+                options.exists, close.exists && close.isHittable, question.exists, covered.exists,
+                visibleImage.exists, details.exists && details.isHittable,
                 app.buttons["Equals"].exists && app.buttons["Equals"].isHittable
             ].map { $0 ? "1" : "0" }.joined()
             print("QA_PULL state=\(state)")
@@ -1027,6 +1030,8 @@ final class Calc84UITests: XCTestCase {
         }
         waitForStableControl(options)
         XCTAssertFalse(question.exists)
+        XCTAssertTrue(visibleImage.exists)
+        XCTAssertTrue(close.isHittable)
         center.press(forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: 0, dy: 130)),
                      withVelocity: .slow, thenHoldForDuration: 0.2)
         XCTAssertTrue(options.waitForNonExistence(timeout: 8))

@@ -120,10 +120,9 @@ struct BackupImportView: View {
     @StateObject private var review = BackupReviewModel()
     @StateObject private var batch = BackupBatch()
     @State private var started = false
-    @State private var key = ""
+    @State private var secret = BackupFileKey()
     @FocusState private var keyFocused: Bool
     @State private var openingGroup = false
-    @State private var selectedKeyID: UUID?
     @State private var comparison: Task<Void, Never>?
     @State private var result: BackupImportResult?
     @State private var usedReceipt: URL?
@@ -132,17 +131,18 @@ struct BackupImportView: View {
     @State private var resultNotice: String?
     @State private var restoredSummary: String?
 
-    private var canReviewSelection: Bool {
-        guard let backup = input.backup, selectedKeyID == backup.id, !key.isEmpty else { return false }
-        return !shared.working && !input.working && !input.isChoosing && !review.working
-            && review.recoveryReport == nil && !vault.busy
+    private var canEnterKey: Bool {
+        secret.matches(input.readySingleID) && !shared.working && !review.working
+            && review.recoveryReport == nil && vault.unlocked && !vault.busy
     }
 
+    private var canReviewSelection: Bool { canEnterKey && !secret.text.isEmpty }
+
     private func reviewSelection(recoverIntact: Bool = false) {
-        guard canReviewSelection, let backup = input.backup else { return }
+        guard canReviewSelection, let backup = input.backup, let key = secret.key(for: backup) else { return }
         keyFocused = false
         review.prepare(backup, key: key, recoverIntact: recoverIntact)
-        key = ""
+        secret.text = ""
     }
 
     var body: some View {
@@ -186,7 +186,7 @@ struct BackupImportView: View {
                         Section {
                             Text("\(batch.files.count) ready · \(input.remaining.count) more waiting")
                             Button(input.remaining.isEmpty ? "Back to Review" : "Skip This File") {
-                                key = ""; review.clear(); input.nextCopy()
+                                secret = BackupFileKey(); review.clear(); input.nextCopy()
                             }.disabled(review.working || input.working)
                         }
                     }
@@ -217,13 +217,13 @@ struct BackupImportView: View {
                     }
                     if !review.readyToImport && input.remaining.isEmpty && !input.hasMissingParts {
                         Section {
-                            SecureField("Backup key or file password", text: $key,
+                            SecureField("Backup key or file password", text: input.passwordField($secret),
                                         prompt: Text("Key or password").foregroundColor(Calc84Palette.color(.muted, theme: theme)))
                                 .accessibilityLabel("Backup key or file password")
                                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                                 .focused($keyFocused).submitLabel(.done)
                                 .onSubmit { keyFocused = false }
-                                .disabled(input.working || review.working || review.recoveryReport != nil || vault.busy)
+                                .disabled(!canEnterKey)
                             Button("Review Backup") { reviewSelection() }
                                 .buttonStyle(ImportButtonStyle()).disabled(!canReviewSelection)
                             if review.canRecover {
@@ -291,12 +291,14 @@ struct BackupImportView: View {
             }
         }
         .onChange(of: review.readyToImport) { _, ready in
-            guard ready, let file = input.backup, selectedKeyID == file.id,
+            guard ready, let file = input.backup, secret.matches(file.id),
                   let stage = review.takeVerified(file: file) else { return }
             compare([stage])
         }
         .onChange(of: input.backup?.id) { _, id in
-            key = ""; selectedKeyID = id; review.clear()
+            keyFocused = false
+            secret = BackupFileKey(id)
+            review.clear()
         }
         .onChange(of: input.automaticGroupID) { _, id in
             if id != nil { openSelection() }
@@ -363,7 +365,7 @@ struct BackupImportView: View {
 
     private func clearReview() {
         comparison?.cancel(); comparison = nil
-        openingGroup = false; key = ""; selectedKeyID = nil
+        openingGroup = false; keyFocused = false; secret = BackupFileKey()
         batch.clear(); review.clear(); input.invalidate()
         result = nil; resultNotice = nil; restoredSummary = nil
     }

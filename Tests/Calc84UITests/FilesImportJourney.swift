@@ -265,6 +265,7 @@ extension Calc84UITests {
         selectSample("Orchard-sample.calc84backup", until: app.staticTexts["Orchard-sample.calc84backup"])
         func authenticate() {
             let key = app.secureTextFields["Backup key or file password"]
+            waitForInteractive(key)
             key.tap(); key.typeText("orchard-rain-test-key")
             tap("Review Backup")
             XCTAssertTrue(app.staticTexts["Orchard-rain-47.txt"].waitForExistence(timeout: 30), app.debugDescription)
@@ -367,12 +368,14 @@ extension Calc84UITests {
             XCTAssertTrue(app.descendants(matching: .any).matching(warning).firstMatch.exists)
         }
         let selected = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Library-")).firstMatch
-        tap("Check a Backup"); tap("Choose Backup File")
-        selectSample("Library-", until: selected, atRoot: true)
+        tap("Check a Backup")
         let verify = app.secureTextFields["Recovery key or file password"]
         XCTAssertTrue(verify.waitForExistence(timeout: 8))
-        verify.tap(); verify.typeText(sample + "\n")
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 8))
+        XCTAssertFalse(verify.isEnabled)
+        tap("Choose Backup File")
+        selectSample("Library-", until: selected, atRoot: true)
+        XCTAssertTrue(verify.waitForExistence(timeout: 8))
+        enterBackupKey(sample, in: "Recovery key or file password")
         tap("Check Backup")
         let proof = app.staticTexts["This file matches your latest Files export. Your library is unchanged."]
         XCTAssertTrue(proof.waitForExistence(timeout: 30))
@@ -380,14 +383,18 @@ extension Calc84UITests {
         // A file that opens cannot by itself prove the picker delivered its URL.
         // Keep this outcome for a distinct assertion after import and relaunch.
         back()
-        tap("Import Backup"); tap("Choose Backup Files")
-        selectSample("Library-", until: selected, atRoot: true)
+        tap("Import Backup")
         let key = app.secureTextFields["Backup key or file password"]
         XCTAssertTrue(key.waitForExistence(timeout: 8))
+        XCTAssertFalse(key.isEnabled)
+        tap("Choose Backup Files")
+        selectSample("Library-", until: selected, atRoot: true)
+        XCTAssertTrue(key.waitForExistence(timeout: 8))
+        let review = app.buttons["Review Backup"]
+        XCTAssertFalse(review.isEnabled)
         // Use the same keyboard Done action as the multipart import. Wait for
         // the form to settle before tapping once, even on a busy simulator.
         enterBackupKey(sample, in: "Backup key or file password")
-        let review = app.buttons["Review Backup"]
         waitForStableControl(review)
         review.tap()
         let apply = app.buttons["backup.apply"]

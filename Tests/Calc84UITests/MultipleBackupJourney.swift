@@ -42,9 +42,12 @@ extension Calc84UITests {
 
     func enterBackupKey(_ key: String, in id: String) {
         let field = app.secureTextFields[id]
-        waitForInteractive(field)
+        waitForStableControl(field)
         field.tap()
-        field.typeText(key + "\n")
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 8))
+        field.typeText(key)
+        field.typeText("\n")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 8))
     }
 

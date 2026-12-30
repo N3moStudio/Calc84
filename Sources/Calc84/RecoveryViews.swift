@@ -11,8 +11,19 @@ struct BackupFileKey {
 
     init(_ selectionID: UUID? = nil) { self.selectionID = selectionID }
 
+    func matches(_ id: UUID?) -> Bool {
+        id != nil && id == selectionID
+    }
+
+    // The field, the selected file and the finished picker must agree. A
+    // delayed keyboard event belongs to the field that originally received it.
+    mutating func edit(_ value: String, from fieldID: UUID?, readyID: UUID?) {
+        guard fieldID == readyID, matches(readyID) else { return }
+        text = value
+    }
+
     func key(for backup: BackupSelection?) -> String? {
-        guard let backup, backup.id == selectionID, !text.isEmpty else { return nil }
+        guard matches(backup?.id), !text.isEmpty else { return nil }
         return text
     }
 }
@@ -52,13 +63,14 @@ struct RecoveryTestView: View {
             SharedBackupSection(input: backupInput)
             Section {
                 Text("Check that this file opens with its recovery key or password. Nothing is added to your library.")
-                SecureField("Recovery key or file password", text: $secret.text,
+                SecureField("Recovery key or file password", text: backupInput.passwordField($secret),
                             prompt: Text("Key or password").foregroundColor(Calc84Palette.color(.muted, theme: theme)))
                     .accessibilityLabel("Recovery key or file password")
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .disabled(vault.busy || backupInput.working || backupInput.backup == nil)
+                    .disabled(vault.busy || !secret.matches(backupInput.readySingleID))
                 Button("Check Backup") {
-                    guard let backup = backupInput.backup, let key = secret.key(for: backup) else { return }
+                    guard secret.matches(backupInput.readySingleID), let backup = backupInput.backup,
+                          let key = secret.key(for: backup) else { return }
                     passed = false; secret.text = ""
                     Task {
                         let verified = await vault.verifyBackup(selection: backup, recovery: key)
@@ -66,7 +78,7 @@ struct RecoveryTestView: View {
                         passed = verified && secret.text.isEmpty
                     }
                 }.buttonStyle(ImportButtonStyle())
-                    .disabled(secret.key(for: backupInput.backup) == nil || vault.busy || backupInput.working)
+                    .disabled(!secret.matches(backupInput.readySingleID) || secret.text.isEmpty || vault.busy)
                 if vault.busy { OperationProgressView(title: "Authenticating backup…", detail: "") }
                 if vault.canCancelBackup {
                     Button("Cancel Backup", role: .cancel) { vault.cancelBackup() }

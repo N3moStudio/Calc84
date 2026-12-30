@@ -224,6 +224,18 @@ final class BackupInputModel: ObservableObject {
     }
 }
 
+extension BackupInputModel {
+    func passwordField(_ field: Binding<BackupFileKey>) -> Binding<String> {
+        let id = backup?.id
+        return Binding(get: {
+            guard self.backup?.id == id else { return "" }
+            return field.wrappedValue.key(for: self.backup) ?? ""
+        }, set: { text in
+            field.wrappedValue.edit(text, from: id, readyID: self.readySingleID)
+        })
+    }
+}
+
 struct BackupInputSection: View {
     @ObservedObject var input: BackupInputModel
     var enabled = true
