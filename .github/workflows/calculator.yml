@@ -31,7 +31,7 @@ jobs:
           brew install xcodegen
           python3 Scripts/prepare_mega.py --simulator --simulator-arch arm64
           python3 Scripts/prepare_simulator.py --build-only
-      - name: Compile the app, widget and tests without signing or installing
+      - name: Compile interactive media, protected deletion, widget and tests
         run: python3 -u Scripts/review_native.py --compile-only
   focused:
     if: >-
