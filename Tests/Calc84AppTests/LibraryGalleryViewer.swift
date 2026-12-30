@@ -9,7 +9,7 @@ import CalcCore
 @testable import Calc84
 
 extension LibraryGalleryTests {
-    /// Run only after the four original gallery windows are gone. Nothing
+    /// Run only after the gallery windows are gone. Nothing
     /// enters Photos, the app inbox, the pasteboard or the host app's vault.
     func captureGalleryViewers(sheet: CGImage, scene: UIWindowScene, root: URL,
                                vault: VaultModel, ids: [Int: UUID]) async throws {

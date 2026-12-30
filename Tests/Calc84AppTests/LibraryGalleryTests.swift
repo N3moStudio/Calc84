@@ -5,6 +5,28 @@ import Security
 import CalcCore
 @testable import Calc84
 
+#if targetEnvironment(simulator)
+// The normal UI journey taps Delete and then cancels or confirms. This
+// separate fixture presents that same review for a larger selection without
+// sending gestures to the app or capturing another window.
+@MainActor
+private final class GalleryReviewRequest: ObservableObject {
+    @Published var pending: LibraryDeletion?
+}
+
+private struct GalleryReview: ViewModifier {
+    @ObservedObject var request: GalleryReviewRequest
+    let enabled: Bool
+    func body(content: Content) -> some View {
+        if enabled {
+            content.libraryDeletionAlert($request.pending) {
+                XCTFail("The review fixture must not approve a deletion")
+            }
+        } else { content }
+    }
+}
+#endif
+
 @MainActor
 final class LibraryGalleryTests: XCTestCase {
     func testLibraryGallery() async throws {
@@ -86,13 +108,33 @@ final class LibraryGalleryTests: XCTestCase {
             ("review-gallery-light", .light, .large),
             ("review-gallery-dark", .dark, .large),
             ("review-gallery-accessibility", .dark, .accessibility5),
+            ("review-gallery-locks", .dark, .large),
             ("review-gallery-month", .dark, .large)
         ]
         for (name, theme, size) in states {
             let scrub = name == "review-gallery-month"
+            let locks = name == "review-gallery-locks"
+            let review = GalleryReviewRequest()
+            if locks {
+                _ = try await importPhoto(33, date: baseDate.addingTimeInterval(-9))
+                let protected = try Set([0, 1, 2].map { try XCTUnwrap(ids[$0]) })
+                let both = try Set([2, 3].map { try XCTUnwrap(ids[$0]) })
+                let partial = try XCTUnwrap(ids[4])
+                vault.items = try await engine.setDeletionProtection(ids: protected, enabled: true)
+                try await engine.setCloudPolicy(.init(blocked: [partial]), provider: .mega)
+                vault.cloudPreferences = try await engine.setCloudLock(ids: both, enabled: true)
+                originals = vault.items.filter(\.visible)
+                XCTAssertEqual(originals.count, 10)
+            }
             if scrub {
                 // Only the final window needs a scrollable library. Import unique
                 // close-ups in eight older months through the regular vault path.
+                _ = try await engine.setDeletionProtection(ids: Set(originals.filter(\.isDeletionProtected).map(\.id)), enabled: false)
+                for provider in CloudProvider.backupProviders {
+                    try await engine.setCloudPolicy(.init(), provider: provider)
+                }
+                vault.cloudPreferences = try await engine.cloudPreferences()
+                _ = try await engine.remove(id: XCTUnwrap(ids.removeValue(forKey: 33)))
                 var expanded = [VaultItem]()
                 for index in (9..<33).reversed() {
                     let date = try XCTUnwrap(Calendar.current.date(byAdding: .month,
@@ -105,6 +147,7 @@ final class LibraryGalleryTests: XCTestCase {
             }
             defaults.set(theme.rawValue, forKey: Calc84Palette.themeKey)
             let content = LibraryView(close: { XCTFail("Unexpected library dismissal") })
+                .modifier(GalleryReview(request: review, enabled: locks))
                 .environmentObject(vault).environmentObject(vault.cloud)
                 .environmentObject(shared).environmentObject(sharedFiles)
                 .modifier(AppearanceRoot())
@@ -242,10 +285,94 @@ final class LibraryGalleryTests: XCTestCase {
             attachment.name = name
             attachment.lifetime = .keepAlways
             add(attachment)
+            if locks {
+                try await captureProtectionReview(grid: XCTUnwrap(gallery(in: host.view)), window: window,
+                    request: review, vault: vault, originals: originals, ids: ids)
+            }
         }
         try await captureGalleryViewers(sheet: sheet, scene: scene, root: root, vault: vault, ids: ids)
         #else
         throw XCTSkip("The synthetic gallery is simulator-only.")
         #endif
     }
+
+    #if targetEnvironment(simulator)
+    private func captureProtectionReview(grid: UICollectionView, window: UIWindow, request: GalleryReviewRequest,
+                                         vault: VaultModel, originals: [VaultItem], ids: [Int: UUID]) async throws {
+        let controller = try XCTUnwrap(grid.dataSource as? MemoryGridController)
+        let host = try XCTUnwrap(window.rootViewController)
+        func cells() -> [MemoryCell] { grid.visibleCells.compactMap { $0 as? MemoryCell } }
+        func tile(_ index: Int) throws -> MemoryCell {
+            let id = try XCTUnwrap(ids[index])
+            return try XCTUnwrap(cells().first { $0.itemID == id })
+        }
+        let first = try tile(0)
+        XCTAssertTrue(first.accessibilityLabel?.contains("Photo Lock") == true)
+        XCTAssertTrue(try tile(1).transitionView is HiddenCoverView)
+        XCTAssertEqual(try tile(1).accessibilityLabel, "Hidden photo")
+        XCTAssertTrue(try tile(2).accessibilityLabel?.contains("Photo Lock") == true)
+        for index in [2, 3] { XCTAssertTrue(try tile(index).accessibilityValue?.contains("Cloud Lock") == true) }
+        XCTAssertEqual(try tile(4).accessibilityValue, "Never upload to MEGA")
+
+        func settle(_ condition: () -> Bool, line: UInt = #line) async throws {
+            let limit = ContinuousClock.now.advanced(by: .seconds(8))
+            var stable = 0
+            repeat {
+                try await Task.sleep(for: .milliseconds(100))
+                window.layoutIfNeeded()
+                stable = condition() ? stable + 1 : 0
+            } while stable < 4 && ContinuousClock.now < limit
+            _ = try XCTUnwrap(stable == 4 ? stable : nil, "Gallery review did not settle", line: line)
+        }
+        func selection() -> Set<UUID> {
+            Set(cells().filter { $0.accessibilityTraits.contains(.selected) }.compactMap(\.itemID))
+        }
+        let action = try XCTUnwrap(first.accessibilityCustomActions?.first { $0.name == "Select Snap" })
+        let start = try XCTUnwrap(action.actionHandler)
+        let initial = try XCTUnwrap(first.itemID)
+        XCTAssertTrue(start(action))
+        try await settle { selection() == [initial] }
+        for id in originals.map(\.id) where id != initial {
+            let cell = try XCTUnwrap(cells().first { $0.itemID == id })
+            let path = try XCTUnwrap(grid.indexPath(for: cell))
+            controller.collectionView(grid, didSelectItemAt: path)
+            try await settle { selection().contains(id) }
+        }
+        let all = Set(originals.map(\.id))
+        try await settle { selection() == all }
+        func capture(_ name: String) throws {
+            guard vault.unlocked, !vault.busy, vault.message == nil,
+                  vault.items.filter(\.visible) == originals, host.view.window === window,
+                  selection() == all, all.count == 10, try tile(1).transitionView is HiddenCoverView else {
+                return XCTFail("Unexpected mixed selection before capture")
+            }
+            var drawn = false
+            let png = UIGraphicsImageRenderer(bounds: window.bounds).pngData { _ in
+                drawn = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            guard drawn else { return XCTFail("Could not render the selection window") }
+            let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        XCTAssertNil(host.presentedViewController)
+        try capture("review-gallery-selection")
+        let selected = selection()
+        let plan = LibraryDeletion(items: originals.filter { selected.contains($0.id) },
+                                   generation: vault.generation, permanently: false)
+        XCTAssertEqual(plan.title, "Delete 7 of 10?")
+        XCTAssertEqual(plan.reviewAction, "Review 3 Locked")
+        XCTAssertEqual(plan.confirmAction, "Move 7 to Recently Deleted")
+        XCTAssertTrue(plan.matches(vault.items, session: vault.generation))
+        request.pending = plan
+        try await settle {
+            guard let sheet = host.presentedViewController else { return false }
+            return !sheet.isBeingPresented && sheet.viewIfLoaded?.window === window
+        }
+        try capture("review-gallery-delete")
+        request.pending = nil
+        try await settle { host.presentedViewController == nil && selection() == all }
+    }
+    #endif
 }

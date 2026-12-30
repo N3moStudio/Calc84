@@ -151,7 +151,9 @@ class ReviewTests(unittest.TestCase):
         from review_native import LIBRARY_FILTERS, GALLERY_SCREENS, capture_geometry
         self.assertIn(APP + '/LibraryGalleryTests/testLibraryGallery', expected(APP))
         self.assertIn(UI + '/' + UI + '/testLibraryFiltersAndViewer', expected(UI))
-        self.assertEqual(set(GALLERY_SCREENS), {'gallery-light', 'gallery-dark', 'gallery-accessibility', 'gallery-month', 'gallery-photo', 'gallery-video'})
+        self.assertEqual(set(GALLERY_SCREENS), {
+            'gallery-light', 'gallery-dark', 'gallery-accessibility', 'gallery-month', 'gallery-photo', 'gallery-video',
+            'gallery-locks', 'gallery-selection', 'gallery-delete'})
         self.assertEqual(len(set(LIBRARY_FILTERS)), 6)
         self.assertIn('library-grid', LIBRARY_FILTERS)
         screenshots = (ROOT / 'Tests' / UI / 'ReviewScreenshots.swift').read_text()
