@@ -5,11 +5,16 @@ import CalcCore
 extension CloudBackupModel {
     func backupHealth(for vault: VaultModel, preferences: UserDefaults = .standard,
                       items: [VaultItem]? = nil) -> BackupHealth {
+        // The unlock check compares a saved revision to the active snapshot.
+        // An older date-only receipt can predate a write even when its clock
+        // reads later. Keep its history without claiming coverage for new items.
+        let digest = preferences.string(forKey: "lastBackupDigest") ?? ""
         let currentFiles = libraryID != nil
             && preferences.string(forKey: "lastBackupLibraryID") == libraryID?.uuidString
             && preferences.double(forKey: "lastEncryptedExport") > 0
             && preferences.object(forKey: "libraryNeedsBackup") as? Bool == false
-            && preferences.string(forKey: "lastBackupDigest")?.utf8.count == 64
+            && preferences.data(forKey: "lastBackupRevision")?.count == 32
+            && digest.utf8.count == 64 && digest.allSatisfy(\.isHexDigit)
         return BackupHealth(items: items ?? vault.items, libraryID: libraryID, preferences: vault.cloudPreferences,
                             approved: connectionIDs.filter { backupConnections.contains($0.key) },
                             receipts: receipts, currentFilesCopy: currentFiles,

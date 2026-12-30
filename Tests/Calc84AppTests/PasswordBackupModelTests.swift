@@ -56,11 +56,24 @@ final class PasswordBackupModelTests: XCTestCase {
         let damaged = await reopened.savedCopyIsStale(libraryID: id, items: restored, defaults: defaults)
         XCTAssertTrue(damaged)
         defaults.removeObject(forKey: "lastBackupRevision")
-        let legacyCurrent = await reopened.savedCopyIsStale(libraryID: id, items: restored, defaults: defaults)
-        XCTAssertFalse(legacyCurrent)
+        // A timestamp by itself cannot prove a change or a current save.
+        // Leave cloud state alone and require a new verified Files snapshot.
+        let legacyChanged = await reopened.savedCopyIsStale(libraryID: id, items: restored, defaults: defaults)
+        XCTAssertFalse(legacyChanged)
+        reopened.cloud.setLibrary(id)
+        let legacyHealth = reopened.cloud.backupHealth(for: reopened, preferences: defaults, items: restored)
+        XCTAssertFalse(legacyHealth.currentFilesCopy)
+        XCTAssertTrue(legacyHealth.protectedIDs.isEmpty)
+        XCTAssertEqual(legacyHealth.unprotectedIDs, Set(restored.map(\.id)))
+        XCTAssertFalse(defaults.bool(forKey: "libraryNeedsBackup"))
+        XCTAssertEqual(defaults.double(forKey: "lastEncryptedExport"), Date.distantFuture.timeIntervalSince1970)
         defaults.set(1.0, forKey: "lastEncryptedExport")
         let legacyStale = await reopened.savedCopyIsStale(libraryID: id, items: restored, defaults: defaults)
         XCTAssertTrue(legacyStale)
+        defaults.set(try await clean.backupRevision(), forKey: "lastBackupRevision")
+        defaults.set(String(repeating: "z", count: 64), forKey: "lastBackupDigest")
+        XCTAssertFalse(reopened.cloud.backupHealth(for: reopened, preferences: defaults, items: restored).currentFilesCopy)
+        reopened.cloud.lock()
     }
 
     func testPasswordFileChecksOnlyWithItsPasswordAndRecordsItsExactDigest() async throws {

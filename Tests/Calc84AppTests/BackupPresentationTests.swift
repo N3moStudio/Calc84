@@ -205,7 +205,7 @@ final class BackupPresentationTests: XCTestCase {
         let libraryID = try await engine.identifier()
         let vault = VaultModel(engine: engine)
         let defaults = UserDefaults.standard
-        let keys = ["libraryNeedsBackup", "lastBackupLibraryID", "lastEncryptedExport", "lastBackupDigest"]
+        let keys = ["libraryNeedsBackup", "lastBackupLibraryID", "lastEncryptedExport", "lastBackupDigest", "lastBackupRevision"]
             + CloudProvider.backupProviders.map { "cloudReceipt." + $0.rawValue }
         let prior = keys.map { defaults.object(forKey: $0) }
         defer {
@@ -217,6 +217,7 @@ final class BackupPresentationTests: XCTestCase {
         defaults.set(Date().timeIntervalSince1970, forKey: "lastEncryptedExport")
         defaults.set(String(repeating: "a", count: 64), forKey: "lastBackupDigest")
         defaults.set(false, forKey: "libraryNeedsBackup")
+        defaults.set(try await engine.backupRevision(), forKey: "lastBackupRevision")
         XCTAssertTrue(vault.cloud.backupHealth(for: vault).currentFilesCopy)
 
         // Place lock precisely between the engine's completed write and
