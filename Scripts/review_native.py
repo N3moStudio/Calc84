@@ -157,7 +157,7 @@ GALLERY_SCREENS = ['gallery-light', 'gallery-dark', 'gallery-accessibility', 'ga
 HIDDEN_SCREENS = ['cover-controls', 'concealed', 'hidden-manager', 'hidden-sort', 'consent', 'preview-duration', 'preview-session']
 BACKUP_SCREENS = ['backup-layout-default', 'backup-layout-manual', 'backup-layout-end']
 STUDIO_SCREENS = ['size-ultra', 'size-extra-compact', 'size-compact', 'size-small', 'size-standard',
-                  'size-large', 'size-largest'] + ['mode-' + mode for mode in DISPLAY_MODES] + ['camera-icons']
+                  'size-large', 'size-largest'] + ['mode-' + mode for mode in DISPLAY_MODES] + ['camera-icons', 'camera-retro']
 WALKS = {
     'testWalkthroughCalculatorThemeEditingAndReturn': ('walk-calculator', [
         'walk-calculator-settings', 'walk-calculator-theme', 'walk-calculator-result',

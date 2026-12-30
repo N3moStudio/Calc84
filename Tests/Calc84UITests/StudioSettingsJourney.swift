@@ -223,6 +223,11 @@ extension Calc84UITests {
         captureReviewScreen("camera-icons")
         app.terminate()
         app.launch()
+        let cameraButton = app.buttons["Camera"].firstMatch
+        waitForStableControl(cameraButton)
+        XCTAssertGreaterThanOrEqual(cameraButton.frame.width, 43.9)
+        XCTAssertGreaterThanOrEqual(cameraButton.frame.height, 43.9)
+        captureReviewScreen("camera-retro")
         openCalculatorAppearance()
         checkSize("Standard")
         XCTAssertTrue(scrollToDisplayMode("System").isSelected)
