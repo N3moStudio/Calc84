@@ -156,6 +156,21 @@ final class BackupPartSessionTests: XCTestCase {
     func testSaveFormatBoundaryChoiceAndDismissalNeverConvertAFolderToAFile() async throws {
         let vault = try await library()
         let request = try await prepare(vault)
+        let observer = BackupSaveVisibility.Observer()
+        observer.loadViewIfNeeded()
+        var appearances: [Bool] = []
+        observer.changed = { appearances.append($0) }
+        observer.beginAppearanceTransition(true, animated: false)
+        XCTAssertTrue(appearances.isEmpty, "Files must wait until Backups finishes appearing")
+        observer.endAppearanceTransition()
+        XCTAssertEqual(appearances, [true])
+        observer.beginAppearanceTransition(false, animated: false)
+        XCTAssertEqual(appearances, [true, false])
+        observer.endAppearanceTransition()
+        observer.beginAppearanceTransition(true, animated: false)
+        observer.endAppearanceTransition()
+        XCTAssertEqual(appearances, [true, false, true])
+        XCTAssertEqual(vault.pendingBackup?.id, request.id)
         let limit = try BackupPartSet.partCount(for: 4_000_000_000)
         let small = BackupSaveSession(request: request, vault: vault, partCount: limit)
         XCTAssertEqual(small.format, .file)

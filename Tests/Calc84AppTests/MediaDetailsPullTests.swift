@@ -21,6 +21,15 @@ final class MediaDetailsPullTests: XCTestCase {
     @MainActor
     func testInfoTracksAndRetractsWithoutLiftingForReduceMotion() {
         let drag = MediaDismissal()
+        let short = CGPoint(x: 0, y: 22)
+        for reduced in [false, true] {
+            drag.drag(short, height: 956, reduceMotion: reduced)
+            XCTAssertLessThan(drag.appearance.controls, 1)
+            XCTAssertFalse(MediaDetailsPull(translation: short).shouldDismiss(onRelease: .zero))
+            drag.reset(animated: !reduced)
+            XCTAssertEqual(drag.appearance, MediaDragAppearance())
+            XCTAssertFalse(drag.controlsHidden)
+        }
         drag.pullInfo(CGPoint(x: 0, y: -96), height: 800, reduceMotion: false)
         XCTAssertEqual(drag.infoReveal, 0.5, accuracy: 0.001)
         drag.pullInfo(CGPoint(x: 0, y: -12), height: 800, reduceMotion: false)

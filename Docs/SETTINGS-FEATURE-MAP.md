@@ -260,7 +260,7 @@ No setting/action moved or removed. Existing cloud connections and recovery copi
 
 - Backups shows a warning when more space is required. LiveContainer destination guidance lives in Backup Help.
 - Backup Activity is scoped to the current backup operation. It reports checked items, archive payload bytes, digest bytes and destination readback, with Cancel Backup while work is active.
-- The model owns backup preparation. Help, Status and Done leave it running; a prepared archive is offered by the visible Backups page on return. Lock cancels the worker and keeps the operation gate held until cleanup ends.
+- The model owns backup preparation. Help, Status and Done leave it running. Backups waits for the return animation to finish before it presents Files, including when a small export is ready immediately. An old request cannot present over another library session. Lock cancels the worker and keeps the operation gate held until cleanup ends.
 - Files reports success, failure and cancellation through separate callbacks. Closing the picker alone does not complete an export. Files cancellation never records backup success. A saved provider copy is marked verified only after readback. If a provider reports a save without allowing readback, Check a Backup can compare the authenticated file against the last export in this session. This confirms the file contents only. It never upgrades the provider receipt. Lock, a library change or preparing another Files export clears the comparison.
 
 ## Candidate following build 41

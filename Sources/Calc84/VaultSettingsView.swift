@@ -347,6 +347,44 @@ struct BackupSaveSheet: View {
     }
 }
 
+/// An empty library can finish exporting before the Create Backup screen
+/// finishes popping. SwiftUI's onAppear runs before that animation completes.
+/// Wait for this particular destination to be back on screen before offering
+/// Files. An interrupted back gesture must not present over the next screen.
+struct BackupSaveVisibility: UIViewControllerRepresentable {
+    let changed: (Bool) -> Void
+
+    final class Observer: UIViewController {
+        var changed: ((Bool) -> Void)?
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            view.isUserInteractionEnabled = false
+            view.accessibilityElementsHidden = true
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            changed?(true)
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            changed?(false)
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Observer {
+        let observer = Observer()
+        observer.changed = changed
+        return observer
+    }
+
+    func updateUIViewController(_ observer: Observer, context: Context) { observer.changed = changed }
+
+    static func dismantleUIViewController(_ observer: Observer, coordinator: ()) { observer.changed = nil }
+}
+
 struct BackupSettingsView: View {
     let onViewLibrary: () -> Void
     @EnvironmentObject private var vault: VaultModel
@@ -426,13 +464,15 @@ struct BackupSettingsView: View {
         .studioPageTitle("Backups")
         .navigationDestination(isPresented: $creatingBackup) { CreateFileBackupView() }
         .contentMargins(.top, 16, for: .scrollContent)
-        .onAppear { visible = true }
-        .onDisappear { visible = false }
+        .background {
+            BackupSaveVisibility { visible = $0 }
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
         .task(id: readyBackupID) {
-            // React to visibility and the request together after SwiftUI has
-            // installed this screen, including a ready archive on re-entry.
-            guard !Task.isCancelled else { return }
-            presentReadyBackup()
+            guard let id = readyBackupID, !Task.isCancelled else { return }
+            presentReadyBackup(id)
         }
         .sheet(item: $sheet, onDismiss: {
             guard sheet == nil, let owner = activeExport else { return }
@@ -452,12 +492,14 @@ struct BackupSettingsView: View {
     }
 
     private var readyBackupID: UUID? {
-        visible && vault.unlocked ? vault.pendingBackup?.id : nil
+        guard visible, !creatingBackup, vault.unlocked,
+              let request = vault.pendingBackup, request.generation == vault.generation else { return nil }
+        return request.id
     }
 
-    private func presentReadyBackup() {
-        guard visible, vault.unlocked, sheet == nil, let request = vault.pendingBackup,
-              activeExport?.id != request.id else { return }
+    private func presentReadyBackup(_ id: UUID) {
+        guard readyBackupID == id, sheet == nil, let request = vault.pendingBackup,
+              activeExport?.id != id else { return }
         // Decide from the completed encrypted archive, never the library estimate.
         guard let count = try? BackupPartSet.partCount(for: BackupArchiveSource.single(request.url).size()) else {
             vault.finishBackupExport(request, outcome: .failed)

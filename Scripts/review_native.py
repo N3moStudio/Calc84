@@ -288,6 +288,16 @@ def media_cases():
 GROUP_ERRORS = (SystemExit, ValueError, subprocess.CalledProcessError)
 
 
+def failure_states(log):
+    """Keep fixed route markers available before the next phase completes."""
+    return re.findall(
+        r'QA_(?:REIMPORT|PULL|SAVE|SETUP|NUMBERED|SORT|CAMERA) state=[01]{7}\b|'
+        r'QA_FILE_ERROR kind=(?:1[0-6]|[0-9]) recover=(?:true|false)\b|'
+        r'QA_FORM stage=(?:launch|acknowledge|confirm|code|keyboard|cloud|create)\b|'
+        r'QA_TARGET line=\d{1,4} exists=(?:true|false) enabled=(?:true|false) hit=(?:true|false)\b',
+        log)[-12:]
+
+
 class Review:
     def __init__(self, phase):
         self.phase = phase
@@ -386,10 +396,7 @@ class Review:
                                   r'QA_DETAILS bar=\d{1,4} row=-?\d{1,4} ready=(?:true|false)|'
                                   r'QA_TAB line=\d{1,4} arrived=(?:true|false) library=(?:true|false) collections=(?:true|false) search=(?:true|false)|'
                                   r'QA_EXPORT verified=(?:true|false) check=(?:true|false) cancelled=(?:true|false) locked=(?:true|false)|'
-                                  r'QA_FILE_ERROR kind=(?:1[0-6]|[0-9]) recover=(?:true|false)\b|'
                                   r'QA_BOUNDS line=\d{1,4} x=-?\d{1,4} y=-?\d{1,4} w=\d{1,4} h=\d{1,4}|'
-                                  r'QA_TARGET line=\d{1,4} exists=(?:true|false) enabled=(?:true|false) hit=(?:true|false)|'
-                                  r'QA_(?:NUMBERED|CAMERA|SETUP|SORT|REIMPORT) state=[01]{7}\b|'
                                   r'QA_FILTER selected=(?:true|false) all=(?:true|false) photos=(?:true|false) reset=(?:true|false)', log):
             print(measure, flush=True)
         for marker in ('QA_EXPORT_NO_CALLBACK', 'QA_RETURN_LOCKED', 'QA_RETURN_REVIEW', 'QA_PICKER_LOCKED',
@@ -400,7 +407,12 @@ class Review:
                 print(marker, flush=True)
         if process.returncode:
             # The paired job can run for hours after this phase. Preserve only
-            # locations in known project files, never the raw XCTest message.
+            # approved markers and source locations, never the raw XCTest message.
+            states = failure_states(log)
+            if states:
+                self.report.setdefault('failureStates', {})[name] = states
+                for state in states:
+                    print(state, flush=True)
             locations = diagnostics(log)
             known = {p.name for folder in ('Sources', 'Tests') for p in (ROOT / folder).rglob('*.swift')}
             codes = [entry for entry in locations if entry.split(':')[0] in known]

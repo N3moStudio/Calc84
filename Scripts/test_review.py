@@ -216,6 +216,15 @@ class ReviewTests(unittest.TestCase):
             check_summary(dict(summary, passedTests=0), set())
 
     def test_diagnostics_do_not_include_payload(self):
+        from review_native import failure_states
+        self.assertEqual(failure_states(
+            'QA_FORM stage=keyboard unknown text\nQA_FORM stage=untrusted\n'
+            'QA_FILE_ERROR kind=16 recover=false private path\nQA_FILE_ERROR kind=17 recover=false\n'
+            'QA_REIMPORT state=0010010 details\nQA_SAVE state=11111111\n'
+            'QA_PULL state=1000001\nQA_TARGET line=987 exists=true enabled=true hit=false extra'),
+            ['QA_FORM stage=keyboard', 'QA_FILE_ERROR kind=16 recover=false', 'QA_REIMPORT state=0010010',
+             'QA_PULL state=1000001', 'QA_TARGET line=987 exists=true enabled=true hit=false'])
+        self.assertEqual(len(failure_states('QA_FORM stage=launch\n' * 60)), 12)
         output = io.StringIO()
         with redirect_stdout(output):
             codes = diagnostics("AppTests.swift:99: error: Untrusted payload\nTest Case '-[Case testCase]' failed")

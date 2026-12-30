@@ -569,6 +569,7 @@ final class Calc84UITests: XCTestCase {
 
     private func exerciseSetupKeyboardAndValidation() {
         // CI runs each setup case in a freshly installed disposable simulator app.
+        print("QA_FORM stage=launch")
         app.launch()
         XCTAssertTrue(app.buttons["Equals"].waitForExistence(timeout: 15))
         enter(""); holdEquals()
@@ -578,6 +579,7 @@ final class Calc84UITests: XCTestCase {
         let originalKey = key.label
         let tail = String(originalKey.filter { $0.isHexDigit }.suffix(8))
         XCTAssertEqual(tail.count, 8)
+        print("QA_FORM stage=acknowledge")
         acknowledgeSavedKey()
         let confirm = app.textFields["setup.confirmRecoveryKey"]
         let create = app.buttons["Create Library"]
@@ -595,6 +597,7 @@ final class Calc84UITests: XCTestCase {
             field.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap()
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count) + text)
         }
+        print("QA_FORM stage=confirm")
         revealSetup(confirm); confirm.tap(); confirm.typeText(String(tail.prefix(6)))
         dismissSetupKeyboard()
         requirement("exactly 8")
@@ -604,6 +607,7 @@ final class Calc84UITests: XCTestCase {
         replace(confirm, count: 8, with: tail)
         dismissSetupKeyboard()
         requirement("new calculator code")
+        print("QA_FORM stage=code")
         let code = app.secureTextFields["New calculator code"]
         revealSetup(code, earlier: true); code.tap(); code.typeText("96385274")
         dismissSetupKeyboard()
@@ -615,6 +619,7 @@ final class Calc84UITests: XCTestCase {
         replace(repeatCode, count: 6, with: "96385274")
         dismissSetupKeyboard()
         revealSetup(create); XCTAssertTrue(create.isEnabled)
+        print("QA_FORM stage=keyboard")
         // Scroll away while the number pad is open, visit cloud recovery,
         // and return without re-focusing or losing the completed form.
         revealSetup(code, earlier: true); code.tap()
@@ -627,6 +632,7 @@ final class Calc84UITests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         revealSetup(cloud, earlier: true)
         XCTAssertTrue(cloud.isHittable); cloud.tap()
+        print("QA_FORM stage=cloud")
         XCTAssertTrue(app.navigationBars["Cloud Recovery"].waitForExistence(timeout: 10))
         let heading = app.staticTexts["cloud.recoveryHeading"]
         XCTAssertTrue(heading.waitForExistence(timeout: 5))
@@ -647,6 +653,7 @@ final class Calc84UITests: XCTestCase {
         revealSetup(key); XCTAssertEqual(key.label, originalKey)
         revealSetup(create); XCTAssertTrue(create.isEnabled)
         capture("setup-complete-keyboard-dismissed")
+        print("QA_FORM stage=create")
         create.tap()
         XCTAssertTrue(app.buttons["Add to Library"].waitForExistence(timeout: 30))
         tap("Lock & Return to Calculator")
@@ -693,9 +700,22 @@ final class Calc84UITests: XCTestCase {
         tap("Create Backup")
         XCTAssertTrue(app.navigationBars["Create Backup"].waitForExistence(timeout: 6))
         XCTAssertFalse(app.secureTextFields["backup.password"].exists)
-        tap("Save to Files")
+        let export = app.buttons["backup.saveToFiles"]
+        waitForStableControl(export)
+        XCTAssertEqual(export.label, "Save to Files")
+        export.tap()
         let save = app.buttons["Save"].firstMatch
-        XCTAssertTrue(save.waitForExistence(timeout: 60), "Prepared archive must open the system Save picker")
+        guard save.waitForExistence(timeout: 60) else {
+            let ready = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Ready to save.")).firstMatch
+            let state = [
+                export.exists && export.isHittable, app.navigationBars["Backups"].exists,
+                ready.exists, app.staticTexts["Backup not completed."].exists,
+                app.navigationBars["FullDocumentManagerViewControllerNavigationBar"].exists,
+                app.buttons["Cancel Backup"].exists, app.buttons["Equals"].exists && app.buttons["Equals"].isHittable
+            ].map { $0 ? "1" : "0" }.joined()
+            print("QA_SAVE state=\(state)")
+            return XCTFail("Prepared archive must open the system Save picker")
+        }
         XCTAssertTrue(save.isHittable)
         capture("backup-before-background")
         goHomeAndReturn()
@@ -996,6 +1016,15 @@ final class Calc84UITests: XCTestCase {
         let center = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         center.press(forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: 0, dy: 22)),
                      withVelocity: .slow, thenHoldForDuration: 0.35)
+        guard observeUI({ options.exists && options.isHittable }) else {
+            let state = [
+                options.exists, close.exists, question.exists, covered.exists,
+                app.images["Imported image"].exists, app.buttons["media.viewer.details"].exists,
+                app.buttons["Equals"].exists && app.buttons["Equals"].isHittable
+            ].map { $0 ? "1" : "0" }.joined()
+            print("QA_PULL state=\(state)")
+            return XCTFail("A cancelled pull must leave the revealed viewer and its controls available")
+        }
         waitForStableControl(options)
         XCTAssertFalse(question.exists)
         center.press(forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: 0, dy: 130)),

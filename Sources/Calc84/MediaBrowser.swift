@@ -554,6 +554,9 @@ private struct MediaPager: UIViewControllerRepresentable {
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.toggleControls))
         tap.delegate = context.coordinator
         tap.cancelsTouchesInView = false
+        // A short pull is a cancelled dismissal, never a tap on the image.
+        // Give the same recognizer ownership until the finger lifts.
+        tap.require(toFail: pull)
         page.view.addGestureRecognizer(tap)
         if let initial = context.coordinator.controller(navigation.visible) { page.setViewControllers([initial], direction: .forward, animated: false) }
         return page
@@ -634,7 +637,11 @@ private struct MediaPager: UIViewControllerRepresentable {
             dismissingID = velocity.y > 0 ? item.id : nil
             return true
         }
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+            // Only continuous gestures need to cooperate with the page scroll
+            // view. A tap must never hide the controls as the page springs back.
+            !(gestureRecognizer is UITapGestureRecognizer || other is UITapGestureRecognizer)
+        }
         func reconcile(_ page: UIPageViewController) {
             guard alive, !transitioning,
                   let old = (page.viewControllers?.first as? MediaPageHost)?.index, old != parent.navigation.requested,
