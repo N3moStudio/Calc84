@@ -463,10 +463,17 @@ class Review:
                 for bundle in (app, extension):
                     require((bundle / 'Assets.car').is_file(), 'Missing camera icon catalog')
                     generated = bundle / 'Metadata.appintents'
-                    if generated.is_dir():
-                        for file in sorted(generated.rglob('*')):
-                            if file.is_file() and re.fullmatch(r'[a-zA-Z0-9_.-]{1,64}', file.name):
-                                print('Generated intent resource', bundle.suffix, file.name, file.stat().st_size, flush=True)
+                    for name in ('extract.actionsdata', 'version.json'):
+                        file = generated / name
+                        require(file.is_file() and file.stat().st_size > 0, 'Missing generated App Intents metadata')
+                        print('Generated intent resource', bundle.suffix, name, file.stat().st_size, flush=True)
+                    # Keep only booleans in public logs. The device package
+                    # inspector checks the release products again independently.
+                    actions = (generated / 'extract.actionsdata').read_bytes()
+                    version = json.loads((generated / 'version.json').read_bytes())
+                    print('Intent metadata', bundle.suffix, 'camera', b'OpenCameraIntent' in actions,
+                          'configuration', b'CameraWidgetSettings' in actions,
+                          'version', isinstance(version, dict) and bool(version), flush=True)
                 self.report['activityExtension'] = True
             if self.phase == 'compile':
                 print('Unsigned arm64 simulator app, widget and test bundles compiled. No simulator executed.')

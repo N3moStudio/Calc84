@@ -20,6 +20,8 @@ SOURCE = ROOT / 'Sources/Calc84'
 SDK = '26.2'
 MINIMUM = '17.0'
 EXECUTABLES = (APP + 'Calc84', WIDGET + 'CalculatorActivity')
+INTENT_METADATA = {bundle + 'Metadata.appintents/' + name for bundle in (APP, WIDGET)
+                   for name in ('extract.actionsdata', 'version.json')}
 # Use production copy long enough to survive Swift's small-string optimization.
 # The date editor explains a missing date while Details shows just "Unknown".
 APP_PROMPTS = (
@@ -68,7 +70,7 @@ def source_resources():
 
 
 def validate_layout(archive, resources):
-    mandatory = {*resources, *EXECUTABLES, APP + 'Assets.car', APP + 'PrivacyInfo.xcprivacy',
+    mandatory = {*resources, *EXECUTABLES, *INTENT_METADATA, APP + 'Assets.car', APP + 'PrivacyInfo.xcprivacy',
                  APP + 'Info.plist', WIDGET + 'Info.plist', WIDGET + 'Assets.car'}
     allowed = mandatory | {APP + 'PkgInfo', WIDGET + 'PkgInfo'}
     directories = {str(p) + '/' for name in allowed for p in Path(name).parents if p != Path('.')}
@@ -101,6 +103,9 @@ def check_info(info, brand, widget):
                   CFBundleSupportedPlatforms=['iPhoneOS'], UIDeviceFamily=[1, 2])
     if widget:
         fields['NSExtension'] = {'NSExtensionPointIdentifier': 'com.apple.widgetkit-extension'}
+        require(not any(k in info for k in ('NSCameraUsageDescription', 'NSMicrophoneUsageDescription',
+                    'NSPhotoLibraryUsageDescription', 'NSPhotoLibraryAddUsageDescription')),
+                'Only the foreground application may request capture or Photos access')
     else:
         source = plistlib.loads((SOURCE / 'Info.plist').read_bytes())
         for key in ('NSPhotoLibraryAddUsageDescription', 'NSPhotoLibraryUsageDescription',
@@ -117,6 +122,23 @@ def check_info(info, brand, widget):
     require(not any(info.get(k) for k in ('NSAppTransportSecurity', 'CFBundleDocumentTypes',
                                           'CFBundleURLTypes', 'get-task-allow')), 'Unexpected bundle capabilities')
     require(not FORBIDDEN.search(plistlib.dumps(info)), 'Disallowed values in bundle metadata')
+
+
+def check_intent_metadata(name, data):
+    # Xcode emits a separate action table and version for each target. Check
+    # the expected intent identifiers without publishing the generated files.
+    if name.endswith('/version.json'):
+        require(len(data) <= 4096, 'Invalid App Intents version')
+        try:
+            version = json.loads(data)
+        except (ValueError, RecursionError):
+            raise InvalidPackage('Invalid App Intents version') from None
+        require(isinstance(version, dict) and version, 'Invalid App Intents version')
+    else:
+        require(0 < len(data) <= 65536 and b'OpenCameraIntent' in data,
+                'Missing foreground camera intent')
+        if name.startswith(WIDGET):
+            require(b'CameraWidgetSettings' in data, 'Missing configurable camera widget')
 
 
 def check_adhoc(blob):
@@ -184,6 +206,8 @@ def inspect(path):
             require(not FORBIDDEN.search(data), 'Unexpected test data or credential marker')
             if name in resources:
                 require(data == resources[name].read_bytes(), 'Bundled artwork or resource differs from source')
+            elif name in INTENT_METADATA:
+                check_intent_metadata(name, data)
             elif name in EXECUTABLES:
                 signing[Path(name).name] = check_binary(data)
                 if name == EXECUTABLES[0]:

@@ -32,6 +32,9 @@ def metadata(widget):
                 CFBundleSupportedPlatforms=['iPhoneOS'], MinimumOSVersion='17.0')
     if widget:
         info['NSExtension'] = {'NSExtensionPointIdentifier': 'com.apple.widgetkit-extension'}
+        for key in list(info):
+            if key.endswith('UsageDescription'):
+                del info[key]
     else:
         for key in ('CFBundleIcons', 'CFBundleIcons~ipad'):
             info[key] = {'CFBundlePrimaryIcon': {'CFBundleIconName': 'AppIcon'},
@@ -53,6 +56,10 @@ class InspectionTests(unittest.TestCase):
         for folder, executable in zip((APP, WIDGET), EXECUTABLES):
             self.files[executable] = binary()
             self.files[folder + 'Info.plist'] = plistlib.dumps(metadata(folder == WIDGET), fmt=plistlib.FMT_BINARY)
+            self.files[folder + 'Metadata.appintents/version.json'] = b'{"version":1}'
+            self.files[folder + 'Metadata.appintents/extract.actionsdata'] = (
+                b'{"actions":["OpenCameraIntent","CameraWidgetSettings"]}' if folder == WIDGET
+                else b'{"actions":["OpenCameraIntent"]}')
 
     def package(self, replacements=None, mode=None, duplicate=False):
         files = {**self.files, **(replacements or {})}
@@ -129,6 +136,24 @@ class InspectionTests(unittest.TestCase):
         info['NSUserActivityTypes'] = ['other']
         with self.assertRaisesRegex(InvalidPackage, 'Invalid application metadata'):
             inspect(self.package({APP + 'Info.plist': plistlib.dumps(info)}))
+        for key in ('NSCameraUsageDescription', 'NSMicrophoneUsageDescription',
+                    'NSPhotoLibraryUsageDescription', 'NSPhotoLibraryAddUsageDescription'):
+            with self.subTest(key=key), self.assertRaisesRegex(InvalidPackage, 'foreground application'):
+                inspect(self.package({WIDGET + 'Info.plist': plistlib.dumps({**metadata(True), key: 'camera'})}))
+
+    def test_only_the_two_generated_camera_intent_files_per_bundle(self):
+        for bundle in (APP, WIDGET):
+            prefix = bundle + 'Metadata.appintents/'
+            for suffix, data in (('version.json', None), ('extract.actionsdata', None),
+                                 ('extra.json', b'{}'), ('version.json', b'broken'),
+                                 ('version.json', b'[]'), ('version.json', b'{}'),
+                                 ('extract.actionsdata', b'{"actions":["OtherIntent"]}'),
+                                 ('extract.actionsdata', b'OpenCameraIntent CameraWidgetSettings UpgradeWitness')):
+                with self.subTest(bundle=bundle, name=suffix, data=data), self.assertRaises(InvalidPackage):
+                    inspect(self.package({prefix + suffix: data}))
+        with self.assertRaisesRegex(InvalidPackage, 'configurable camera'):
+            inspect(self.package({WIDGET + 'Metadata.appintents/extract.actionsdata':
+                                  self.files[APP + 'Metadata.appintents/extract.actionsdata']}))
 
     def test_no_extra_payload_even_when_disguised(self):
         for name in ['other.app/Info.plist', '../data', 'embedded.mobileprovision', 'recipient.pem',
