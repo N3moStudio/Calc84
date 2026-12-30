@@ -30,7 +30,7 @@ jobs:
         run: |
           rustup target add aarch64-apple-ios
           python3 Scripts/prepare_math.py --device
-      - name: Verify separate backup copies, thumbnail sessions and independent recovery
+      - name: Verify backup copies, import recovery and thumbnail reuse
         run: |
           python3 -m venv .build/ci-python
           .build/ci-python/bin/pip install -r Scripts/recovery-requirements.txt
