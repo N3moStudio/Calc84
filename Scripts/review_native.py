@@ -706,9 +706,19 @@ class Review:
         if keypad:
             with independent('calculator'):
                 self.xcode('calculator', keypad)
-        # Keep the independent preference journeys first so a later form error
-        # cannot hide the UI state or icon results in the summary.
-        for method in sorted(remaining - keypad, key=lambda m: ('/testStudio' not in m, m)):
+        # Front-load the file and keyboard regressions. The main journey has
+        # already run on its own phone before the independent consent check.
+        priority = {
+            'setup': (PASSWORD_ROUTE, 'testSetupKeyboardAndValidationAtLargeText', 'testSetupKeyboardAndValidation'),
+            'journey': ('testHiddenPreviewConsentEndsAtLock',),
+        }.get(getattr(self, 'phase', None), ())
+
+        def order(method):
+            short = method.rsplit('/', 1)[1]
+            rank = priority.index(short) if short in priority else len(priority)
+            return rank, '/testStudio' not in method, method
+
+        for method in sorted(remaining - keypad, key=order):
             with independent(method.rsplit('/', 1)[1]):
                 short = method.rsplit('/', 1)[1]
                 if (short not in WALKS and short not in MULTI_BACKUPS) or short in (

@@ -741,6 +741,37 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(failed, ['testFirst'])
             self.assertEqual([c.args[0] for c in review.xcode.call_args_list], ['testFirst', 'testSecond'])
 
+    def test_priority_paths_run_first_without_losing_independent_neighbors(self):
+        from contextlib import nullcontext
+        from unittest.mock import Mock
+        from review_native import Review, PASSWORD_ROUTE
+        priorities = {
+            'setup': [PASSWORD_ROUTE, 'testSetupKeyboardAndValidationAtLargeText', 'testSetupKeyboardAndValidation'],
+            'journey': ['journey', 'testHiddenPreviewConsentEndsAtLock'],
+        }
+        with patch.dict(os.environ, CALC84_SPLIT_QA='1', CALC84_SINGLE_RUNTIME='1'), \
+                patch('review_native.simctl'), patch('review_native.time.sleep'), redirect_stdout(io.StringIO()):
+            for phase, prefix in priorities.items():
+                with self.subTest(phase=phase):
+                    session = Review.__new__(Review)
+                    session.phase, session.device = phase, 'disposable'
+                    session.fresh = Mock(side_effect=nullcontext)
+                    session.navigation = Mock()
+                    session.product_path = Mock(return_value='sample.app')
+                    session.record_extra = Mock()
+                    independent = setup_cases(phase)
+                    planned = independent | ({JOURNEY} if phase == 'journey' else set())
+                    # Even when the first check fails, schedule every remaining
+                    # journey once and fail the phase at the end.
+                    session.xcode = Mock(side_effect=[ValueError('fixture')] + [None] * (len(planned) - 1))
+                    with self.assertRaisesRegex(ValueError, 'Failed .*' + prefix[0]):
+                        getattr(session, phase)()
+                    calls = session.xcode.call_args_list
+                    self.assertEqual([c.args[0] for c in calls[:len(prefix)]], prefix)
+                    self.assertCountEqual([m for c in calls for m in c.args[1]], planned)
+                    self.assertEqual(session.fresh.call_count, len(independent))
+                    self.assertEqual(session.navigation.call_count, int(phase == 'setup'))
+
     def test_viewer_keeps_synthetic_scopes_separate(self):
         from contextlib import nullcontext
         from unittest.mock import Mock, call, patch
@@ -797,7 +828,14 @@ class ReviewTests(unittest.TestCase):
         candidate = (ROOT / '.github/workflows/candidate.yml').read_text()
         self.assertIn("CALC84_SPLIT_QA: '1'", candidate)
         self.assertIn("CALC84_SINGLE_RUNTIME: '1'", candidate)
-        self.assertIn('phase: media, second: multi', candidate)
+        self.assertIn('max-parallel: 4', candidate)
+        self.assertIn('fail-fast: false', candidate)
+        self.assertEqual([line.strip() for line in candidate.splitlines() if line.strip().startswith('- {phase:')], [
+            '- {phase: setup, second: appearance, host: macos-15}',
+            '- {phase: journey, second: designs, host: macos-26}',
+            '- {phase: walkthrough, second: devices, host: macos-26}',
+            '- {phase: media, second: multi, host: macos-15}',
+        ])
         self.assertIn('com.apple.CoreSimulator.SimRuntime.iOS-26-2', candidate)
         self.assertNotIn('26-5', candidate)
         self.assertNotIn('26.5', candidate)
