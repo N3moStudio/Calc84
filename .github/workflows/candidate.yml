@@ -30,7 +30,7 @@ jobs:
         run: |
           rustup target add aarch64-apple-ios
           python3 Scripts/prepare_math.py --device
-      - name: Verify completed backup parts, retained copies, import recovery and thumbnail reuse
+      - name: Verify published Files copies, interrupted writes, import recovery and thumbnail reuse
         run: |
           python3 -m venv .build/ci-python
           .build/ci-python/bin/pip install -r Scripts/recovery-requirements.txt
@@ -62,6 +62,9 @@ jobs:
     name: iPhone 17 Pro Max · ${{ matrix.phase }} ${{ matrix.second }}
     strategy:
       fail-fast: false
+      # Give the longer journeys first access to each host pool. Waiting
+      # phases still run independently if a previous phase failed.
+      max-parallel: 2
       matrix:
         # Reuse one simulator build for these checks on a single Mac.
         # Only a full run is eligible for the coverage and acceptance checks.
@@ -70,8 +73,8 @@ jobs:
           # Each phase retains a separate simulator, result and evidence folder.
           - {phase: walkthrough, second: devices, host: macos-15}
           - {phase: setup, second: appearance, host: macos-26}
-          - {phase: journey, second: designs, host: macos-26}
           - {phase: media, second: multi, host: macos-15}
+          - {phase: journey, second: designs, host: macos-26}
     runs-on: ${{ matrix.host }}
     # Each phase keeps its own time budget. Paired phases reuse the
     # generated project and SDK, never an installed app or a simulator.
