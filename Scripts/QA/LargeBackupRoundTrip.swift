@@ -42,7 +42,7 @@ final class LargeBackupRoundTrip: XCTestCase {
             try check(free >= needed, "insufficientSpace")
         }
         try space("initial", 2 * bytes + reserve)
-        let file = root.appendingPathComponent("library.calc84backup")
+        let prepared = root.appendingPathComponent("library.calc84backup")
         let folder = root.appendingPathComponent("parts")
         let password = VaultCode.generateRecovery()
         let filePassword = "Disposable file " + UUID().uuidString
@@ -58,12 +58,12 @@ final class LargeBackupRoundTrip: XCTestCase {
             let members = try source.filesBackupMembers(receipt.encryptedMembers, revision: receipt.revision)
             try check(members == Set(expected.items.filter(\.visible).map(\.id)), "invalidMembership")
             source.lock()
-            let digest = try snapshot.writeWithDigest(to: file)
-            try BackupCopy.verify(file, expected: digest)
+            let digest = try snapshot.writeWithDigest(to: prepared)
+            try BackupCopy.verify(prepared, expected: digest)
             return digest
         }
         let exportEnd = Date().timeIntervalSince1970
-        let archiveSize = try BackupArchiveSource.single(file).size()
+        let archiveSize = try BackupArchiveSource.single(prepared).size()
         try check(archiveSize > Int64(bytes), "archiveSize")
         try measured("sourceReadback") {
             try source.unlock(password: password)
@@ -72,6 +72,31 @@ final class LargeBackupRoundTrip: XCTestCase {
         }
         // Only the disposable, authenticated source can be released at this point.
         try fm.removeItem(at: source.root)
+        try space("folder", Int(archiveSize) + reserve / 2)
+        let file = try measured("connectedFolder") {
+            let connected = root.appendingPathComponent("connected")
+            try fm.createDirectory(at: connected, withIntermediateDirectories: false)
+            let store = AutomaticFolderBackups(folder: connected,
+                historyDirectory: root.appendingPathComponent("privateHistory"), library: UUID())
+            let temporary = root.appendingPathComponent("provider-staging")
+            var reads: [URL] = []
+            let saved = try store.save(prepared, expected: archiveDigest) { url, operation, action in
+                switch operation {
+                case .write:
+                    try action(temporary)
+                    try fm.moveItem(at: temporary, to: url)
+                case .read:
+                    reads.append(url)
+                    try action(url)
+                case .delete: throw Failure(reason: "unexpectedDeletion")
+                }
+            }
+            try check(reads == [saved.url] && saved.digest == archiveDigest && saved.removed == 0, "folderReadback")
+            try check(try store.delay() > 0 && !fm.fileExists(atPath: temporary.path), "folderSchedule")
+            return saved.url
+        }
+        try fm.removeItem(at: prepared)
+        print("CALC84_LARGE coordinatedFolder=ok publishedReadback=ok publishedOnly=1")
         try space("split", Int(archiveSize) + reserve / 2)
         try fm.createDirectory(at: folder, withIntermediateDirectories: false)
         let startChecking = expectation(description: "All 13 parts can be regrouped before readback")

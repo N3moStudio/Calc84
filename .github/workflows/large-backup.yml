@@ -12,7 +12,7 @@ jobs:
       github.ref == 'refs/heads/codex/calc84-finish-41' &&
       github.event.head_commit.message == 'QA one 25 GB encrypted transfer'
     runs-on: macos-26-intel
-    timeout-minutes: 130
+    timeout-minutes: 300
     env:
       CALC84_CORE_ONLY: '1'
       C84_LARGE_BYTES: '25000000000'
@@ -31,19 +31,25 @@ jobs:
             echo "::error::Insufficient scratch space for the 25 GB test. No transfer started."
             exit 1
           fi
-      - name: Reopen all 13 parts at the start of checking, then verify 25 GB setup, import and cleanup
+      - name: Verify the published 25 GB copy, all 13 parts, setup, import and cleanup
         run: |
           set -euo pipefail
           python3 Scripts/prepare_math.py
           test ! -e Tests/CalcCoreTests/LargeBackupRoundTrip.swift
           cp Scripts/QA/LargeBackupRoundTrip.swift Tests/CalcCoreTests/
           report="$RUNNER_TEMP/transfer.log"
-          if ! swift test --filter LargeBackupRoundTrip/testFilesRoundTrip >"$report" 2>&1; then
-            grep '^CALC84_LARGE ' "$report" || true
+          # Only the test's synthetic counters and stage names belong in
+          # the job log. Keep raw output on the disposable runner.
+          if ! swift test --filter LargeBackupRoundTrip/testFilesRoundTrip 2>&1 | tee "$report" | python3 -u -c '
+          import re, sys
+          for line in sys.stdin:
+              if re.fullmatch(r"CALC84_LARGE [a-zA-Z0-9= ]+\n", line):
+                  print(line, end="")
+          '; then
             echo "::error::Large backup check failed."
             exit 1
           fi
-          grep '^CALC84_LARGE ' "$report"
+          grep -Fxq 'CALC84_LARGE coordinatedFolder=ok publishedReadback=ok publishedOnly=1' "$report"
           grep -Fxq 'CALC84_LARGE checkingStarted=ok completeHeaders=13' "$report"
           grep -Fxq 'CALC84_LARGE firstSetup=ok freshKey=ok reopened=ok metadata=ok hashes=ok' "$report"
           grep -Fxq 'CALC84_LARGE protected=password sourceReceipt=ok missingPart=rejected wrongKey=rejected' "$report"
