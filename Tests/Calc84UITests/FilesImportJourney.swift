@@ -394,6 +394,7 @@ extension Calc84UITests {
         let left = cancel.frame, right = primary.frame
         for frame in [left, right] {
             XCTAssertTrue(window.contains(frame), "Review action clipped", file: file, line: line)
+            XCTAssertGreaterThanOrEqual(frame.width, 43.9, file: file, line: line)
             XCTAssertGreaterThanOrEqual(frame.height, 43.9, file: file, line: line)
         }
         XCTAssertLessThan(left.maxX, right.minX, file: file, line: line)
