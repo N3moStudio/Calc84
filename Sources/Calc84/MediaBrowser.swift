@@ -466,12 +466,14 @@ private struct MediaFilmstrip: View {
             .frame(width: selected ? 44 : 42, height: selected ? 44 : 34)
             .clipShape(shape)
             .overlay(shape.strokeBorder(.white, lineWidth: selected ? 2 : 0))
-            .frame(width: 44, height: 44).contentShape(Rectangle())
+            .frame(width: 44, height: 44)
+            .contentShape([.interaction, .accessibility], Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
+        // Keep the native button and its activation action. Overriding the
+        // label avoids announcing any image content, including covered snaps.
         .accessibilityLabel(item.isPreviewHidden ? "Hidden Snap \(index + 1) of \(items.count)" : "Snap \(index + 1) of \(items.count)")
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("media.viewer.thumbnail.\(index)")
     }
 }

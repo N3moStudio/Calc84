@@ -480,6 +480,8 @@ extension Calc84UITests {
                 waitForStableControl(b)
                 checkTarget(a)
                 checkTarget(b, beside: [app.buttons["media.viewer.details"]])
+                XCTAssertEqual(a.label, "Snap 1 of 2")
+                XCTAssertEqual(b.label, "Snap 2 of 2")
                 // Adjacent filmstrip targets may share an edge.
                 XCTAssertLessThanOrEqual(a.frame.maxX, b.frame.minX + 0.5)
                 XCTAssertTrue(b.isSelected && !a.isSelected)
