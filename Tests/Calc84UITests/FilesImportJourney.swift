@@ -136,10 +136,13 @@ extension Calc84UITests {
         return nil
     }
 
-    private func tapSettledSample(_ cell: XCUIElement, in picker: XCUIElement, line: UInt = #line) {
+    private func tapSettledSample(_ cell: XCUIElement, in picker: XCUIElement, attempt: Int = 0,
+                                  line: UInt = #line, stillNeeded: () -> Bool = { true }) {
         // Files can reflow as previews arrive. Let the named cell settle
         // clear of the navigation bar before selecting it.
-        if !cell.isHittable { app.swipeUp() }
+        if !cell.isHittable && !observeUI(timeout: 1.5, { cell.exists && cell.isHittable }) {
+            app.swipeUp()
+        }
         let ready = ProcessInfo.processInfo.systemUptime + 4
         var previous = CGRect.zero
         var settled = false
@@ -153,13 +156,21 @@ extension Calc84UITests {
             previous = rect
             Thread.sleep(forTimeInterval: 0.15)
         } while ProcessInfo.processInfo.systemUptime < ready
-        XCTAssertTrue(settled, "The sample did not settle in Files", line: line)
-        cell.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        guard stillNeeded() else { return }
+        guard settled else { return XCTFail("The sample did not settle in Files", line: line) }
+        if attempt == 1 {
+            // Hit the document icon, clear of the label in grid view.
+            cell.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.27)).tap()
+        } else if attempt == 2 {
+            cell.tap()
+        } else {
+            cell.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        }
     }
 
     /// Pick one or two named files in one trip. The caller checks which
     /// logical archives reached Calc84 before entering any credentials.
-    func selectBackupSamples(_ names: [String] = ["Family.calc84backup", "School.calc84backup"]) {
+    func selectBackupSamples(_ names: [String] = ["Family.calc84backup", "School.calc84backup"], line: UInt = #line) {
         guard (1...2).contains(names.count), Set(names).count == names.count else {
             return XCTFail("Expected one or two distinct sample names")
         }
@@ -169,10 +180,10 @@ extension Calc84UITests {
         let samples = names.map { fileCell($0, in: app) }
         // Some versions expose a count, some expose selected cells, others
         // only expose an enabled Open. Never toggle a selection on a guess.
-        func selectedCount() -> Int? {
-            guard let open = openFilesButton(in: picker, matching: label) else { return nil }
-            if open.label.hasPrefix("Open (") {
-                return Int(open.label.dropFirst(6).prefix(while: { $0.isNumber }))
+        func selectedCount(_ open: XCUIElement) -> Int? {
+            let title = open.label
+            if title.hasPrefix("Open (") {
+                return Int(title.dropFirst(6).prefix(while: { $0.isNumber }))
             }
             let selected = samples.filter { $0.exists && $0.isSelected }.count
             return selected == 0 ? nil : selected
@@ -180,25 +191,39 @@ extension Calc84UITests {
         func ready(_ count: Int) -> Bool {
             guard picker.exists, !app.alerts.firstMatch.exists,
                   !picker.progressIndicators.firstMatch.exists,
-                  openFilesButton(in: picker, matching: label) != nil else { return false }
-            return selectedCount().map { $0 == count } ?? true
+                  let open = openFilesButton(in: picker, matching: label) else { return false }
+            return selectedCount(open).map { $0 == count } ?? true
+        }
+        func canRetry(_ cell: XCUIElement, after index: Int) -> Bool {
+            guard picker.exists, !app.alerts.firstMatch.exists, !picker.progressIndicators.firstMatch.exists,
+                  cell.exists, cell.isEnabled, cell.isHittable, !cell.isSelected else { return false }
+            if index == 0 {
+                return !app.buttons.matching(label).allElementsBoundByIndex.contains { $0.isEnabled }
+            }
+            // Only the first requested file is selected. The prior iteration
+            // confirmed it before tapping the second, even on a count-only OS.
+            guard let open = openFilesButton(in: picker, matching: label) else { return false }
+            return selectedCount(open) == index
         }
         for (index, cell) in samples.enumerated() {
-            guard cell.waitForExistence(timeout: 15) else { return XCTFail("Sample missing in Files") }
-            tapSettledSample(cell, in: picker)
+            guard cell.waitForExistence(timeout: 15) else { return XCTFail("Sample missing in Files", line: line) }
+            tapSettledSample(cell, in: picker, line: line)
             let count = index + 1
-            if !observeUI(timeout: 5, { ready(count) }) {
-                // A missed first tap can leave Open disabled. Retry the second
-                // only when Files still confirms one selected item by name.
-                let missed = index == 0 ? openFilesButton(in: picker, matching: label) == nil
-                    : samples[0].exists && samples[0].isSelected && selectedCount() == 1
-                if picker.exists, missed, cell.exists, !cell.isSelected,
-                   !app.alerts.firstMatch.exists, !picker.progressIndicators.firstMatch.exists {
-                    tapSettledSample(cell, in: picker)
+            for attempt in 1...2 {
+                if observeUI(timeout: 5, { ready(count) }) { break }
+                guard canRetry(cell, after: index) else { continue }
+                tapSettledSample(cell, in: picker, attempt: attempt, line: line) {
+                    canRetry(cell, after: index)
                 }
-                guard observeUI({ ready(count) }) else {
-                    return XCTFail("Files did not confirm the selected sample count: \(count)")
-                }
+            }
+            guard observeUI({ ready(count) }) else {
+                let button = openFilesButton(in: picker, matching: label)
+                let observed = button.flatMap { selectedCount($0) } ?? -1
+                let state = [picker.exists, cell.exists, cell.exists && cell.isSelected, button != nil,
+                             app.alerts.firstMatch.exists, picker.progressIndicators.firstMatch.exists]
+                    .map { $0 ? "1" : "0" }.joined()
+                print("QA_FILE_GROUP line=\(line) step=\(count) observed=\(observed) state=\(state)")
+                return XCTFail("Files did not confirm the selected sample count: \(count)", line: line)
             }
         }
         for _ in 0..<2 {
@@ -206,7 +231,7 @@ extension Calc84UITests {
             button.tap()
             if picker.waitForNonExistence(timeout: 8) { return }
         }
-        XCTAssertTrue(picker.waitForNonExistence(timeout: 45), "Files did not return the selected sample files")
+        XCTAssertTrue(picker.waitForNonExistence(timeout: 45), "Files did not return the selected sample files", line: line)
     }
 
     func verifyNativeFilesImport() throws {
