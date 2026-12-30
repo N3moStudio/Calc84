@@ -325,23 +325,20 @@ enum BackupFolder {
         defer { if access { folder.stopAccessingSecurityScopedResource() } }
         return try managedBackups(folder: folder, library: library).delay()
     }
-    static func save(_ source: URL, library: UUID, automatic: Bool, expected: Data? = nil,
-                     progress: @Sendable (BackupProgress) -> Void = { _ in }) throws -> SaveResult {
+    static func save(_ source: URL, library: UUID, automatic: Bool, expected: Data,
+                     progress: @escaping @Sendable (BackupProgress) -> Void = { _ in }) throws -> SaveResult {
         let folder = try resolve()
         let access = folder.startAccessingSecurityScopedResource()
         defer { if access { folder.stopAccessingSecurityScopedResource() } }
         try requireExternalLocation(folder)
         if automatic {
-            let saved = try managedBackups(folder: folder, library: library).save(source, coordinate: coordinate)
+            let saved = try managedBackups(folder: folder, library: library).save(source, expected: expected, coordinate: coordinate)
             return SaveResult(url: saved.url, digest: saved.digest, cleanupDeferred: saved.cleanupDeferred)
         }
         // Explicit saves remain outside the automatic retention journal.
         let destination = folder.appendingPathComponent(filename())
-        let digest = try expected ?? BackupCopy.digest(source)
-        try coordinatedWrite(destination) {
-            try BackupCopy.copyCancellable(source, to: $0, expected: digest, progress: progress)
-        }
-        return SaveResult(url: destination, digest: digest, cleanupDeferred: false)
+        try BackupCopy.copyCoordinated(source, to: destination, expected: expected, progress: progress, coordinate: coordinate)
+        return SaveResult(url: destination, digest: expected, cleanupDeferred: false)
     }
     /// One-time folder access. Never replace a prior archive or the user's
     /// connected folder. No bookmark is persisted for a recovery-key change.

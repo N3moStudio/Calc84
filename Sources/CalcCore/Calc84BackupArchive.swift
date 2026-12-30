@@ -156,9 +156,9 @@ public enum Calc84BackupArchive {
         try validate(prepared.records)
         try validateSize(prepared.envelope.count, records: prepared.records)
         guard Set(sources.keys) == Set(prepared.records.map(\.id)) else { throw VaultError.invalidBackup }
-        let output = try createExclusive(destination)
+        let (output, identity) = try createExclusive(destination)
         var finished = false
-        defer { try? output.close(); if !finished { try? FileManager.default.removeItem(at: destination) } }
+        defer { try? output.close(); if !finished { identity.removeIfOwned() } }
         func emit(_ data: Data) throws {
             try output.write(contentsOf: data)
             didWrite(data)
@@ -186,6 +186,8 @@ public enum Calc84BackupArchive {
         try VaultStream.number(UInt64(prepared.envelope.count), to: output, didWrite: didWrite)
         try emit(footerMagic)
         try output.synchronize()
+        try output.close()
+        try identity.requireCurrent()
         finished = true
     }
 
@@ -275,11 +277,14 @@ public enum Calc84BackupArchive {
         let input = try source.reader()
         defer { try? input.close() }
         try input.seek(toOffset: location.offset)
-        let output = try createExclusive(destination)
+        let (output, identity) = try createExclusive(destination)
         var finished = false
-        defer { try? output.close(); if !finished { try? FileManager.default.removeItem(at: destination) } }
+        defer { try? output.close(); if !finished { identity.removeIfOwned() } }
         try copy(read: input.exact, count: record.bytes, to: output, expectedDigest: record.sha256)
-        try output.synchronize(); finished = true
+        try output.synchronize()
+        try output.close()
+        try identity.requireCurrent()
+        finished = true
     }
 
     private static func authenticate(_ raw: Data, unlock: (Data) throws -> SymmetricKey) throws -> Candidate {
@@ -359,15 +364,80 @@ public enum Calc84BackupArchive {
         guard values.isRegularFile == true, values.isSymbolicLink != true, let size = values.fileSize, size >= 0 else { throw VaultError.invalidBackup }
         return UInt64(size)
     }
-    static func createExclusive(_ url: URL) throws -> FileHandle {
+
+    // A provider can replace a closed file before readback or cancellation.
+    // Capture identity from our exclusive handle. Cleanup must never follow
+    // a link or recursively remove a replacement directory.
+    struct OutputIdentity {
+        let url: URL
+        #if canImport(Darwin)
+        let identity: stat
+        #else
+        // Linux Foundation may report mutable inode change time as the
+        // creation date. Keep the inode alive for the lifetime of this operation.
+        let retained: FileHandle
+        #endif
+
+        init(_ url: URL, output: FileHandle) throws {
+            var info = stat()
+            guard fstat(output.fileDescriptor, &info) == 0 else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+            }
+            self.url = url
+            #if canImport(Darwin)
+            identity = info
+            #else
+            let descriptor = fcntl(output.fileDescriptor, F_DUPFD_CLOEXEC, 0)
+            guard descriptor >= 0 else {
+                let error = errno
+                Self.apply(url, matching: info, remove: true)
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(error))
+            }
+            retained = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+            #endif
+        }
+
+        func requireCurrent() throws {
+            guard matches(remove: false) else { throw VaultError.changed }
+        }
+
+        func removeIfOwned() { _ = matches(remove: true) }
+
+        private func matches(remove: Bool) -> Bool {
+            #if canImport(Darwin)
+            return Self.apply(url, matching: identity, remove: remove)
+            #else
+            var current = stat()
+            guard fstat(retained.fileDescriptor, &current) == 0 else { return false }
+            return Self.apply(url, matching: current, remove: remove)
+            #endif
+        }
+
+        @discardableResult
+        private static func apply(_ url: URL, matching identity: stat, remove: Bool) -> Bool {
+            url.path.withCString { path in
+                var current = stat()
+                guard lstat(path, &current) == 0, current.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+                      current.st_dev == identity.st_dev, current.st_ino == identity.st_ino else { return false }
+                #if canImport(Darwin)
+                guard current.st_birthtimespec.tv_sec == identity.st_birthtimespec.tv_sec,
+                      current.st_birthtimespec.tv_nsec == identity.st_birthtimespec.tv_nsec else { return false }
+                #endif
+                return !remove || unlink(path) == 0
+            }
+        }
+    }
+
+    static func createExclusive(_ url: URL) throws -> (FileHandle, OutputIdentity) {
         // O_EXCL also rejects dangling symlinks; never truncate a user's existing file.
         let descriptor = url.path.withCString { open($0, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode_t(0o600)) }
         guard descriptor >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
         let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        let identity = try OutputIdentity(url, output: handle)
         #if os(iOS)
         do { try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path) }
-        catch { try? handle.close(); try? FileManager.default.removeItem(at: url); throw error }
+        catch { try? handle.close(); identity.removeIfOwned(); throw error }
         #endif
-        return handle
+        return (handle, identity)
     }
 }

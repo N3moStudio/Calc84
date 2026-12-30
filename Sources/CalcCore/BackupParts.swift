@@ -4,11 +4,6 @@ import CryptoKit
 #else
 import Crypto
 #endif
-#if canImport(Darwin)
-import Darwin
-#else
-import Glibc
-#endif
 
 public enum BackupPartError: Error, LocalizedError, Equatable, Sendable {
     case missing(id: UUID, parts: [Int], expected: Int)
@@ -204,62 +199,6 @@ public struct BackupPartSet: Sendable {
         }
     }
 
-    // A provider can replace a closed part before readback or cancellation.
-    // Capture identity from our exclusive handle. Cleanup must never follow
-    // a link or recursively remove a replacement directory.
-    private struct CreatedPart {
-        let url: URL
-        #if canImport(Darwin)
-        let identity: stat
-        #else
-        // Linux Foundation may report mutable inode change time as the
-        // creation date. Keep the inode alive for the lifetime of this split.
-        let retained: FileHandle
-        #endif
-
-        init(_ url: URL, output: FileHandle) throws {
-            var info = stat()
-            guard fstat(output.fileDescriptor, &info) == 0 else {
-                throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-            }
-            self.url = url
-            #if canImport(Darwin)
-            identity = info
-            #else
-            let descriptor = fcntl(output.fileDescriptor, F_DUPFD_CLOEXEC, 0)
-            guard descriptor >= 0 else {
-                let error = errno
-                Self.remove(url, matching: info)
-                throw NSError(domain: NSPOSIXErrorDomain, code: Int(error))
-            }
-            retained = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-            #endif
-        }
-
-        func removeIfOwned() {
-            #if canImport(Darwin)
-            Self.remove(url, matching: identity)
-            #else
-            var current = stat()
-            guard fstat(retained.fileDescriptor, &current) == 0 else { return }
-            Self.remove(url, matching: current)
-            #endif
-        }
-
-        private static func remove(_ url: URL, matching identity: stat) {
-            url.path.withCString { path in
-                var current = stat()
-                guard lstat(path, &current) == 0, current.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
-                      current.st_dev == identity.st_dev, current.st_ino == identity.st_ino else { return }
-                #if canImport(Darwin)
-                guard current.st_birthtimespec.tv_sec == identity.st_birthtimespec.tv_sec,
-                      current.st_birthtimespec.tv_nsec == identity.st_birthtimespec.tv_nsec else { return }
-                #endif
-                _ = unlink(path)
-            }
-        }
-    }
-
     public static func split(_ archive: URL, into directory: URL, expectedDigest: Data? = nil,
                              progress: @Sendable (Int64, Int64) -> Void = { _, _ in }) throws -> BackupPartSet {
         try split(archive, into: directory, partBytes: payloadBytes, expectedDigest: expectedDigest, progress: progress)
@@ -287,7 +226,7 @@ public struct BackupPartSet: Sendable {
             throw VaultError.invalidBackup
         }
         try input.seek(toOffset: 0)
-        var created = [CreatedPart](), pieces = [Piece]()
+        var created = [Calc84BackupArchive.OutputIdentity](), pieces = [Piece]()
         var complete = false
         defer { if !complete { for part in created { part.removeIfOwned() } } }
         // Recognizable but deliberately invalid until the payload is complete.
@@ -309,10 +248,10 @@ public struct BackupPartSet: Sendable {
             // The ordinal should remain visible in Files even in narrow columns.
             let name = "Library \(String(format: "%03d", number)) of \(count) - \(id.uuidString.prefix(8))"
             let url = directory.appendingPathComponent(name).appendingPathExtension(filenameExtension)
-            let output = try Calc84BackupArchive.createExclusive(url)
+            let (output, identity) = try Calc84BackupArchive.createExclusive(url)
             var closed = false
             defer { if !closed { try? output.close() } }
-            created.append(try CreatedPart(url, output: output))
+            created.append(identity)
             try output.write(contentsOf: unfinished)
             let length = min(partBytes, total - Int64(number - 1) * partBytes)
             let digest = try transfer(input, count: length, into: output, advance: advance)
@@ -338,6 +277,7 @@ public struct BackupPartSet: Sendable {
         try Task.checkCancellation()
         progress(2 * total, 2 * total)
         try Task.checkCancellation()
+        for file in created { try file.requireCurrent() }
         complete = true
         return set
     }

@@ -85,6 +85,99 @@ final class AutomaticFolderBackupTests: XCTestCase {
         XCTAssertTrue(saved.allSatisfy { exists($0.url) }); XCTAssertEqual(try count(), 7)
     }
 
+    func testProviderMustPublishTheCheckedBytesBeforeAdvancingTheSchedule() throws {
+        let earlier = try populate(1)[0]
+        let previous = try Data(contentsOf: store.journalURL)
+        let replacement = Data("a different document".utf8)
+        var published: URL?
+        XCTAssertThrowsError(try store.save(source) { url, operation, action in
+            try action(url)
+            if operation == .write {
+                // The provider publishes after the coordinated write returns.
+                published = url
+                try replacement.write(to: url, options: .atomic)
+            }
+        })
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(published)), replacement)
+        XCTAssertEqual(try Data(contentsOf: store.journalURL), previous)
+        XCTAssertTrue(exists(earlier.url))
+        XCTAssertEqual(try store.delay(at: start.addingTimeInterval(AutomaticFolderBackups.interval)), 0)
+    }
+
+    func testIncompleteProviderCallbacksCannotPublishAnAutomaticReceipt() throws {
+        for missing in [AutomaticFolderBackups.Operation.write, .read] {
+            XCTAssertThrowsError(try store.save(source) { url, operation, action in
+                if operation != missing { try action(url) }
+            })
+            XCTAssertFalse(exists(store.journalURL))
+            XCTAssertEqual(try store.delay(), 0)
+        }
+    }
+
+    func testAutomaticSaveReadsThePublishedCopyAfterAStagedWrite() throws {
+        let temporary = root.appendingPathComponent("provider-staging")
+        var checked: [URL] = []
+        let saved = try store.save(source, at: start) { url, operation, action in
+            if operation == .write {
+                try action(temporary)
+                try FileManager.default.moveItem(at: temporary, to: url)
+            } else {
+                if operation == .read { checked.append(url) }
+                try action(url)
+            }
+        }
+        XCTAssertEqual(checked, [saved.url])
+        XCTAssertEqual(try Data(contentsOf: saved.url), try Data(contentsOf: source))
+        XCTAssertEqual(try store.delay(at: start), AutomaticFolderBackups.interval)
+    }
+
+    func testFolderExportUsesTheAssembledBytesEvenIfTheTemporaryFileChanges() async throws {
+        let engine = VaultEngine(root: root.appendingPathComponent("library"))
+        let password = VaultCode.generateRecovery()
+        _ = try await engine.create(password: password)
+        let bytes = Data(repeating: 62, count: VaultLimits.chunkBytes + 37)
+        let items = try await engine.add(data: bytes, name: "sample.png", contentType: "public.png")
+        let file = root.appendingPathComponent("prepared.calc84backup")
+        let (receipt, digest) = try await engine.exportForFolder(to: file)
+        let revision = try await engine.backupRevision()
+        XCTAssertEqual(receipt.revision, revision)
+        XCTAssertEqual(try BackupCopy.digest(file), digest)
+        let original = try Data(contentsOf: file)
+        var altered = original
+        altered[altered.count / 2] ^= 1
+        try altered.write(to: file)
+        XCTAssertThrowsError(try store.save(file, expected: digest))
+        XCTAssertEqual(try count(), 0)
+        XCTAssertEqual(try store.delay(), 0)
+        XCTAssertFalse(exists(store.journalURL))
+        try original.write(to: file)
+        let result = try store.save(file, expected: digest)
+        XCTAssertEqual(result.digest, digest)
+        XCTAssertEqual(try count(), 1)
+        let other = VaultRepository(root: root.appendingPathComponent("restored"))
+        try other.restore(from: result.url, password: password)
+        XCTAssertEqual(try other.contents(of: XCTUnwrap(items.first).id), bytes)
+    }
+
+    func testCancellingTheFirstProviderReadKeepsTheOldScheduleAndAllCopies() async throws {
+        let earlier = try populate(7)
+        let journal = try Data(contentsOf: store.journalURL)
+        let store = store!, source = source!
+        let work = Task.detached {
+            try store.save(source) { url, operation, action in
+                if operation == .read { withUnsafeCurrentTask { $0?.cancel() } }
+                try action(url)
+            }
+        }
+        do {
+            _ = try await work.value
+            XCTFail("A cancelled check cannot confirm delivery")
+        } catch is CancellationError { }
+        XCTAssertEqual(try Data(contentsOf: store.journalURL), journal)
+        XCTAssertTrue(earlier.allSatisfy { exists($0.url) })
+        XCTAssertEqual(try count(), 8)
+    }
+
     func testUnreadableHistoryFailsClosed() throws {
         let saved = try populate(7)
         try Data("broken journal".utf8).write(to: store.journalURL)
@@ -162,9 +255,10 @@ final class AutomaticFolderBackupTests: XCTestCase {
     func testCancellationDuringVerificationKeepsAllOldCopies() async throws {
         let saved = try populate(7)
         let store = store!, source = source!
+        let earlier = saved[6].url
         let work = Task.detached {
             try store.save(source) { url, operation, action in
-                if operation == .read { withUnsafeCurrentTask { $0?.cancel() } }
+                if operation == .read && url == earlier { withUnsafeCurrentTask { $0?.cancel() } }
                 try action(url)
             }
         }

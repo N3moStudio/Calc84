@@ -289,4 +289,92 @@ final class VaultBackupExportTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: invalid.path))
         XCTAssertEqual(try Data(contentsOf: source), bytes)
     }
+
+    func testReplacedCopyIsNeitherConfirmedNorDeletedDuringReadback() throws {
+        let source = root.appendingPathComponent("prepared")
+        let bytes = Data(repeating: 51, count: VaultLimits.chunkBytes + 1)
+        try bytes.write(to: source)
+        let digest = try BackupCopy.digest(source)
+        let replacement = Data("unrelated document".utf8)
+        for type in ["file", "folder", "link"] {
+            let target = root.appendingPathComponent("copy-\(type)")
+            let moved = root.appendingPathComponent("moved-\(type)")
+            let keep = target.appendingPathComponent("keep")
+            XCTAssertThrowsError(try BackupCopy.copyCancellable(source, to: target, expected: digest) { progress in
+                guard progress.stage == .checkingSavedCopy && progress.completed == 0 else { return }
+                let fm = FileManager.default
+                do {
+                    try fm.moveItem(at: target, to: moved)
+                    switch type {
+                    case "file": try replacement.write(to: target)
+                    case "folder":
+                        try fm.createDirectory(at: target, withIntermediateDirectories: false)
+                        try replacement.write(to: keep)
+                    default: try fm.createSymbolicLink(at: target, withDestinationURL: moved)
+                    }
+                } catch { XCTFail("Could not stage a replacement: \(error)") }
+            })
+            if type == "link" {
+                XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: target.path), moved.path)
+            } else {
+                XCTAssertEqual(try Data(contentsOf: type == "file" ? target : keep), replacement)
+            }
+            XCTAssertEqual(try Data(contentsOf: moved), bytes)
+        }
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+    }
+
+    func testInterruptedCopyPreservesAReplacementDirectoryAndItsContents() async throws {
+        let source = root.appendingPathComponent("source")
+        let bytes = Data("synthetic file".utf8)
+        try bytes.write(to: source)
+        let digest = try BackupCopy.digest(source)
+        let target = root.appendingPathComponent("target")
+        let keep = target.appendingPathComponent("keep")
+        let cancelled = await Task.detached {
+            do {
+                try BackupCopy.copyCancellable(source, to: target, expected: digest) { progress in
+                    guard progress.stage == .savingCopy && progress.completed == 0 else { return }
+                    let fm = FileManager.default
+                    do {
+                        try fm.removeItem(at: target)
+                        try fm.createDirectory(at: target, withIntermediateDirectories: false)
+                        try bytes.write(to: keep)
+                    } catch { XCTFail("Could not prepare replacement directory: \(error)") }
+                    withUnsafeCurrentTask { $0?.cancel() }
+                }
+                return false
+            } catch { return error is CancellationError }
+        }.value
+        XCTAssertTrue(cancelled)
+        XCTAssertEqual(try Data(contentsOf: keep), bytes)
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+    }
+
+    func testCoordinatedReadRejectsChangedFilesEvenAfterTheLastChunk() throws {
+        let source = root.appendingPathComponent("prepared")
+        let bytes = Data("the saved archive".utf8)
+        let other = Data(repeating: 7, count: bytes.count)
+        try bytes.write(to: source)
+        let expected = try BackupCopy.digest(source)
+        for replace in [false, true] {
+            let target = root.appendingPathComponent("published-\(replace)")
+            XCTAssertThrowsError(try BackupCopy.copyCoordinated(source, to: target, expected: expected, progress: { value in
+                guard value.stage == .checkingSavedCopy, value.completed == value.total else { return }
+                do {
+                    if replace {
+                        try other.write(to: target, options: .atomic)
+                    } else {
+                        let handle = try FileHandle(forWritingTo: target)
+                        try handle.write(contentsOf: other)
+                        try handle.close()
+                        // Force a distinct timestamp even on low-resolution volumes.
+                        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 42)], ofItemAtPath: target.path)
+                    }
+                } catch { XCTFail("Could not change the published file: \(error)") }
+            }, coordinate: { url, _, action in try action(url) }))
+            XCTAssertEqual(try Data(contentsOf: target), other)
+        }
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+    }
 }

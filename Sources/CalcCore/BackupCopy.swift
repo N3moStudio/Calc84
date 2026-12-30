@@ -39,23 +39,74 @@ public enum BackupCopy {
         guard try digest(url, progress: progress) == expected else { throw VaultError.invalidBackup }
     }
 
-    /// Never replaces an earlier snapshot. Removes only a copy created by this operation.
-    /// Used by explicit continued operations so copying itself is cancellable,
-    /// rather than waiting until an opaque provider copy finishes to observe Stop.
+    /// Copy and check in one local or already coordinated location.
     public static func copyCancellable(_ source: URL, to destination: URL, expected: Data,
                                        progress: @Sendable (BackupProgress) -> Void = { _ in }) throws {
+        let identity = try write(source, to: destination, checkingSource: nil, progress: progress)
+        do {
+            try checkSavedCopy(destination, expected: expected, progress: progress)
+            try identity.requireCurrent()
+        } catch {
+            identity.removeIfOwned()
+            throw error
+        }
+    }
+
+    /// A Files provider can offer a temporary write location. Check the bytes
+    /// it actually publishes in a separate read before recording a receipt.
+    public static func copyCoordinated(_ source: URL, to destination: URL, expected: Data,
+                                       progress: @escaping @Sendable (BackupProgress) -> Void = { _ in },
+                                       coordinate: AutomaticFolderBackups.Coordinate) throws {
+        var written = false
+        try coordinate(destination, .write) { target in
+            guard !written else { throw VaultError.changed }
+            _ = try write(source, to: target, checkingSource: expected, progress: progress)
+            written = true
+        }
+        guard written else { throw VaultError.changed }
+        try Task.checkCancellation()
+        // Once the writer hands the file back, a read failure is never
+        // permission to delete whatever now occupies the published path.
+        var checked = false
+        try coordinate(destination, .read) { target in
+            guard !checked else { throw VaultError.changed }
+            try checkSavedCopy(target, expected: expected, progress: progress)
+            checked = true
+        }
+        guard checked else { throw VaultError.changed }
+        try Task.checkCancellation()
+    }
+
+    private static func checkSavedCopy(_ destination: URL, expected: Data,
+                                       progress: @Sendable (BackupProgress) -> Void) throws {
+        try Task.checkCancellation()
+        guard let original = RegularFileVersion(destination) else { throw VaultError.changed }
+        try verify(destination, expected: expected) { completed, total in
+            progress(.init(stage: .checkingSavedCopy, completed: completed, total: total))
+        }
+        // The open handle can still yield the right bytes after a provider
+        // replaces the directory entry or changes an already-read chunk.
+        guard RegularFileVersion(destination) == original else { throw VaultError.changed }
+        try Task.checkCancellation()
+    }
+
+    /// A failed system copy can leave a partial file at its destination.
+    /// Create exclusively so cleanup can identify exactly the file we own.
+    private static func write(_ source: URL, to destination: URL, checkingSource expected: Data?,
+                              progress: @Sendable (BackupProgress) -> Void) throws -> Calc84BackupArchive.OutputIdentity {
         try Task.checkCancellation()
         let input = try FileHandle(forReadingFrom: source)
         defer { try? input.close() }
         let size = try input.seekToEnd()
         guard size <= UInt64(VaultLimits.backupBytes) else { throw VaultError.limit }
         try input.seek(toOffset: 0)
-        let output = try Calc84BackupArchive.createExclusive(destination)
+        let (output, identity) = try Calc84BackupArchive.createExclusive(destination)
         var succeeded = false
         defer {
             try? output.close()
-            if !succeeded { try? FileManager.default.removeItem(at: destination) }
+            if !succeeded { identity.removeIfOwned() }
         }
+        var sourceDigest: SHA256? = expected == nil ? nil : SHA256()
         var copied: Int64 = 0
         let total = Int64(size)
         var lastReport = ProcessInfo.processInfo.systemUptime
@@ -66,6 +117,7 @@ public enum BackupCopy {
                 let count = min(VaultLimits.chunkBytes, Int(total - copied))
                 guard let bytes = try input.read(upToCount: count), !bytes.isEmpty else { throw VaultError.changed }
                 try output.write(contentsOf: bytes)
+                sourceDigest?.update(data: bytes)
                 copied += Int64(bytes.count)
             }
             let now = ProcessInfo.processInfo.systemUptime
@@ -75,22 +127,15 @@ public enum BackupCopy {
         }
         guard (try input.read(upToCount: 1) ?? Data()).isEmpty else { throw VaultError.changed }
         try Task.checkCancellation()
+        if let expected, let sourceDigest, Data(sourceDigest.finalize()) != expected { throw VaultError.changed }
         try output.synchronize(); try output.close()
-        try verify(destination, expected: expected) { completed, total in
-            progress(.init(stage: .checkingSavedCopy, completed: completed, total: total))
-        }
+        try identity.requireCurrent()
         try Task.checkCancellation()
         succeeded = true
+        return identity
     }
 
-    /// Existing automatic and import copy policy remains unchanged.
     public static func copy(_ source: URL, to destination: URL, expected: Data? = nil) throws {
-        let expected = try expected ?? digest(source)
-        try FileManager.default.copyItem(at: source, to: destination)
-        do { try verify(destination, expected: expected) }
-        catch {
-            try? FileManager.default.removeItem(at: destination)
-            throw error
-        }
+        try copyCancellable(source, to: destination, expected: expected ?? digest(source))
     }
 }

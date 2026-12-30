@@ -1531,13 +1531,15 @@ final class VaultModel: ObservableObject {
             defer { try? FileManager.default.removeItem(at: source) }
             backupActivity = BackupActivity(id: operationToken, title: "Checking items", cancellable: true)
             try StoragePreflight.require(bytes: items.reduce(Int64(0)) { $0 + Int64($1.byteCount) } * 2)
-            let receipt = try await engine.exportWithReceipt(to: source,
+            let (receipt, digest) = try await engine.exportForFolder(to: source,
                 progress: backupProgressHandler(operationToken, generation: ticket))
             try Task.checkCancellation()
             guard ticket == generation, unlocked else { return }
             backupActivity?.title = "Saving encrypted copy"
             backupActivity?.progress = nil; backupActivity?.acceptsProgress = false
-            let work = Task.detached(priority: .utility) { try BackupFolder.save(source, library: libraryID, automatic: automatic) }
+            let work = Task.detached(priority: .utility) {
+                try BackupFolder.save(source, library: libraryID, automatic: automatic, expected: digest)
+            }
             folderBackupWork = work
             let saved = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
             try Task.checkCancellation()

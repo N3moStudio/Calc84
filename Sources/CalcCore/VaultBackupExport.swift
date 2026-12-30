@@ -200,7 +200,7 @@ public struct VaultBackupExport: Sendable {
     private static func copyCiphertext(_ source: URL, to destination: URL, didWrite: (Data) -> Void) throws {
         let input = try FileHandle(forReadingFrom: source)
         defer { try? input.close() }
-        let output = try Calc84BackupArchive.createExclusive(destination)
+        let (output, identity) = try Calc84BackupArchive.createExclusive(destination)
         defer { try? output.close() }
         let limit = min(VaultLimits.backupBytes, VaultStream.encryptedSize(VaultLimits.fileBytes))
         var copied = 0
@@ -218,5 +218,7 @@ public struct VaultBackupExport: Sendable {
         try Task.checkCancellation()
         guard copied >= 28 else { throw VaultError.limit }
         try output.synchronize()
+        try output.close()
+        try identity.requireCurrent()
     }
 }

@@ -1151,7 +1151,17 @@ public final class VaultRepository {
         return try FilesBackupReceipt.members(data, revision: revision, header: header, key: key)
     }
 
-    func exportWithReceipt(to url: URL, progress: @Sendable (BackupProgress) -> Void) throws -> FilesBackupReceipt {
+    /// Capture the expected bytes during assembly. A later change to the
+    /// temporary archive must not become the reference for the folder copy.
+    func exportForFolder(to url: URL, progress: @Sendable (BackupProgress) -> Void) throws
+        -> (receipt: FilesBackupReceipt, digest: Data) {
+        var hash = SHA256()
+        let receipt = try exportWithReceipt(to: url, written: { hash.update(data: $0) }, progress: progress)
+        return (receipt, Data(hash.finalize()))
+    }
+
+    func exportWithReceipt(to url: URL, written: (Data) -> Void = { _ in },
+                           progress: @Sendable (BackupProgress) -> Void) throws -> FilesBackupReceipt {
         guard let header, let key, manifest != nil else { throw VaultError.locked }
         let index = try committedIndex()
         var resources: [UUID: URL] = [:]
@@ -1167,7 +1177,8 @@ public final class VaultRepository {
         let receipt = try FilesBackupReceipt(header: header, key: key,
             revision: VaultBackupExport.revision(header: header, indexDigest: Data(SHA256.hash(data: index))),
             items: items)
-        try Calc84BackupArchive.write(prepared, sources: resources, to: url, progress: progress)
+        try Calc84BackupArchive.assemble(prepared, sources: resources, to: url, progress: progress,
+                                         written: written, consumed: { _ in })
         return receipt
     }
 

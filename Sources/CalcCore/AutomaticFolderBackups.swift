@@ -50,13 +50,15 @@ public struct AutomaticFolderBackups: Sendable {
         return min(Self.interval, max(0, last.addingTimeInterval(Self.interval).timeIntervalSince(now)))
     }
 
-    public func save(_ source: URL, at now: Date? = nil,
+    public func save(_ source: URL, at now: Date? = nil, expected: Data? = nil,
                      coordinate: Coordinate = { url, _, action in try action(url) }) throws -> Saved {
         var journal = try load()
         try Task.checkCancellation()
-        var receipt = Receipt(id: UUID(), digest: try BackupCopy.digest(source), saved: now ?? Date(), archiveExtension: "calc84backup")
+        let digest = try expected ?? BackupCopy.digest(source)
+        guard digest.count == 32 else { throw VaultError.invalidBackup }
+        var receipt = Receipt(id: UUID(), digest: digest, saved: now ?? Date(), archiveExtension: "calc84backup")
         let destination = folder.appendingPathComponent(receipt.filename)
-        try coordinate(destination, .write) { try BackupCopy.copy(source, to: $0, expected: receipt.digest) }
+        try BackupCopy.copyCoordinated(source, to: destination, expected: receipt.digest, coordinate: coordinate)
         receipt.saved = now ?? Date()
         // Persist the new verified copy before considering any older file for deletion.
         // A failed journal write leaves the new copy unowned and all older copies safe.
