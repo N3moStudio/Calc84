@@ -79,12 +79,12 @@ extension Calc84UITests {
         exporter.terminate()
     }
 
-    private func selectSample(_ name: String, until destination: XCUIElement, atRoot: Bool = false, line: UInt = #line) {
-        if atRoot { openLocalRoot(app) } else { openSampleDownloads(app) }
+    private func selectSample(_ name: String, until destination: XCUIElement, line: UInt = #line) {
+        openSampleDownloads(app)
         let cell = fileCell(name, in: app)
         XCTAssertTrue(cell.waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(cell.isEnabled)
-        if !atRoot { capture("files-select-" + name) }
+        capture("files-select-" + name)
         let picker = filesNavigation(app)
         tapSettledSample(cell, in: picker, line: line)
 
@@ -143,19 +143,21 @@ extension Calc84UITests {
         if !cell.isHittable && !observeUI(timeout: 1.5, { cell.exists && cell.isHittable }) {
             app.swipeUp()
         }
-        let ready = ProcessInfo.processInfo.systemUptime + 4
         var previous = CGRect.zero
-        var settled = false
-        repeat {
-            let rect = cell.frame
-            if !rect.isEmpty, rect == previous, cell.isHittable, cell.isEnabled,
-               rect.midY > picker.frame.maxY, !picker.progressIndicators.firstMatch.exists {
-                settled = true
-                break
+        // One accessibility snapshot can itself take several seconds. Require
+        // two observations, with a fresh pair if the provider changes its grid.
+        let settled = observeUI(timeout: 15, minimumSamples: 2) {
+            guard picker.exists, cell.exists, cell.isHittable, cell.isEnabled,
+                  !picker.progressIndicators.firstMatch.exists else {
+                previous = .zero
+                return false
             }
-            previous = rect
-            Thread.sleep(forTimeInterval: 0.15)
-        } while ProcessInfo.processInfo.systemUptime < ready
+            let rect = cell.frame
+            let valid = !rect.isEmpty && rect.midY > picker.frame.maxY
+            guard valid else { previous = .zero; return false }
+            defer { previous = rect }
+            return rect == previous
+        }
         guard stillNeeded() else { return }
         guard settled else { return XCTFail("The sample did not settle in Files", line: line) }
         if attempt == 1 {
@@ -170,11 +172,12 @@ extension Calc84UITests {
 
     /// Pick one or two named files in one trip. The caller checks which
     /// logical archives reached Calc84 before entering any credentials.
-    func selectBackupSamples(_ names: [String] = ["Family.calc84backup", "School.calc84backup"], line: UInt = #line) {
+    func selectBackupSamples(_ names: [String] = ["Family.calc84backup", "School.calc84backup"],
+                             atRoot: Bool = false, line: UInt = #line) {
         guard (1...2).contains(names.count), Set(names).count == names.count else {
             return XCTFail("Expected one or two distinct sample names")
         }
-        openSampleDownloads(app)
+        if atRoot { openLocalRoot(app) } else { openSampleDownloads(app) }
         let picker = filesNavigation(app)
         let label = NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Open", "Open (")
         let samples = names.map { fileCell($0, in: app) }
@@ -373,7 +376,11 @@ extension Calc84UITests {
         XCTAssertTrue(verify.waitForExistence(timeout: 8))
         XCTAssertFalse(verify.isEnabled)
         tap("Choose Backup File")
-        selectSample("Library-", until: selected, atRoot: true)
+        // Both entrances present the multi-file picker. Confirm that Files
+        // selected one document and the app actually received it each time.
+        selectBackupSamples(["Library-"], atRoot: true)
+        XCTAssertTrue(selected.waitForExistence(timeout: 85))
+        let checkedName = selected.label
         XCTAssertTrue(verify.waitForExistence(timeout: 8))
         enterBackupKey(sample, in: "Recovery key or file password")
         tap("Check Backup")
@@ -388,7 +395,9 @@ extension Calc84UITests {
         XCTAssertTrue(key.waitForExistence(timeout: 8))
         XCTAssertFalse(key.isEnabled)
         tap("Choose Backup Files")
-        selectSample("Library-", until: selected, atRoot: true)
+        selectBackupSamples([checkedName], atRoot: true)
+        XCTAssertTrue(selected.waitForExistence(timeout: 85))
+        XCTAssertEqual(selected.label, checkedName)
         XCTAssertTrue(key.waitForExistence(timeout: 8))
         let review = app.buttons["Review Backup"]
         XCTAssertFalse(review.isEnabled)
