@@ -108,14 +108,14 @@ final class LargeBackupRoundTrip: XCTestCase {
             try check(!fm.fileExists(atPath: wrongURL.path), "partialWrongKeyRestore")
             try check(set.urls.allSatisfy { fm.fileExists(atPath: $0.path) }, "lostParts")
         }
-        try measured("restore") {
+        let stage = try measured("restore") {
             let repository = VaultRepository(root: restoredURL)
-            try repository.restore(from: .parts(set), password: filePassword)
+            let staged = try repository.stageForSetup(from: .parts(set), password: filePassword)
             try check(!repository.restorationRecoveredMetadata, "degradedRestore")
-            let created = try XCTUnwrap(repository.restoredBackupCreatedAt)
+            let created = try XCTUnwrap(staged.backupCreatedAt)
             try check((exportStart...exportEnd).contains(created.timeIntervalSince1970), "backupCreatedAt")
-            repository.lock()
             try check(repository.restoredBackupCreatedAt == nil, "dateRetainedAfterLock")
+            return staged
         }
         let input = try measured("reopenAndVerify") {
             let reopened = VaultRepository(root: restoredURL)
@@ -125,6 +125,25 @@ final class LargeBackupRoundTrip: XCTestCase {
             return ReviewSource(id: UUID(), root: restoredURL, credential: try reopened.credential())
         }
         try fm.removeItem(at: folder)
+        // Use the setup screen's authenticated staging path on a new phone as
+        // well as the regular Import path into an existing library below.
+        try space("setup", Int(archiveSize) + reserve / 2)
+        let freshRoot = root.appendingPathComponent("fresh")
+        let newKey = VaultCode.generateRecovery()
+        try measured("firstSetup") {
+            let fresh = VaultRepository(root: freshRoot)
+            try fresh.initializeFromSources([.staged(stage)], recovery: newKey)
+            fresh.lock()
+        }
+        try measured("verifySetup") {
+            let fresh = VaultRepository(root: freshRoot)
+            try fresh.unlock(password: newKey)
+            defer { fresh.lock() }
+            try check(try fresh.identifier() != input.credential.id, "reusedSourceID")
+            try verify(fresh, expected, afterSetup: true)
+        }
+        print("CALC84_LARGE firstSetup=ok freshKey=ok reopened=ok metadata=ok hashes=ok")
+        try fm.removeItem(at: freshRoot)
         try space("import", Int(archiveSize) + reserve / 2)
         let destination = VaultRepository(root: root.appendingPathComponent("destination"))
         defer { destination.lock() }
@@ -267,10 +286,12 @@ final class LargeBackupRoundTrip: XCTestCase {
                             directory: source.albumDirectory(), policies: source.cloudPreferences())
     }
 
-    private func verify(_ vault: VaultRepository, _ expected: Expected, control: UUID? = nil) throws {
+    private func verify(_ vault: VaultRepository, _ expected: Expected, control: UUID? = nil,
+                        afterSetup: Bool = false) throws {
         let directory = try vault.albumDirectory(), policies = try vault.cloudPreferences()
         let albums = try vault.albumPreferences()
-        if control == nil {
+        let remapped = control != nil || afterSetup
+        if !remapped {
             try check(vault.items == expected.items && directory == expected.directory &&
                       policies == expected.policies && albums == expected.albums, "restoredMetadata")
         }
@@ -287,7 +308,7 @@ final class LargeBackupRoundTrip: XCTestCase {
             let hash = try VaultStream.digest(path, size: copy.byteCount, key: key,
                                               context: VaultRepository.context(header, copy.id.uuidString))
             try check(hash == expected.hashes[item.name], "payload")
-            guard control != nil else { continue }
+            guard remapped else { continue }
             try check(copy.visible && copy.id != item.id && copy.byteCount == item.byteCount &&
                       copy.contentType == item.contentType && copy.captured == item.captured && copy.added == item.added &&
                       copy.tags == item.tags && copy.albumNames == item.albumNames && copy.favorite == item.favorite &&
@@ -295,7 +316,7 @@ final class LargeBackupRoundTrip: XCTestCase {
                       "importedMetadata")
             mapped[item.id] = copy.id
         }
-        guard control != nil else { return }
+        guard remapped else { return }
         try check(directory.folders.map(\.name) == ["Personal"] && albums.count == 2, "folder")
         for (name, preference) in expected.albums {
             try check(directory.folderID(for: name) == directory.folders.first?.id &&

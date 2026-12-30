@@ -12,7 +12,7 @@ jobs:
       github.ref == 'refs/heads/codex/calc84-finish-41' &&
       github.event.head_commit.message == 'QA one 25 GB encrypted transfer'
     runs-on: macos-26-intel
-    timeout-minutes: 95
+    timeout-minutes: 130
     env:
       CALC84_CORE_ONLY: '1'
       C84_LARGE_BYTES: '25000000000'
@@ -31,7 +31,7 @@ jobs:
             echo "::error::Insufficient scratch space for the 25 GB test. No transfer started."
             exit 1
           fi
-      - name: Verify 25 GB transfer, both dates, protected selections and permanent cleanup
+      - name: Verify 25 GB setup and import, both dates, protected selections and permanent cleanup
         run: |
           set -euo pipefail
           python3 Scripts/prepare_math.py
@@ -44,6 +44,7 @@ jobs:
             exit 1
           fi
           grep '^CALC84_LARGE ' "$report"
+          grep -Fxq 'CALC84_LARGE firstSetup=ok freshKey=ok reopened=ok metadata=ok hashes=ok' "$report"
           grep -Fxq 'CALC84_LARGE protected=password sourceReceipt=ok missingPart=rejected wrongKey=rejected' "$report"
           grep -Fxq 'CALC84_LARGE creationDate=verified originalImportDates=preserved captureDates=preserved' "$report"
           grep -Fxq 'CALC84_LARGE selected=10 moved=7 restored=7 purged=7 protected=3 checked=ok' "$report"
