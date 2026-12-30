@@ -72,6 +72,7 @@ extension Calc84UITests {
         XCTAssertTrue(apply.waitForExistence(timeout: 45))
         waitForInteractive(apply)
         XCTAssertEqual(apply.label, "Import 2 items")
+        checkReviewActions(beside: apply)
         XCTAssertTrue(app.navigationBars["Review Import"].exists)
         XCTAssertEqual(app.buttons["backup.more"].label, "2 backups")
         for name in ["Picnic.txt", "Timetable.txt"] {

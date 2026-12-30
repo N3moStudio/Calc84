@@ -386,6 +386,20 @@ extension Calc84UITests {
         XCTAssertFalse(missingCallback, "Files closed after Save without delivering the export destination")
     }
 
+    func checkReviewActions(beside primary: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        let cancel = app.buttons["backup.cancelReview"].firstMatch
+        waitForStableControl(cancel, file: file, line: line)
+        XCTAssertEqual(cancel.label, "Cancel Review", file: file, line: line)
+        let window = app.windows.firstMatch.frame
+        let left = cancel.frame, right = primary.frame
+        for frame in [left, right] {
+            XCTAssertTrue(window.contains(frame), "Review action clipped", file: file, line: line)
+            XCTAssertGreaterThanOrEqual(frame.height, 43.9, file: file, line: line)
+        }
+        XCTAssertLessThan(left.maxX, right.minX, file: file, line: line)
+        XCTAssertEqual(left.midY, right.midY, accuracy: 1, file: file, line: line)
+    }
+
     private func checkHarborOrganization() throws {
         let row = app.buttons["backup.organization"]
         let summary = "1 new item · 2 albums · 2 tags"
@@ -393,6 +407,7 @@ extension Calc84UITests {
         XCTAssertEqual(row.label, "Albums, folders & tags")
         XCTAssertEqual(row.value as? String, summary)
         XCTAssertTrue(row.isHittable)
+        checkReviewActions(beside: app.buttons["backup.apply"])
         try captureCalculator("overlap-review")
         row.tap()
         let done = app.buttons["backup.organization.done"]
@@ -469,6 +484,7 @@ extension Calc84UITests {
             XCTAssertTrue(label.waitForExistence(timeout: 5), "Missing \(text)", line: line)
         }
         checkReview()
+        checkReviewActions(beside: see)
         try captureCalculator("overlap-missing")
         see.tap()
         XCTAssertTrue(cancel.waitForExistence(timeout: 8))

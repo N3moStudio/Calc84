@@ -268,7 +268,8 @@ struct BackupReviewGrid: View {
         let side: CGFloat = max(44, (size.width - CGFloat(columns - 1)) / CGFloat(columns))
         let sections = Self.rows(newest ? plan.matches : Array(plan.matches.reversed()),
                                  columns: columns, selected: batch.selected, visible: visible)
-        let floating = !type.isAccessibilitySize && size.height >= 300
+        let stacked = type >= .xxLarge || size.width < 360
+        let floating = !type.isAccessibilitySize && size.height >= (stacked ? 420 : 300)
         // Reserve the footer's full height. Thumbnails, source labels
         // and badges should scroll to the edge of the controls, never
         // behind them or into the Home indicator below them.
@@ -290,12 +291,10 @@ struct BackupReviewGrid: View {
                     ForEach(sections) { row in
                         groupRow(row, columns: columns, side: side)
                     }
-                    Button("Cancel Review", role: .cancel, action: cancel)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                    if !floating { dock }
+                    if !floating { dock(stacked: stacked) }
                 }
             }.clipped()
-            if floating { dock }
+            if floating { dock(stacked: stacked) }
         }
     }
 
@@ -349,31 +348,42 @@ struct BackupReviewGrid: View {
         }
     }
 
-    private var dock: some View {
-        let existing = plan.matches.filter(\.hasLocal).count
-        let repeats = plan.matches.reduce(0) { $0 + max(0, $1.copies.count - 1) } - existing
+    private func dock(stacked: Bool) -> some View {
+        let skipped = batch.skip ? plan.skippedDuplicateCount(for: batch.selected) : 0
+        let actions = stacked ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
         return VStack(spacing: 6) {
             Toggle(isOn: Binding(get: { batch.skip }, set: batch.setSkipping)) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Skip exact duplicates").font(.headline)
                     if !batch.skip {
                         Text("Tap each copy you want to keep.").font(.footnote).foregroundStyle(ink)
-                    } else if batch.missingDetails == nil && existing + repeats > 0 {
-                        Text("\(repeats) duplicates · \(existing) already on device")
+                    } else if batch.missingDetails == nil && skipped > 0 {
+                        Text(BackupOrganizationPreview.skippedSummary(skipped))
                             .font(.footnote).foregroundStyle(ink)
                     }
                 }.fixedSize(horizontal: false, vertical: true)
             }.monochromeSwitch().frame(minHeight: 44).padding(.horizontal, 8)
                 .accessibilityIdentifier("backup.skip")
-            if batch.missingDetails != nil {
-                Button("See What’s Missing") { present(.details) }
-                    .buttonStyle(ImportButtonStyle()).accessibilityIdentifier("backup.seeMissing")
-            } else {
-                Button(batch.selected.count == 1 ? "Import 1 item" : "Import \(batch.selected.count) items") {
-                    apply(.items)
+            actions {
+                Button(role: .cancel, action: cancel) {
+                    Text("Cancel Review").font(.body.weight(.medium))
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 14).padding(.vertical, 6)
+                        .frame(maxWidth: stacked ? .infinity : nil, minHeight: 50)
+                        .foregroundStyle(ink).background(ink.opacity(0.1), in: Capsule())
+                        .contentShape(Capsule())
                 }
-                .buttonStyle(ImportButtonStyle()).accessibilityIdentifier("backup.apply")
-                .disabled(batch.selected.isEmpty)
+                .buttonStyle(.plain).accessibilityIdentifier("backup.cancelReview")
+                if batch.missingDetails != nil {
+                    Button("See What’s Missing") { present(.details) }
+                        .buttonStyle(ImportButtonStyle()).accessibilityIdentifier("backup.seeMissing")
+                } else {
+                    Button(batch.selected.count == 1 ? "Import 1 item" : "Import \(batch.selected.count) items") {
+                        apply(.items)
+                    }
+                    .buttonStyle(ImportButtonStyle()).accessibilityIdentifier("backup.apply")
+                    .disabled(batch.selected.isEmpty)
+                }
             }
         }.padding(11)
             .modifier(Calc84Glass(tint: .rose, shape: RoundedRectangle(cornerRadius: 30), interactive: false))
@@ -453,7 +463,10 @@ struct BackupReviewGrid: View {
                 .accessibilityValue(copy.local ? "Kept" : selected ? "Selected" : "Not selected")
             Text(source).fontWeight(selected ? .bold : .medium).foregroundStyle(copy.local ? accent : ink)
                 .frame(minHeight: 26).multilineTextAlignment(.center)
-            if !media { Text(label).lineLimit(3).truncationMode(.middle).padding(.vertical, 4) }
+            if !media {
+                Text(label).lineLimit(3).truncationMode(.middle).multilineTextAlignment(.center)
+                    .padding(.horizontal, 6).padding(.vertical, 4)
+            }
         }.font(.caption).frame(width: side)
     }
 

@@ -2,6 +2,12 @@
 import SwiftUI
 import CalcCore
 
+extension BackupOrganizationPreview {
+    static func skippedSummary(_ count: Int) -> String {
+        count == 1 ? "1 duplicate will be skipped." : "\(count.formatted()) duplicates will be skipped."
+    }
+}
+
 private extension BackupOrganizationPreview {
     var hasOrganization: Bool { !albums.isEmpty || !tags.isEmpty }
 
@@ -75,8 +81,7 @@ struct BackupOrganizationSheet: View {
                         if preview.skipped > 0 {
                             Divider()
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(preview.skipped == 1 ? "1 duplicate will be skipped." :
-                                    "\(preview.skipped.formatted()) duplicates will be skipped.").font(.headline)
+                                Text(BackupOrganizationPreview.skippedSummary(preview.skipped)).font(.headline)
                                 Text("We’ll keep one copy with all its tags and locks.")
                                     .font(.subheadline).foregroundStyle(muted)
                             }

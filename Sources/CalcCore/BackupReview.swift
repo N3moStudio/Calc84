@@ -91,8 +91,23 @@ public struct ImportReview: Sendable {
         })
     }
 
-    /// An unchecked, unrelated snap is excluded entirely. A skipped copy of
-    /// a selected or local snap still contributes memberships and protections.
+    /// A skipped copy of a selected or local snap still contributes memberships
+    /// and protections. Never count copies of an entirely deselected group.
+    private func forEachSkippedCopy(_ selected: Set<ReviewItemID>, visit: (ReviewItemID) -> Void) {
+        for group in matches where group.hasLocal || group.copies.contains(where: { selected.contains($0.id) }) {
+            for copy in group.copies where !copy.local && !selected.contains(copy.id) {
+                visit(copy.id)
+            }
+        }
+    }
+
+    /// The review controls can count copies without allocating a second set.
+    public func skippedDuplicateCount(for selected: Set<ReviewItemID>) -> Int {
+        var count = 0
+        forEachSkippedCopy(selected) { _ in count += 1 }
+        return count
+    }
+
     func importSelection(_ selected: Set<ReviewItemID>, skipDuplicates: Bool) throws
         -> (total: Int, merged: Set<ReviewItemID>) {
         let incoming = self.incoming
@@ -100,11 +115,7 @@ public struct ImportReview: Sendable {
               !skipDuplicates || selected == limitingDuplicates(selected) else { throw VaultError.invalidBackup }
         guard skipDuplicates else { return (incoming.count, []) }
         var skipped = Set<ReviewItemID>()
-        for group in matches where group.hasLocal || group.copies.contains(where: { selected.contains($0.id) }) {
-            for copy in group.copies where !copy.local && !selected.contains(copy.id) {
-                skipped.insert(copy.id)
-            }
-        }
+        forEachSkippedCopy(selected) { skipped.insert($0) }
         return (incoming.count, skipped)
     }
 }
