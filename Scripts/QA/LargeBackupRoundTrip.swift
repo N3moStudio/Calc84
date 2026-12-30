@@ -50,6 +50,7 @@ final class LargeBackupRoundTrip: XCTestCase {
         try source.create(password: password)
         let expected = try measured("seed") { try seed(source, bytes: bytes, in: root) }
         try space("export", bytes + reserve / 2)
+        let exportStart = Date().timeIntervalSince1970.rounded(.down)
         let archiveDigest = try measured("export") {
             let snapshot = try source.backupExport(password: filePassword)
             let receipt = try snapshot.filesReceipt()
@@ -61,6 +62,7 @@ final class LargeBackupRoundTrip: XCTestCase {
             try BackupCopy.verify(file, expected: digest)
             return digest
         }
+        let exportEnd = Date().timeIntervalSince1970
         let archiveSize = try BackupArchiveSource.single(file).size()
         try check(archiveSize > Int64(bytes), "archiveSize")
         try measured("sourceReadback") {
@@ -110,7 +112,10 @@ final class LargeBackupRoundTrip: XCTestCase {
             let repository = VaultRepository(root: restoredURL)
             try repository.restore(from: .parts(set), password: filePassword)
             try check(!repository.restorationRecoveredMetadata, "degradedRestore")
+            let created = try XCTUnwrap(repository.restoredBackupCreatedAt)
+            try check((exportStart...exportEnd).contains(created.timeIntervalSince1970), "backupCreatedAt")
             repository.lock()
+            try check(repository.restoredBackupCreatedAt == nil, "dateRetainedAfterLock")
         }
         let input = try measured("reopenAndVerify") {
             let reopened = VaultRepository(root: restoredURL)
@@ -145,6 +150,7 @@ final class LargeBackupRoundTrip: XCTestCase {
                   repeatPlan.matches.allSatisfy(\.hasLocal), "duplicates")
         print("CALC84_LARGE protected=password sourceReceipt=ok missingPart=rejected wrongKey=rejected")
         print("CALC84_LARGE imported=\(count) control=ok metadata=ok hashes=ok")
+        print("CALC84_LARGE creationDate=verified originalImportDates=preserved captureDates=preserved")
     }
 
     private struct Expected {
@@ -223,7 +229,7 @@ final class LargeBackupRoundTrip: XCTestCase {
             try check(hash == expected.hashes[item.name], "payload")
             guard control != nil else { continue }
             try check(copy.visible && copy.id != item.id && copy.byteCount == item.byteCount &&
-                      copy.contentType == item.contentType && copy.captured == item.captured &&
+                      copy.contentType == item.contentType && copy.captured == item.captured && copy.added == item.added &&
                       copy.tags == item.tags && copy.albumNames == item.albumNames && copy.favorite == item.favorite &&
                       copy.isPreviewHidden == item.isPreviewHidden && copy.isDeletionProtected == item.isDeletionProtected,
                       "importedMetadata")

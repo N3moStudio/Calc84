@@ -31,7 +31,7 @@ jobs:
             echo "::error::Insufficient scratch space for the 25 GB test. No transfer started."
             exit 1
           fi
-      - name: Check a password-protected transfer, source membership and all thirteen parts
+      - name: Check backup and import dates across a password-protected transfer of thirteen parts
         run: |
           set -euo pipefail
           python3 Scripts/prepare_math.py
@@ -45,4 +45,5 @@ jobs:
           fi
           grep '^CALC84_LARGE ' "$report"
           grep -Fxq 'CALC84_LARGE protected=password sourceReceipt=ok missingPart=rejected wrongKey=rejected' "$report"
+          grep -Fxq 'CALC84_LARGE creationDate=verified originalImportDates=preserved captureDates=preserved' "$report"
           grep -Fxq 'CALC84_LARGE PASS originalBytes=25000000000 parts=13 repeatSuggested=0 cleanup=true' "$report"
