@@ -30,6 +30,109 @@ final class BackupSetRestoreTests: XCTestCase {
         Set(try FileManager.default.contentsOfDirectory(atPath: root.path))
     }
 
+    func testSetupKeepsSeparateLivePhotoCopiesAndMatchesSnapshotsInEitherOrder() throws {
+        let key = VaultCode.generateRecovery(), password = "File " + UUID().uuidString
+        let origin = try library("phone", key: key)
+        let image = Data([1, 2]), video = Data(repeating: 4, count: 8_192), thumb = Data([3, 7])
+        let when = Date(timeIntervalSince1970: 1_586_301_409)
+        try image.write(to: path("photo.jpg"))
+        try video.write(to: path("motion.mov"))
+        try origin.addMedia(file: path("photo.jpg"), name: "photo.jpg", contentType: "public.jpeg",
+                            details: .init(captured: when), companion: path("motion.mov"),
+                            companionType: "com.apple.quicktime-movie", thumbnail: thumb)
+        let original = try XCTUnwrap(origin.items.first(where: \.visible))
+        let earlier = path("earlier.calc84backup")
+        try origin.exportBackup(to: earlier)
+        let copyID = try origin.duplicate(original)
+        let copy = try XCTUnwrap(origin.items.first { $0.id == copyID })
+        try origin.organize(ids: [original.id], albums: ["First"], tags: ["beach"], mode: .add)
+        try origin.organize(ids: [copyID], albums: ["Second"], tags: ["Beach"], mode: .add)
+        try origin.setPreviewHidden(ids: [original.id], enabled: true)
+        try origin.setCloudLock(ids: [original.id], enabled: true)
+        try origin.setDeletionProtection(ids: [copyID], enabled: true)
+        try origin.setAlbumPreference(.init(pinned: true, coverID: copyID), name: "Second")
+        let later = path("later.calc84backup")
+        try origin.backupExport(password: password).write(to: later)
+        let opened = try repo("stage").stageForSetup(from: .single(later), password: password)
+        let old = SetupInput.file(.init(url: earlier, recovery: key))
+        let new = SetupInput.staged(opened)
+        let repeated = SetupInput.file(.init(url: later, recovery: password))
+        for (index, inputs) in [[new], [old, new], [new, old], [new, repeated]].enumerated() {
+            let fresh = repo("phone-\(index)"), recovery = VaultCode.generateRecovery()
+            try fresh.initializeFromSources(inputs, recovery: recovery)
+            fresh.lock()
+            try fresh.unlock(password: recovery)
+            let snaps = fresh.items.filter(\.visible)
+            XCTAssertEqual(snaps.count, 2)
+            XCTAssertEqual(fresh.items.count, 6)
+            let first = try XCTUnwrap(snaps.first { $0.tags == ["beach"] })
+            let second = try XCTUnwrap(snaps.first { $0.tags == ["Beach"] })
+            XCTAssertEqual(first.albumNames, ["First"])
+            XCTAssertEqual(second.albumNames, ["Second"])
+            XCTAssertEqual(first.added, original.added)
+            XCTAssertEqual(second.added, copy.added)
+            XCTAssertTrue(first.isPreviewHidden && !first.isDeletionProtected)
+            XCTAssertTrue(!second.isPreviewHidden && second.isDeletionProtected)
+            for provider in CloudProvider.backupProviders {
+                XCTAssertEqual(try fresh.cloudPreferences()[provider].blocked, [first.id])
+            }
+            XCTAssertEqual(try fresh.albumPreferences()["Second"], .init(pinned: true, coverID: second.id))
+            for snap in snaps {
+                XCTAssertEqual(snap.captured, when)
+                XCTAssertEqual(try fresh.contents(of: snap.id), image)
+                XCTAssertEqual(try fresh.contents(of: XCTUnwrap(snap.companionID)), video)
+                XCTAssertEqual(try fresh.contents(of: XCTUnwrap(snap.thumbnailID)), thumb)
+            }
+        }
+    }
+
+    func testSetupMatchesEqualFilesOneForOneAcrossIndependentLibraries() throws {
+        var files = [SetupBackupSource]()
+        for n in [2, 3, 1] {
+            let key = VaultCode.generateRecovery(), source = try library("source\(n)", key: key)
+            for i in 0..<n {
+                _ = try source.add(data: Data([1]), name: "\(i).jpg", contentType: "public.jpeg")
+            }
+            let backup = path("\(n).calc84backup")
+            try source.exportBackup(to: backup)
+            files.append(.init(url: backup, recovery: key))
+        }
+        for (n, order) in [files, Array(files.reversed())].enumerated() {
+            let fresh = repo("fresh\(n)")
+            try fresh.initializeFromBackups(order, recovery: VaultCode.generateRecovery())
+            XCTAssertEqual(fresh.items.filter(\.visible).count, 3)
+            XCTAssertEqual(Set(fresh.items.map(\.id)).count, 3)
+            for snap in fresh.items { XCTAssertEqual(try fresh.contents(of: snap.id), Data([1])) }
+        }
+    }
+
+    func testSetupPreservesFourCoverSlotsAndDeletedCopiesWhileImportStillOffersOne() throws {
+        let key = VaultCode.generateRecovery(), source = try library("old", key: key)
+        let photos = try (0..<6).map { i in
+            try source.add(data: Data([i < 2 ? UInt8(i + 1) : 0]), name: "\(i).jpg", contentType: "public.jpeg")
+        }
+        for i in [4, 5] { try source.update(id: photos[i].id, deleted: true) }
+        try source.organize(ids: Set(photos.prefix(4).map(\.id)), albums: ["Trip"], tags: [], mode: .add)
+        let order = [2, 0, 3, 1]
+        try source.setAlbumPreference(.init(collageIDs: order.map { photos[$0].id }), name: "Trip")
+        let archive = path("cover.calc84backup")
+        try source.exportBackup(to: archive)
+        let fresh = repo("new")
+        try fresh.initializeFromBackups([.init(url: archive, recovery: key)], recovery: VaultCode.generateRecovery())
+        let active = fresh.items.filter { $0.deletedAt == nil }
+        XCTAssertEqual(active.count, 4)
+        XCTAssertEqual(Set(fresh.items.filter { $0.deletedAt != nil }.map(\.name)), ["4.jpg", "5.jpg"])
+        let cover = try XCTUnwrap(fresh.albumPreferences()["Trip"])
+        XCTAssertEqual(cover.coverItems(in: active, album: "Trip").map(\.name), order.map { photos[$0].name })
+        let other = try library("other")
+        let review = try other.review([.init(id: UUID(), root: fresh.root, credential: fresh.credential())])
+        XCTAssertEqual(review.incoming.count, 4)
+        XCTAssertEqual(review.suggested.count, 3)
+        let result = try other.applyReview(review, selected: review.suggested, skipDuplicates: true)
+        XCTAssertEqual(result.added, 3)
+        XCTAssertEqual(result.skipped, 1)
+    }
+
     func testMixedSplitAndSingleBackupsAuthenticateAndMergeInSetupAndReview() async throws {
         let recovery = VaultCode.generateRecovery(), password = "File " + UUID().uuidString
         let first = try library("first", key: recovery), second = try library("second")

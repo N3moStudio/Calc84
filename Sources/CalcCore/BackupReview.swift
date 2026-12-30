@@ -1,5 +1,55 @@
 import Foundation
 
+/// A full restore keeps every copy in a snapshot. Later snapshots can match
+/// those copies one for one. A match must include the original and any motion.
+/// This index lives only for the duration of one new-library transaction.
+struct SetupCopyIndex {
+    private struct Group: Hashable {
+        let signature: String
+        let deleted: Bool
+    }
+    private struct Copies {
+        var order: [UUID] = []
+        var originals: [UUID: UUID] = [:]
+    }
+    struct Assignment {
+        let signature: String
+        let destination: UUID
+        let existing: Bool
+    }
+    private var byContent: [Group: Copies] = [:]
+
+    mutating func assign(_ items: [VaultItem], signature: (VaultItem) throws -> String) throws -> [UUID: Assignment] {
+        let groups = try Dictionary(grouping: items) { item in
+            try Task.checkCancellation()
+            return Group(signature: try signature(item), deleted: item.deletedAt != nil)
+        }
+        var result = [UUID: Assignment](minimumCapacity: items.count)
+        for (group, records) in groups {
+            var copies = byContent.removeValue(forKey: group) ?? Copies()
+            // Reserve exact snapshot identities first, even if a newly made
+            // duplicate appears before its original in the next backup.
+            var taken = Set<UUID>()
+            for item in records {
+                guard let id = copies.originals[item.id], taken.insert(id).inserted else { continue }
+                result[item.id] = Assignment(signature: group.signature, destination: id, existing: true)
+            }
+            // Independent libraries may assign different IDs to the same
+            // content. Only copies from earlier archives are available.
+            var available = copies.order.filter { !taken.contains($0) }.makeIterator()
+            for item in records where result[item.id] == nil {
+                let existing = available.next()
+                let id = existing ?? UUID()
+                if existing == nil { copies.order.append(id) }
+                copies.originals[item.id] = id
+                result[item.id] = Assignment(signature: group.signature, destination: id, existing: existing != nil)
+            }
+            byContent[group] = copies
+        }
+        return result
+    }
+}
+
 public enum ReplacementError: LocalizedError, Sendable {
     case legacy
     public var errorDescription: String? {

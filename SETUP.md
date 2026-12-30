@@ -57,6 +57,8 @@ Review all active items by date. Photos, Videos and Favs only change what is vis
 
 Tap **Import** with the selected count. The batch is added under your current key. Existing content stays in place. Source Never Upload exclusions carry over. Creating a new library from backups is separate. It requires a new key and personal code.
 
+**Start from Existing Backups** keeps separate copies saved in a single backup, including their own dates, tags, albums and locks. Across backups, Calc84 matches identical media one copy at a time. For example, if one backup has the original and a later backup has the original plus a duplicate, selecting both restores two snaps. An item in Recently Deleted stays separate from an active copy.
+
 If a new-format backup is damaged, **Recover Intact Files** checks for whole authenticated originals. Re-enter the source key and review the counts before choosing **Import Intact Items**. This is explicitly partial recovery. Missing or damaged media cannot be recreated. The source backup stays unchanged. If an intact spare catalog restores the whole library, create a fresh backup afterward.
 
 Removing a copy received by an older version leaves the original in Files. If Files cannot grant access to an online archive, download a local copy and select it from inside Calc84. Use **Connected Folder** to choose a persistent backup location.

@@ -1417,6 +1417,7 @@ public final class VaultRepository {
         try destination.create(password: recovery)
         var emptyAlbums: [String: AlbumPreference] = [:]
         var folders = AlbumDirectory()
+        var copies = SetupCopyIndex()
         for (index, input) in sources.enumerated() {
             try Task.checkCancellation()
             let source: VaultRepository
@@ -1446,7 +1447,9 @@ public final class VaultRepository {
             let covered = try Set(roots.flatMap { try source.importResources(for: $0).map(\.id) })
             guard covered == Set(eligible.map(\.id)) else { throw VaultError.invalidBackup }
             if !roots.isEmpty {
-                _ = try destination.importBackup(source, selected: Set(roots.map(\.id)), includingDeleted: true)
+                let assignments = try copies.assign(roots) { try source.importSignature($0) }
+                let part = ImportPart(repository: source, selection: Set(roots.map(\.id)))
+                _ = try destination.importParts([part], restoring: assignments)
             }
             // Only full setup can restore independent empty albums. Determine
             // emptiness from the authenticated source, never an item selection.
@@ -1624,22 +1627,20 @@ public final class VaultRepository {
             if !ids.isEmpty { additions.append(ImportPart(repository: source, selection: ids, reviewID: input.id, explicitCopies: explicitCopies)) }
             if !merge.isEmpty { merges.append(ImportPart(repository: source, selection: merge, reviewID: input.id, mergeOnly: true)) }
         }
-        let applied = try importParts(additions + merges, includingDeleted: false, review: review, detailsOnly: detailsOnly)
+        let applied = try importParts(additions + merges, review: review, detailsOnly: detailsOnly)
         return BackupImportResult(items: applied.items, added: applied.added, skipped: total - applied.added)
     }
 
     /// Resources commit before one atomic index write. After interruption,
     /// authenticated receipts distinguish unfinished work from existing files.
     public func importBackup(_ source: VaultRepository, selected: Set<UUID>) throws -> BackupImportResult {
-        try importBackup(source, selected: selected, includingDeleted: false)
+        try importParts([ImportPart(repository: source, selection: selected)])
     }
-    private func importBackup(_ source: VaultRepository, selected: Set<UUID>, includingDeleted: Bool) throws -> BackupImportResult {
-        try importParts([ImportPart(repository: source, selection: selected)], includingDeleted: includingDeleted)
-    }
-    private func importParts(_ parts: [ImportPart], includingDeleted: Bool,
+    private func importParts(_ parts: [ImportPart], restoring: [UUID: SetupCopyIndex.Assignment]? = nil,
                              review: ImportReview? = nil, detailsOnly: Bool = false) throws -> BackupImportResult {
         guard let key, let header, var next = manifest else { throw VaultError.locked }
         guard !parts.isEmpty else { throw VaultError.invalidBackup }
+        let includingDeleted = restoring != nil
         let expected = Dictionary(uniqueKeysWithValues: (review?.matches ?? []).flatMap { group in
             group.copies.filter { !$0.local }.map { ($0.id, group.id) }
         })
@@ -1663,7 +1664,7 @@ public final class VaultRepository {
         // Items from its earlier archives are still incoming, not local choices.
         let localItemCount = includingDeleted ? 0 : next.items.count
         var totalBytes = next.items.reduce(0) { $0 + $1.byteCount }
-        let candidates = Dictionary(grouping: next.items.lazy.filter(\.visible), by: \.byteCount)
+        let candidates = includingDeleted ? [:] : Dictionary(grouping: next.items.lazy.filter(\.visible), by: \.byteCount)
         let deleted = Set(next.items.lazy.filter { $0.deletedAt != nil }.map(\.id))
         var known: [String: UUID] = [:]
         var scanned = Set<String>()
@@ -1710,18 +1711,27 @@ public final class VaultRepository {
                     guard claimed.insert(resource.id).inserted else { throw VaultError.invalidBackup }
                 }
                 let signature: String
-                if let reviewID = part.reviewID {
+                let assignment = restoring?[item.id]
+                if includingDeleted {
+                    guard let assignment else { throw VaultError.changed }
+                    signature = assignment.signature
+                    if assignment.existing {
+                        guard let prior = self.item(for: assignment.destination), prior.visible,
+                              (prior.deletedAt != nil) == (item.deletedAt != nil),
+                              try importSignature(prior) == signature else { throw VaultError.changed }
+                    }
+                } else if let reviewID = part.reviewID {
                     // Use the reviewed signature to choose a path. Both paths
                     // verify the actual bytes before accepting that decision.
                     guard let value = expected[ReviewItemID(source: reviewID, item: item.id)] else { throw VaultError.changed }
                     signature = value
                 } else {
-                    signature = try source.importSignature(resources) + (includingDeleted && item.deletedAt != nil ? "|deleted" : "")
+                    signature = try source.importSignature(resources)
                 }
                 let group = "\(item.contentType)|\(item.byteCount)|\(item.companionID != nil)"
-                if scanned.insert(group).inserted {
+                if !includingDeleted, scanned.insert(group).inserted {
                     for candidate in candidates[item.byteCount] ?? [] where candidate.contentType == item.contentType && (candidate.companionID == nil) == (item.companionID == nil) {
-                        let candidateSignature = try importSignature(candidate) + (includingDeleted && candidate.deletedAt != nil ? "|deleted" : "")
+                        let candidateSignature = try importSignature(candidate)
                         if review == nil {
                             let policy = next.cloudPreferences ?? .init()
                             let blocked = Set(CloudProvider.allCases.filter { policy[$0].blocked.contains(candidate.id) })
@@ -1734,7 +1744,8 @@ public final class VaultRepository {
                 }
                 if part.mergeOnly && known[signature] == nil { throw VaultError.changed }
                 if detailsOnly && targets[signature] != known[signature] { throw VaultError.changed }
-                if !part.explicitCopies, let existing = known[signature] {
+                let match = assignment?.existing == true ? assignment?.destination : known[signature]
+                if !part.explicitCopies, let existing = match {
                     // Merges have no destination readback. Recheck this source
                     // before any memberships or protections can be combined.
                     if part.reviewID != nil, try source.importSignature(resources) != signature { throw VaultError.changed }
@@ -1771,7 +1782,10 @@ public final class VaultRepository {
                 totalBytes += resources.reduce(0) { $0 + $1.byteCount }
                 guard next.items.count + resources.count <= VaultLimits.itemCount,
                       totalBytes < VaultLimits.libraryBytes else { throw VaultError.limit }
-                let ids = Dictionary(uniqueKeysWithValues: resources.map { ($0.id, UUID()) })
+                let ids = Dictionary(uniqueKeysWithValues: resources.map {
+                    ($0.id, $0.id == item.id ? assignment?.destination ?? UUID() : UUID())
+                })
+                let verifySignature = part.reviewID != nil || assignment != nil
                 var readback = ImportSignature()
                 for resource in resources {
                     try Task.checkCancellation()
@@ -1784,7 +1798,7 @@ public final class VaultRepository {
                     } else { try VaultStream.encrypt(source.contents(of: resource.id), to: url, key: key, context: context) }
                     // Verify the authenticated destination against the review.
                     // This also avoids a second full read of each original.
-                    if part.reviewID != nil, resource.isThumbnail != true {
+                    if verifySignature, resource.isThumbnail != true {
                         let digest = try VaultStream.digest(url, size: resource.byteCount, key: key, context: context)
                         readback.append(resource, digest: digest)
                     } else {
@@ -1808,11 +1822,11 @@ public final class VaultRepository {
                     destinationSlots[id] = next.items.endIndex
                     next.items.append(copy)
                 }
-                if part.reviewID != nil, readback.finish() != signature { throw VaultError.changed }
+                if verifySignature, readback.finish() != signature { throw VaultError.changed }
                 mapping[item.id] = ids[item.id]!
                 // Respect exclusions even when the user deliberately adds another copy.
                 restrictions[signature]?.recordExclusions(for: ids[item.id]!, in: &exclusions)
-                known[signature] = ids[item.id]!
+                if !includingDeleted { known[signature] = ids[item.id]! }
                 added += 1
             }
             // Source permissions never opt items in. Source exclusions remain exclusions,
