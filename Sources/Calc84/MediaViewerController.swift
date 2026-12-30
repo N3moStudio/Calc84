@@ -23,11 +23,13 @@ final class MediaViewerController: UIHostingController<AnyView>, UIAdaptivePrese
     private let closed: (UUID) -> Void
 
     init(items: [VaultItem], initial: UUID, vault: VaultModel, initialThumbnail: UIImage? = nil,
+         gridImages: NSCache<NSUUID, UIImage>? = nil,
          sourceView: @escaping (UUID, UIImage?) -> UIView?, closed: @escaping (UUID) -> Void) {
         currentID = initial; self.sourceView = sourceView; self.closed = closed
         self.vault = vault; initialSession = vault.generation
         super.init(rootView: AnyView(EmptyView()))
         modalPresentationStyle = .fullScreen
+        if let gridImages { previews.useGridThumbnails(gridImages, in: vault) }
         // Use the tapped cell's already-decoded thumbnail during zoom. No
         // thumbnail passes this boundary on a one-time or prompts-only visit.
         if let position = items.firstIndex(where: { $0.id == initial }),

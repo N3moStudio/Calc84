@@ -335,7 +335,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         dragSelection?.cancel()
         let thumbnail = path(for: item.id).flatMap { grid.cellForItem(at: $0) as? MemoryCell }?.thumbnail(for: item.id)
         let host = MediaViewerController(items: model.sections.flatMap(\.items), initial: item.id, vault: vault,
-            initialThumbnail: thumbnail,
+            initialThumbnail: thumbnail, gridImages: model.engine === vault.engine ? images : nil,
             sourceView: { [weak self] id, preview in self?.transitionSource(id: id, preview: preview) },
             closed: { [weak self, weak vault] id in
                 guard let self else { return }

@@ -56,8 +56,33 @@ final class MediaPreviewStore: ObservableObject {
     private var unlocked: AnyCancellable?
     private var visibility: AnyCancellable?
     private var previewAccess: AnyCancellable?
+    private weak var gridImages: NSCache<NSUUID, UIImage>?
+    private weak var owner: VaultModel?
+    private var session: UUID?
 
     var isRevealing: Bool { activeID.flatMap { assets[$0] }?.revealed == true }
+
+    private func bind(to vault: VaultModel) {
+        if session != nil && (owner !== vault || session != vault.generation) { clear() }
+        owner = vault
+        session = vault.generation
+    }
+
+    /// Borrow the grid's bounded cache. Don't decrypt and decode the same row
+    /// again behind an opening video. No full-size or private image goes in it.
+    func useGridThumbnails(_ images: NSCache<NSUUID, UIImage>, in vault: VaultModel) {
+        bind(to: vault)
+        gridImages = images
+    }
+
+    func cachedThumbnail(for item: VaultItem, in vault: VaultModel) -> UIImage? {
+        guard !item.isPreviewHidden, owner === vault, let session,
+              vault.permitsOverview(item.id, generation: session) else { return nil }
+        if let asset = assets[item.id], !asset.item.isPreviewHidden, let preview = asset.thumbnailImage {
+            return preview
+        }
+        return gridImages?.object(forKey: item.id as NSUUID)
+    }
 
     func image(for id: UUID) -> UIImage? {
         guard let asset = assets[id], !asset.item.isPreviewHidden else { return nil }
@@ -79,6 +104,7 @@ final class MediaPreviewStore: ObservableObject {
             ? vault.previewAccess?.id : nil
         guard !selected.isPreviewHidden || access != nil ||
               approved == RevealVisit(itemID: selected.id, generation: vault.generation) else { clear(); return }
+        bind(to: vault)
         // SwiftUI sheets do not have the grid's UIKit presentation controller.
         // Tear down their media on the same turn as a lock or a visibility edit.
         unlocked = vault.$unlocked.dropFirst().sink { [weak self] allowed in
@@ -114,12 +140,13 @@ final class MediaPreviewStore: ObservableObject {
         }
         let current = asset(for: selected)
         current.load(vault: vault, full: true, revealed: selected.isPreviewHidden,
-                     accessID: access, initialThumbnail: initialThumbnail)
+                     accessID: access, initialThumbnail: initialThumbnail ?? cachedThumbnail(for: selected, in: vault))
         // Immediate lightweight placeholders; do not decrypt large neighboring videos.
         for index in indices.dropFirst() where vault.permitsThumbnail(items[index].id, generation: generation) {
             guard let neighbor = vault.visibleItem(items[index].id) else { continue }
             asset(for: neighbor).load(vault: vault, full: false,
-                                       accessID: neighbor.isPreviewHidden ? vault.previewAccess?.id : nil)
+                                       accessID: neighbor.isPreviewHidden ? vault.previewAccess?.id : nil,
+                                       initialThumbnail: cachedThumbnail(for: neighbor, in: vault))
         }
         prefetch = Task { [weak self] in
             await current.operation?.value
@@ -145,6 +172,7 @@ final class MediaPreviewStore: ObservableObject {
     }
     func clear() {
         unlocked = nil; visibility = nil; previewAccess = nil
+        gridImages = nil; owner = nil; session = nil
         prefetch?.cancel(); prefetch = nil; activeID = nil; zoomedID = nil
         for asset in assets.values { asset.dispose() }; assets.removeAll()
     }

@@ -90,14 +90,19 @@ extension LibraryGalleryTests {
 
         // The known covered neighbor must sit one 44-point step away from
         // center, inside the filmstrip. Exclude offscreen pages and large covers.
-        func coveredNeighbor(in view: UIView) -> Bool {
-            guard !view.isHidden, view.alpha > 0.01 else { return false }
+        func coveredNeighbor(in view: UIView) -> CGRect? {
+            guard !view.isHidden, view.alpha > 0.01 else { return nil }
             if view is HiddenCoverView, view.isOpaque, view.window === window {
                 let frame = view.convert(view.bounds, to: window)
-                return (30...44).contains(frame.height) && frame.midY > window.bounds.midY &&
-                    frame.maxY < window.bounds.maxY && abs(abs(frame.midX - window.bounds.midX) - 44) < 3
+                if (30...44).contains(frame.height), frame.midY > window.bounds.midY,
+                   frame.maxY < window.bounds.maxY, abs(abs(frame.midX - window.bounds.midX) - 44) < 3 {
+                    return frame
+                }
             }
-            return view.subviews.contains { coveredNeighbor(in: $0) }
+            for child in view.subviews {
+                if let frame = coveredNeighbor(in: child) { return frame }
+            }
+            return nil
         }
         func ready() -> Bool {
             guard vault.unlocked, vault.generation == session, !vault.busy, vault.previewAccess == nil,
@@ -106,29 +111,38 @@ extension LibraryGalleryTests {
                   host.previews.activeID == item.id, !host.previews.isRevealing,
                   asset.operation == nil, asset.image != nil, asset.url != nil, asset.error == nil,
                   !covered.revealed, covered.image == nil, covered.url == nil, covered.player == nil,
-                  coveredNeighbor(in: host.view) else { return false }
+                  coveredNeighbor(in: host.view) != nil else { return false }
             guard item.isVideoPreview else { return asset.player == nil }
             guard let player = asset.player, let video = player.currentItem else { return false }
             return player.timeControlStatus == .paused && video.status == .readyToPlay &&
                 abs(video.duration.seconds - 3) < 0.1
         }
+        // An AVPlayer can become ready before the strip has loaded. Verify
+        // the actual frame we attach, including both partially visible edges.
+        let selected = try XCTUnwrap(pages.firstIndex { $0.id == item.id })
+        let hiddenIndex = try XCTUnwrap(pages.firstIndex { $0.id == hidden.id })
         var stable = 0
+        var settled: UIImage?
         let deadline = ContinuousClock.now.advanced(by: .seconds(12))
         repeat {
             try await Task.sleep(for: .milliseconds(125))
             window.layoutIfNeeded()
             stable = ready() ? stable + 1 : 0
-        } while stable < 4 && ContinuousClock.now < deadline
-        guard stable == 4, ready() else { return XCTFail("Unsettled viewer or covered neighbor in \(name)") }
-
-        var drawn = false
-        let png = UIGraphicsImageRenderer(bounds: window.bounds).pngData { _ in
-            drawn = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
-        }
-        guard ready(), drawn, let raster = UIImage(data: png)?.cgImage,
-              CGFloat(raster.width) == window.bounds.width * window.screen.scale,
-              CGFloat(raster.height) == window.bounds.height * window.screen.scale,
-              hasColorInMediaArea(raster) else { return XCTFail("Missing media or incomplete viewer in \(name)") }
+            guard stable >= 4, let cover = coveredNeighbor(in: host.view) else { continue }
+            var drawn = false
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                drawn = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            guard ready(), drawn, let raster = image.cgImage,
+                  CGFloat(raster.width) == window.bounds.width * window.screen.scale,
+                  CGFloat(raster.height) == window.bounds.height * window.screen.scale,
+                  hasColorInMediaArea(raster),
+                  filmstripReady(raster, scale: image.scale, midY: cover.midY,
+                                 selected: selected, hidden: hiddenIndex) else { continue }
+            settled = image
+            break
+        } while ContinuousClock.now < deadline
+        let png = try XCTUnwrap(settled?.pngData(), "Unsettled media, strip or covered neighbor in \(name)")
         let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
         attachment.name = name
         attachment.lifetime = .keepAlways
@@ -160,16 +174,39 @@ extension LibraryGalleryTests {
     private func hasColorInMediaArea(_ image: CGImage) -> Bool {
         let region = CGRect(x: image.width / 4, y: image.height / 3,
                             width: image.width / 2, height: image.height / 3)
+        return (coloredSamples(image, in: region) ?? 0) >= 24
+    }
+
+    /// Only this known 440-point fixture has ten colorful thumbnails and
+    /// one monochrome cover. Real photos may of course be black and white.
+    private func filmstripReady(_ image: CGImage, scale: CGFloat, midY: CGFloat,
+                                selected: Int, hidden: Int) -> Bool {
+        let width = CGFloat(image.width) / scale
+        guard width >= 132, abs(selected - hidden) == 1 else { return false }
+        for offset in -5...5 {
+            let center = width / 2 + CGFloat(offset) * 44
+            let left = max(0, center - 18), right = min(width, center + 18)
+            if right - left < 8 { continue }
+            let region = CGRect(x: left * scale, y: (midY - 12) * scale,
+                                width: (right - left) * scale, height: 24 * scale)
+            guard let colored = coloredSamples(image, in: region) else { return false }
+            if selected + offset == hidden {
+                if colored != 0 { return false }
+            } else if colored < 4 { return false }
+        }
+        return true
+    }
+
+    private func coloredSamples(_ image: CGImage, in region: CGRect) -> Int? {
         guard let crop = image.cropping(to: region),
               let context = CGContext(data: nil, width: 12, height: 12, bitsPerComponent: 8, bytesPerRow: 48,
                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-              let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return false }
+              let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
         context.draw(crop, in: CGRect(x: 0, y: 0, width: 12, height: 12))
-        let colored = stride(from: 0, to: 12 * 48, by: 4).filter { i in
+        return stride(from: 0, to: 12 * 48, by: 4).filter { i in
             let r = pixels[i], g = pixels[i + 1], b = pixels[i + 2]
             return max(r, g, b) - min(r, g, b) > 20
-        }
-        return colored.count >= 24
+        }.count
     }
 
     /// A three-second, silent pan across the bundled test sunset.

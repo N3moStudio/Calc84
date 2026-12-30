@@ -843,6 +843,59 @@ final class MemoryGridTests: XCTestCase {
         XCTAssertNil(result)
     }
 
+    func testViewerBorrowsOnlyCurrentOrdinaryGridThumbnails() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let vault = VaultModel(engine: VaultEngine(root: root), privacyNotifications: NotificationCenter())
+        let visible = try photo(3), neighbor = try photo(2), hidden = try photo(1, hidden: true)
+        let originals = [visible, neighbor, hidden]
+        vault.items = originals
+        vault.unlocked = true
+        let store = MediaPreviewStore()
+        let cache = NSCache<NSUUID, UIImage>()
+        let current = UIImage(), next = UIImage()
+        cache.setObject(current, forKey: visible.id as NSUUID)
+        cache.setObject(next, forKey: neighbor.id as NSUUID)
+        cache.setObject(UIImage(), forKey: hidden.id as NSUUID)
+        store.useGridThumbnails(cache, in: vault)
+        XCTAssertTrue(store.cachedThumbnail(for: visible, in: vault) === current)
+        XCTAssertNil(store.cachedThumbnail(for: hidden, in: vault))
+        store.focus(0, items: originals, vault: vault)
+        XCTAssertTrue(store.asset(for: visible).thumbnailImage === current)
+        XCTAssertTrue(store.asset(for: neighbor).thumbnailImage === next)
+        XCTAssertNil(store.asset(for: neighbor).operation, "A cached neighbor needs no second thumbnail read")
+        vault.rememberReveal(generation: vault.generation)
+        XCTAssertTrue(vault.permitsThumbnail(hidden.id, generation: vault.generation))
+        XCTAssertNil(store.cachedThumbnail(for: hidden, in: vault))
+        var concealed = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(neighbor)) as? [String: Any])
+        concealed["previewHidden"] = true
+        vault.items[1] = try JSONDecoder().decode(VaultItem.self, from: JSONSerialization.data(withJSONObject: concealed))
+        XCTAssertNil(store.cachedThumbnail(for: neighbor, in: vault), "Ignore the stale visible record")
+        XCTAssertNil(store.asset(for: vault.items[1]).thumbnailImage)
+        vault.items.remove(at: 1)
+        XCTAssertNil(store.cachedThumbnail(for: neighbor, in: vault))
+        cache.removeObject(forKey: visible.id as NSUUID)
+        XCTAssertTrue(store.cachedThumbnail(for: visible, in: vault) === current, "The active page still has its poster")
+        store.clear()
+        XCTAssertNil(store.cachedThumbnail(for: visible, in: vault))
+        store.focus(0, items: [visible], vault: vault, initialThumbnail: current)
+        XCTAssertTrue(store.cachedThumbnail(for: visible, in: vault) === current, "Opening without a grid reuses the poster")
+        let other = VaultModel(engine: VaultEngine(root: root.appendingPathComponent("Other")), privacyNotifications: NotificationCenter())
+        other.items = originals
+        other.unlocked = true
+        XCTAssertNil(store.cachedThumbnail(for: visible, in: other))
+        other.lock()
+        store.clear()
+        cache.setObject(current, forKey: visible.id as NSUUID)
+        XCTAssertNil(store.cachedThumbnail(for: visible, in: vault))
+        store.useGridThumbnails(cache, in: vault)
+        vault.lock()
+        vault.items = originals
+        vault.unlocked = true
+        XCTAssertNil(store.cachedThumbnail(for: visible, in: vault), "A new session cannot reuse an old grid")
+        vault.lock()
+    }
+
     func testViewerLookupRefreshesForReorderingConcealmentAndRemovedPages() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

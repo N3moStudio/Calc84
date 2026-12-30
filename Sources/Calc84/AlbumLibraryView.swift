@@ -681,7 +681,8 @@ struct LibraryThumbnail: View {
             guard !concealed else { return }
             guard item.thumbnailID != nil || (item.byteCount <= 8 * 1024 * 1024 && UTType(item.contentType)?.conforms(to: .image) == true),
                   let data = try? await engine.contents(id: item.thumbnailID ?? item.id), !Task.isCancelled else { return }
-            let decoded = await MediaPreviewDecoder.decode(.data(data), size: size)
+            let decoded = await MediaPreviewDecoder.decode(.data(data), size: size,
+                priority: size == .filmstrip ? .userInitiated : .utility)
             guard !Task.isCancelled, request == ticket, vault.generation == generation,
                   !concealed, key == currentRequest else { return }
             loaded = key; image = decoded

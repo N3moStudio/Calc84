@@ -157,7 +157,7 @@ struct MediaBrowser: View {
                         .padding(.horizontal, 16)
                 }
                 if items.count > 1 {
-                    MediaFilmstrip(items: items, position: position, generation: vault.generation) { index in
+                    MediaFilmstrip(items: items, position: position, generation: vault.generation, previews: previews) { index in
                         navigation.request(index)
                     }
                     .id(vault.previewAccess?.id)
@@ -354,6 +354,7 @@ private struct MediaFilmstrip: View {
     let items: [VaultItem]
     let position: Int
     let generation: UUID
+    let previews: MediaPreviewStore
     let select: (Int) -> Void
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -448,7 +449,11 @@ private struct MediaFilmstrip: View {
         } label: {
             ZStack {
                 if vault.permitsThumbnail(item.id, generation: generation) {
-                    LibraryThumbnail(item: item, engine: vault.engine, size: .filmstrip)
+                    if let preview = previews.cachedThumbnail(for: item, in: vault) {
+                        Image(uiImage: preview).resizable().scaledToFill()
+                    } else {
+                        LibraryThumbnail(item: item, engine: vault.engine, size: .filmstrip)
+                    }
                     if item.isVideoPreview {
                         Image(systemName: "play.fill")
                             .font(.system(size: 10)).foregroundStyle(.white)

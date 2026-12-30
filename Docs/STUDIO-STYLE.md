@@ -131,4 +131,6 @@ Use native interactive zoom to a permitted, visible source on iOS 18 and later. 
 
 Bind each grid cell when it returns to the screen, even if UIKit kept the cell offscreen. Prepare its image in the background. Size the filmstrip for a 44-point tile, keep thumbnail decoding separate from full-size viewing and check permission again before displaying the result. Keep the existing grid in place when a preview grant changes.
 
+When opening the viewer, reuse available grid thumbnails for ordinary snaps in the same unlocked library. Never borrow a hidden thumbnail, even during a temporary reveal. If the grid has no image, load the small strip thumbnail independently. Check every visible slot in the photo and video examples, including the covered neighbor.
+
 Show Temporarily is shared by Settings and the Hidden utility. Distinguish showing thumbnails from skipping prompts. Give both an end time and End Now. An earlier interruption or lock ends access. Never add newly hidden or imported items to an existing grant.
