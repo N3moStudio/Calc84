@@ -20,7 +20,28 @@ struct PreparedBackup: Identifiable {
 
 @MainActor
 final class VaultModel: ObservableObject {
-    @Published var items: [VaultItem] = []
+    @Published var items: [VaultItem] = [] {
+        didSet { visiblePositions = nil }
+    }
+    // Repeated checks for the grid, filmstrip and pager used to scan the
+    // full manifest. Keep positions only. Never cache permissions or pixels.
+    private var visiblePositions: [UUID: Int]?
+    func visibleItem(_ id: UUID) -> VaultItem? {
+        guard unlocked, !interrupted else { return nil }
+        let snapshot = items
+        if visiblePositions == nil {
+            var lookup = [UUID: Int](minimumCapacity: snapshot.count)
+            for i in snapshot.indices where snapshot[i].visible {
+                let key = snapshot[i].id
+                // Ambiguous IDs must never choose one thumbnail over another.
+                if lookup.updateValue(i, forKey: key) != nil { lookup[key] = -1 }
+            }
+            visiblePositions = lookup
+        }
+        guard let i = visiblePositions?[id], snapshot.indices.contains(i),
+              snapshot[i].id == id, snapshot[i].visible else { return nil }
+        return snapshot[i]
+    }
     @Published var cloudPreferences = CloudPreferences()
     @Published var albumPreferences: [String: AlbumPreference] = [:]
     @Published var albumDirectory = AlbumDirectory()
@@ -102,14 +123,12 @@ final class VaultModel: ObservableObject {
     // Session approval only applies to local browsing. Indexing, wallpaper,
     // backup reviews and external sharing retain their separate restrictions.
     func permitsThumbnail(_ id: UUID, generation ticket: UUID) -> Bool {
-        guard unlocked, generation == ticket, !interrupted,
-              let item = items.first(where: { $0.id == id && $0.visible }) else { return false }
+        guard generation == ticket, let item = visibleItem(id) else { return false }
         return !item.isPreviewHidden || (overviewRevealIsActive && previewAccess?.includes(id) == true)
     }
 
     func permitsOverview(_ id: UUID, generation ticket: UUID) -> Bool {
-        unlocked && generation == ticket && !interrupted &&
-            items.contains { $0.id == id && $0.visible && !$0.isPreviewHidden }
+        generation == ticket && visibleItem(id)?.isPreviewHidden == false
     }
     // A deletion review is memory-only. Resumption never carries permission
     // to remove a source from a prior session.

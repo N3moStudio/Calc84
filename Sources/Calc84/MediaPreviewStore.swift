@@ -39,8 +39,7 @@ final class MediaPreviewStore: ObservableObject {
     }
     func focus(_ position: Int, items: [VaultItem], vault: VaultModel, approved: RevealVisit? = nil,
                initialThumbnail: UIImage? = nil) {
-        guard items.indices.contains(position), vault.unlocked,
-              let selected = vault.items.first(where: { $0.id == items[position].id && $0.visible })
+        guard items.indices.contains(position), let selected = vault.visibleItem(items[position].id)
         else { clear(); return }
         let access = selected.isPreviewHidden && vault.permitsHiddenVisit(selected.id, generation: vault.generation)
             ? vault.previewAccess?.id : nil
@@ -84,7 +83,7 @@ final class MediaPreviewStore: ObservableObject {
                      accessID: access, initialThumbnail: initialThumbnail)
         // Immediate lightweight placeholders; do not decrypt large neighboring videos.
         for index in indices.dropFirst() where vault.permitsThumbnail(items[index].id, generation: generation) {
-            let neighbor = items[index]
+            guard let neighbor = vault.visibleItem(items[index].id) else { continue }
             asset(for: neighbor).load(vault: vault, full: false,
                                        accessID: neighbor.isPreviewHidden ? vault.previewAccess?.id : nil)
         }
@@ -98,7 +97,7 @@ final class MediaPreviewStore: ObservableObject {
                     lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
                     thermallyLimited: ProcessInfo.processInfo.thermalState == .serious || ProcessInfo.processInfo.thermalState == .critical)
                 else { return }
-                let item = items[index]
+                guard let item = vault.visibleItem(items[index].id) else { continue }
                 // Bound speculative disk work and decoded memory. Live Photo motion and
                 // large/video originals are prepared only when they become current.
                 guard !item.isPreviewHidden, item.byteCount <= 16 * 1024 * 1024, item.companionID == nil,
@@ -171,7 +170,7 @@ final class MediaPreviewAsset: ObservableObject {
               accessID: UUID? = nil, initialThumbnail: UIImage? = nil) {
         let permitted = vault.permitsThumbnail(item.id, generation: vault.generation)
         guard vault.unlocked, !item.isPreviewHidden || revealed || (!full && permitted && accessID != nil),
-              vault.items.contains(where: { $0.id == item.id && $0.visible && $0.isPreviewHidden == item.isPreviewHidden }) else { return }
+              vault.visibleItem(item.id)?.isPreviewHidden == item.isPreviewHidden else { return }
         if let accessID {
             guard vault.previewAccess?.id == accessID, vault.permitsHiddenVisit(item.id, generation: vault.generation) else { return }
         }
@@ -253,7 +252,7 @@ final class MediaPreviewAsset: ObservableObject {
         }
         guard vault.unlocked, generation == vault.generation, operationID == request,
               !item.isPreviewHidden || revealed || accessID != nil,
-              vault.items.contains(where: { $0.id == item.id && $0.visible && $0.isPreviewHidden == item.isPreviewHidden }) else { throw CancellationError() }
+              vault.visibleItem(item.id)?.isPreviewHidden == item.isPreviewHidden else { throw CancellationError() }
     }
 }
 #endif

@@ -818,6 +818,45 @@ final class MemoryGridTests: XCTestCase {
         XCTAssertFalse(vault.permitsHiddenVisit(id, generation: ticket))
     }
 
+    func testViewerLookupRefreshesForReorderingConcealmentAndRemovedPages() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let vault = VaultModel(engine: VaultEngine(root: root), privacyNotifications: NotificationCenter())
+        let rows = try (0..<180).map { try photo(Double($0), hidden: $0.isMultiple(of: 3)) }
+        let first = rows[0], last = rows[179]
+        vault.items = rows
+        XCTAssertNil(vault.visibleItem(last.id))
+        vault.unlocked = true
+        let session = vault.generation
+        for row in rows {
+            XCTAssertEqual(vault.visibleItem(row.id), row)
+            XCTAssertEqual(vault.permitsOverview(row.id, generation: session), !row.isPreviewHidden)
+        }
+        vault.items.reverse()
+        XCTAssertEqual(vault.visibleItem(first.id), first)
+        XCTAssertEqual(vault.visibleItem(last.id), last)
+        var concealed = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(last)) as? [String: Any])
+        concealed["previewHidden"] = true
+        let copy = try JSONDecoder().decode(VaultItem.self, from: JSONSerialization.data(withJSONObject: concealed))
+        vault.items[0] = copy
+        XCTAssertEqual(vault.visibleItem(last.id), copy)
+        XCTAssertFalse(vault.permitsThumbnail(last.id, generation: session))
+        vault.rememberReveal(generation: session)
+        XCTAssertTrue(vault.permitsThumbnail(last.id, generation: session))
+        XCTAssertFalse(vault.permitsOverview(last.id, generation: session))
+        vault.items.append(last)
+        XCTAssertNil(vault.visibleItem(last.id), "Ambiguous identity must not resolve to the unprotected copy")
+        XCTAssertFalse(vault.permitsThumbnail(last.id, generation: session))
+        vault.items.removeLast()
+        XCTAssertEqual(vault.visibleItem(last.id), copy)
+        vault.items.removeFirst()
+        XCTAssertNil(vault.visibleItem(last.id))
+        XCTAssertFalse(vault.permitsThumbnail(last.id, generation: session))
+        XCTAssertEqual(vault.visibleItem(first.id), first)
+        vault.lock()
+        XCTAssertNil(vault.visibleItem(first.id))
+    }
+
     func testPreviewGrantDoesNotCrossPrivacyChangesOrNewImports() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

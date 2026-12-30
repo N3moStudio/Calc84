@@ -199,6 +199,28 @@ extension Calc84UITests {
             alert.buttons[label].tap()
             XCTAssertTrue(alert.waitForNonExistence(timeout: 6))
             _ = protectionControl(kind, false)
+            if kind == "preview" || kind == "photo" {
+                // Verify the independent badges after removing Hide Preview,
+                // then after taking off Photo Lock but keeping Cloud Lock.
+                finish()
+                let expectsPhotoLock = kind == "preview"
+                waitForStableControl(expectsPhotoLock ? reviewLocked : trash)
+                XCTAssertTrue(observeUI {
+                    let selected = entries.allElementsBoundByIndex
+                    return selected.count == 2 && selected.allSatisfy {
+                        $0.isSelected && ($0.value as? String)?.contains("Cloud Lock") == true &&
+                            $0.label.contains("Protected from deletion") == expectsPhotoLock
+                    }
+                })
+                if expectsPhotoLock {
+                    XCTAssertFalse(trash.exists)
+                    try captureCalculator("walk-both-locks")
+                } else {
+                    XCTAssertFalse(reviewLocked.exists)
+                    try captureCalculator("walk-cloud-only")
+                }
+                edit()
+            }
         }
         finish()
         XCTAssertTrue(entries.element(boundBy: 1).waitForExistence(timeout: 6))
@@ -238,8 +260,10 @@ extension Calc84UITests {
         waitForStableControl(kept)
         XCTAssertTrue(kept.isSelected && kept.label.contains("Protected from deletion"))
         let keptLabel = kept.label
+        XCTAssertFalse((kept.value as? String)?.contains("Cloud Lock") == true)
         waitForInteractive(covered.firstMatch)
         XCTAssertFalse(covered.firstMatch.isSelected)
+        try captureCalculator("walk-photo-only")
         covered.firstMatch.tap()
         let review = app.navigationBars["Review Selection"]
         let inspect = app.descendants(matching: .any).matching(identifier: "library.delete.reviewLocked").firstMatch
@@ -279,6 +303,23 @@ extension Calc84UITests {
         XCTAssertEqual(entries.count, 1)
         XCTAssertEqual(kept.label, keptLabel)
         XCTAssertFalse(covered.firstMatch.exists)
+        waitForStableControl(kept)
+        kept.tap()
+        let lockedViewer = app.buttons["media.viewer.reviewLocked"].firstMatch
+        let closeViewer = app.buttons["media.viewer.close"].firstMatch
+        waitForStableControl(lockedViewer)
+        XCTAssertFalse(app.buttons["media.viewer.delete"].firstMatch.exists)
+        lockedViewer.tap()
+        waitForStableControl(closeLocked)
+        XCTAssertTrue(observeUI { lockedRows.count == 1 && lockedRows.firstMatch.label == name })
+        XCTAssertFalse(move.exists)
+        closeLocked.tap()
+        XCTAssertTrue(lockedList.waitForNonExistence(timeout: 8))
+        waitForStableControl(closeViewer)
+        closeViewer.tap()
+        XCTAssertTrue(closeViewer.waitForNonExistence(timeout: 8))
+        waitForStableControl(kept)
+        XCTAssertEqual(kept.label, keptLabel)
         app.tabBars.firstMatch.buttons["Collections"].tap()
         let deleted = app.buttons.matching(NSPredicate(format: "label == 'Recently Deleted'")).firstMatch
         waitForInteractive(deleted)

@@ -53,7 +53,7 @@ struct MediaViewerMenu: View {
 
     private var current: Bool {
         vault.unlocked && session == vault.generation && asset.item.id == item.id &&
-        vault.items.contains(item) && item.visible && (!item.isPreviewHidden || asset.revealed)
+        vault.visibleItem(item.id) == item && (!item.isPreviewHidden || asset.revealed)
     }
     private var copyAllowed: Bool {
         !item.isPreviewHidden && item.deletedAt == nil &&

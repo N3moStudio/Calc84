@@ -1012,7 +1012,7 @@ final class MemoryCell: UICollectionViewCell {
             if documentSession != nil, let vault, item.deletedAt == nil,
                item.companionID == nil, item.duration == nil,
                type?.conforms(to: .text) == true || type?.conforms(to: .pdf) == true,
-               vault.items.contains(item) {
+               vault.visibleItem(item.id) == item {
                 fileCaption.text = item.name
                 setNeedsLayout()
             }

@@ -48,7 +48,7 @@ struct MediaBrowser: View {
     }
     private var current: VaultItem? {
         guard items.indices.contains(position) else { return nil }
-        return vault.items.first(where: { $0.id == items[position].id && $0.visible })
+        return vault.visibleItem(items[position].id)
     }
     var body: some View {
         ZStack(alignment: .top) {
@@ -60,8 +60,9 @@ struct MediaBrowser: View {
                                  cancel: dismissViewer)
                         .id(current.id)
                 } else {
-                    let pages = liveItems
-                    MediaPager(items: pages, navigation: $navigation, previews: previews, reduceMotion: reduceMotion,
+                    // Keep the original order. Resolve only the pages actually
+                    // requested by UIKit and the visible filmstrip buttons.
+                    MediaPager(items: items, vault: vault, navigation: $navigation, previews: previews, reduceMotion: reduceMotion,
                                dismissal: dismissal,
                                toggleControls: { if !voiceOver { hideControls.toggle() } },
                                showDetails: { sheet = .details(current) },
@@ -74,7 +75,7 @@ struct MediaBrowser: View {
                         .accessibilityAction(named: "Show Photo Info") { sheet = .details(current) }
                         .accessibilityAction(named: "Next Snap") { navigation.request(navigation.requested + 1) }
                         .accessibilityAction(named: "Previous Snap") { navigation.request(navigation.requested - 1) }
-                    viewerControls(for: current, pages: pages)
+                    viewerControls(for: current)
                         .modifier(MediaDragLayer(dismissal: dismissal, layer: .controls))
                         .environment(\.colorScheme, .dark)
                         .environment(\.calc84Theme, .dark)
@@ -141,7 +142,7 @@ struct MediaBrowser: View {
         }
     }
 
-    private func viewerControls(for item: VaultItem, pages: [VaultItem]) -> some View {
+    private func viewerControls(for item: VaultItem) -> some View {
         let compact = verticalSizeClass == .compact
         return VStack(spacing: compact ? 2 : 8) {
             viewerHeader(for: item)
@@ -155,8 +156,8 @@ struct MediaBrowser: View {
                         .frame(maxWidth: 520)
                         .padding(.horizontal, 16)
                 }
-                if pages.count > 1 {
-                    MediaFilmstrip(items: pages, position: position, generation: vault.generation) { index in
+                if items.count > 1 {
+                    MediaFilmstrip(items: items, position: position, generation: vault.generation) { index in
                         navigation.request(index)
                     }
                     .id(vault.previewAccess?.id)
@@ -222,12 +223,14 @@ struct MediaBrowser: View {
                 .modifier(MediaControlGlass(shape: Capsule(), interactive: false))
                 Spacer(minLength: 0)
                 if allowsDeletion && item.deletedAt == nil {
-                    Button { requestDeletion(item) } label: { viewerIcon("trash") }
-                        .accessibilityLabel("Delete")
+                    Button { reviewDeletion(item) } label: {
+                        viewerIcon(item.isDeletionProtected ? "lock.fill" : "trash")
+                    }
+                        .accessibilityLabel(item.isDeletionProtected ? "Review Locked" : "Delete")
                         .accessibilityValue(item.isDeletionProtected ? "Photo Lock is on" : "")
-                        .accessibilityIdentifier("media.viewer.delete")
-                        .disabled(vault.busy || item.isDeletionProtected)
-                        .opacity(vault.busy || item.isDeletionProtected ? 0.5 : 1)
+                        .accessibilityIdentifier(item.isDeletionProtected ? "media.viewer.reviewLocked" : "media.viewer.delete")
+                        .disabled(vault.busy)
+                        .opacity(vault.busy ? 0.5 : 1)
                 } else {
                     Color.clear.frame(width: 44, height: 44).allowsHitTesting(false).accessibilityHidden(true)
                 }
@@ -237,8 +240,8 @@ struct MediaBrowser: View {
         .padding(.horizontal, 16)
     }
 
-    private func requestDeletion(_ item: VaultItem) {
-        guard allowsDeletion, !vault.busy, !item.isDeletionProtected, item.deletedAt == nil else { return }
+    private func reviewDeletion(_ item: VaultItem) {
+        guard allowsDeletion, !vault.busy, item.deletedAt == nil, vault.visibleItem(item.id) == item else { return }
         deletion = LibraryDeletion(items: [item], generation: vault.generation, permanently: false)
     }
 
@@ -246,13 +249,6 @@ struct MediaBrowser: View {
         Image(systemName: symbol)
             .font(.system(size: 20, weight: .medium))
             .frame(width: 44, height: 44).contentShape(Rectangle())
-    }
-
-    private var liveItems: [VaultItem] {
-        // An array passed to the pager is a snapshot. Never preload an item
-        // removed or concealed since the viewer was presented.
-        let values = Dictionary(uniqueKeysWithValues: vault.items.map { ($0.id, $0) })
-        return items.map { values[$0.id] ?? $0 }
     }
 
     private func dismissViewer() {
@@ -286,7 +282,7 @@ struct MediaBrowser: View {
             else { previews.clear(); return }
         }
         if previews.activeID != current.id {
-            previews.focus(index, items: liveItems, vault: vault, approved: visit)
+            previews.focus(index, items: items, vault: vault, approved: visit)
         }
     }
 }
@@ -372,7 +368,13 @@ private struct MediaFilmstrip: View {
             let strip = ScrollView(.horizontal) {
                 LazyHStack(spacing: 0) {
                     ForEach(items.indices, id: \.self) { index in
-                        thumbnail(items[index], at: index).id(index)
+                        ZStack {
+                            if let live = vault.visibleItem(items[index].id) {
+                                thumbnail(live, at: index)
+                            }
+                        }
+                        .frame(width: 44, height: 44)
+                        .id(index)
                     }
                 }
                 .scrollTargetLayout()
@@ -431,7 +433,7 @@ private struct MediaFilmstrip: View {
         cancelScroll()
         guard !voiceOver, let centered, centered != position, items.indices.contains(centered),
               vault.unlocked, generation == vault.generation,
-              vault.items.contains(where: { $0.id == items[centered].id && $0.visible }) else { return }
+              vault.visibleItem(items[centered].id) != nil else { return }
         select(centered)
     }
 
@@ -440,7 +442,7 @@ private struct MediaFilmstrip: View {
         let shape = RoundedRectangle(cornerRadius: selected ? 7 : 4, style: .continuous)
         return Button {
             guard vault.unlocked, generation == vault.generation,
-                  vault.items.contains(where: { $0.id == item.id && $0.visible }) else { return }
+                  vault.visibleItem(item.id) != nil else { return }
             cancelScroll()
             select(index)
         } label: {
@@ -525,6 +527,7 @@ struct MediaDetailsPull {
 /// Native interactive paging keeps the outgoing page visible throughout a swipe.
 private struct MediaPager: UIViewControllerRepresentable {
     let items: [VaultItem]
+    let vault: VaultModel
     @Binding var navigation: MediaPagingState
     @ObservedObject var previews: MediaPreviewStore
     let reduceMotion: Bool
@@ -615,8 +618,8 @@ private struct MediaPager: UIViewControllerRepresentable {
         }
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             let position = parent.navigation.visible
-            guard alive, !transitioning, parent.items.indices.contains(position) else { return false }
-            let item = parent.items[position]
+            guard alive, !transitioning, parent.items.indices.contains(position),
+                  let item = parent.vault.visibleItem(parent.items[position].id) else { return false }
             if gestureRecognizer is UITapGestureRecognizer { return item.supportsConcealment }
             guard parent.previews.zoomedID == nil, parent.previews.activeID == item.id,
                   let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
@@ -647,9 +650,11 @@ private struct MediaPager: UIViewControllerRepresentable {
             }
         }
         func controller(_ index: Int) -> MediaPageHost? {
-            guard parent.items.indices.contains(index) else { return nil }
-            if let controller = controllers[index] { return controller }
-            let item = parent.items[index]
+            guard parent.items.indices.contains(index),
+                  let item = parent.vault.visibleItem(parent.items[index].id) else { return nil }
+            if let controller = controllers[index],
+               controller.rootView.item.id == item.id,
+               controller.rootView.item.isPreviewHidden == item.isPreviewHidden { return controller }
             let root = MediaPage(item: item, asset: parent.previews.asset(for: item), previews: parent.previews)
             let controller = MediaPageHost(index: index, root: root); controllers[index] = controller
             return controller
@@ -854,7 +859,7 @@ private struct MediaDetailsView: View {
 
     private var current: VaultItem? {
         guard vault.unlocked, session == vault.generation, item.id == asset.item.id,
-              let live = vault.items.first(where: { $0.id == item.id && $0.visible }),
+              let live = vault.visibleItem(item.id),
               live.isPreviewHidden == item.isPreviewHidden, live.isPreviewHidden == asset.item.isPreviewHidden
         else { return nil }
         if live.isPreviewHidden { return asset.revealed ? live : nil }

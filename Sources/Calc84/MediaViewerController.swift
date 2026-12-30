@@ -53,7 +53,7 @@ final class MediaViewerController: UIHostingController<AnyView>, UIAdaptivePrese
         accessObserver = vault.$previewAccess.dropFirst().sink { [weak self, weak vault] next in
             guard let self, let vault, let previous = vault.previewAccess,
                   previous.id != next?.id, previous.includes(self.currentID),
-                  vault.items.first(where: { $0.id == self.currentID })?.isPreviewHidden == true else { return }
+                  vault.visibleItem(self.currentID)?.isPreviewHidden == true else { return }
             self.closeForPrivacy()
         }
         unlocked = vault.$unlocked.removeDuplicates().sink { [weak self] value in
@@ -89,7 +89,7 @@ final class MediaViewerController: UIHostingController<AnyView>, UIAdaptivePrese
                           self.previews.activeID == self.currentID,
                           MediaDragAppearance.downward(CGPoint(x: context.velocity.dx, y: context.velocity.dy)),
                           !self.dismissal.startsOnControls(context.location, in: view),
-                          let item = self.vault?.items.first(where: { $0.id == self.currentID }),
+                          let item = self.vault?.visibleItem(self.currentID),
                           UTType(item.contentType)?.conforms(to: .pdf) != true else { return false }
                     return self.zoomSource(for: self.currentID) != nil
                 }

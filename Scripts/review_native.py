@@ -172,6 +172,7 @@ WALKS = {
         'walk-tag-suggestions', 'walk-tag-selection', 'walk-tag-bulk', 'walk-tag-options', 'walk-tag-remove', 'walk-tag-find']),
     'testCloudLockSettings': ('cloud-lock', ['cloud-settings', 'cloud-manager', 'cloud-locked']),
     'testBulkProtectionWalkthrough': ('walk-protection', ['walk-protect', 'walk-protected',
+        'walk-photo-only', 'walk-both-locks', 'walk-cloud-only',
         'walk-delete-mixed', 'walk-delete-locked']),
     'testHiddenOrderWalkthrough': ('walk-hidden', [
         'walk-hidden-menu', 'walk-hidden-order', 'walk-hidden-restored']),
