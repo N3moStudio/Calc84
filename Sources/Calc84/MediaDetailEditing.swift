@@ -86,7 +86,8 @@ struct MediaTagEditor: View {
                         .accessibilityIdentifier("media.tags.save")
                 }
             }
-            .onChange(of: vault.items) { _, _ in
+            .onChange(of: vault.items) { previous, updated in
+                if updated.count > previous.count && updated.starts(with: previous) { return }
                 // A suggestion's only source may have been concealed.
                 saved.removeAll()
                 if !saving { dismiss() }

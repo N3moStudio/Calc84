@@ -81,12 +81,14 @@ For dated copies in other photo apps, select photos and open **Save or Share →
 
 ## Find settings and organize
 
-Open the three-line menu in Library to filter or sort. Choosing Photos and then Videos adds two steps. Tap the active Library tab once for Photos and again for All. Choose **All** in the menu to clear every step at once. Visiting Search or Albums and returning keeps your filter. Locking ends the session.
+Open the three-line menu in Library to filter or sort. Choosing Photos and then Videos adds two steps. Tap the active Library tab once for Photos and again for All. Choose **All** in the menu to clear every step at once. Visiting Search or Collections and returning keeps your filter. Locking ends the session.
 
-- Hold a snap to select. Share, Add to Album or Delete. Tap Cancel or deselect all to exit.
-- Albums keeps its own navigation, including Recently Deleted. Reselect Albums to return to its home.
-- Open **Settings → Appearance** on the calculator or in the library to choose from ten themes. Liquid Glass is standard, with accessibility and older-iOS fallbacks. Legacy appearance values remain decodable.
-- Open **Settings → Largest Items** for file sizes or **Storage Optimizer → Find Exact Copies** for duplicates. Review every removal. Moving an item to Recently Deleted does not free all of its space.
+- Start at the newest end of the Library. Scroll toward older snaps to reveal **Years · Months · All**. Tap the small Library icon to expand the dock again.
+- Hold a snap to select it. Use **Share**, **Albums & Tags**, or **Delete**. Choose more snaps to apply the same edits to all of them.
+- In **Albums & Tags**, tap a saved tag or type one and press Return. Typing `Lake Trip` creates or reuses `lake-trip`. Tap × on a tag to remove it from the selection. Expand **Albums** to change album membership. The checkmark saves the draft. The × in the top corner discards it.
+- **Collections → Albums & Folders** opens the directory. Tap **+** there to create an album or folder. Tap the Utilities heading to see the full list or its arrow to collapse the preview.
+- **Settings → Appearance** offers Dark, Light and System. Dark is the default.
+- **Settings → Camera Saves** shows progress after you unlock. New camera shots start with Cloud Lock and hidden previews. See the [camera guide](Docs/QUICK-CAMERA.md) for interruptions and recovery.
 - Privacy & Access contains Change Calculator Code and Photo Indexing. Indexing runs locally after import. Busy state, Low Power Mode, heat and inactivity defer work.
 - Backups contains Create, Import, Check, Connected Folder, Backup Status and private reminders. Backup Help includes recovery-key guidance.
 - **Settings → About** shows the installed version. **Third-party notices** includes Calc84 credits, license terms and earlier notices for offline reading.

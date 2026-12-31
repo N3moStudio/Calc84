@@ -133,7 +133,7 @@ jobs:
       - name: Verify password backup, Files dismissal and photo album journeys
         if: env.CHECKS == 'imports'
         run: python3 -u Scripts/review_native.py --phase imports
-      - name: Verify one saved file in both Files pickers, duplicate review and resume
+      - name: Verify seeded Photos import, saved file readback, duplicate review and resume
         if: env.CHECKS == 'filecheck'
         run: python3 -u Scripts/review_native.py --phase filecheck
       - name: Verify password export, Files reimport, recovery and background protection

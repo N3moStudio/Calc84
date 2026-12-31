@@ -59,6 +59,7 @@ struct AlbumTagEditor: View {
     @State private var albumEdits: [String: Bool] = [:]
     @State private var removedPartial = Set<String>()
     @State private var removingCovered = false
+    @State private var alternateCoveredDraft = (TagDraft(tags: []), "", [String: Bool]())
     @AppStorage("library.albumSort") private var sort: AlbumSortOrder = .custom
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var naming: Bool
@@ -140,7 +141,7 @@ struct AlbumTagEditor: View {
             }
         }
         .padding(.horizontal, 17)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
+        .background(TagBoxes.panelColor, in: RoundedRectangle(cornerRadius: 24))
     }
 
     private func albumChoice(_ album: String) -> some View {
@@ -181,9 +182,11 @@ struct AlbumTagEditor: View {
                     }
                     .pickerStyle(.segmented)
                     .onChange(of: removingCovered) { _, _ in
-                        tags = TagDraft(tags: [])
-                        newAlbum = ""
-                        albumEdits.removeAll()
+                        // Changing direction never converts additions into
+                        // removals. Returning to a draft restores the input.
+                        let previous = (tags, newAlbum, albumEdits)
+                        (tags, newAlbum, albumEdits) = alternateCoveredDraft
+                        alternateCoveredDraft = previous
                     }
                     Text("Current tags and albums stay private for covered snaps.")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -191,7 +194,7 @@ struct AlbumTagEditor: View {
                 albumRow
                 TagBoxes(draft: $tags, saved: saved, count: ids.count, partial: partial,
                          prefix: "album.tags", title: summary != nil ? "Current Tags" :
-                            (removingCovered ? "Tags to Remove" : "Tags to Add")) { tag in
+                            (removingCovered ? "Tags to Remove" : "Tags to Add"), removing: removingCovered) { tag in
                     removedPartial.insert(tag)
                 }
                 if !removedPartial.isEmpty {
@@ -235,7 +238,10 @@ struct AlbumTagEditor: View {
             }
         }
         .task(id: ids) { await loadChoices() }
-        .onChange(of: vault.items) { _, _ in
+        .onChange(of: vault.items) { previous, updated in
+            // A new camera shot can arrive while this sheet is open. An
+            // append alone cannot invalidate the existing visible choices.
+            if updated.count > previous.count && updated.starts(with: previous) { return }
             if !saving { ready = false; close() }
         }
         .alert("Couldn’t Organize", isPresented: Binding(get: { vault.message != nil }, set: { if !$0 { vault.message = nil } })) {

@@ -47,6 +47,7 @@ struct TagBoxes: View {
     let partial: [String: Int]
     let prefix: String
     var title = "Current Tags"
+    var removing = false
     var onRemovePartial: ((String) -> Void)?
     @Namespace private var movement
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -62,7 +63,13 @@ struct TagBoxes: View {
     private var motion: Animation? {
         reduceMotion ? nil : .timingCurve(0.25, 0.04, 0.20, 1, duration: 0.425)
     }
-    private var panel: Color { Color(uiColor: .secondarySystemGroupedBackground) }
+    static let panelColor = Color(uiColor: UIColor { traits in
+        if traits.userInterfaceStyle == .dark && traits.accessibilityContrast == .normal {
+            return UIColor(red: 28/255, green: 28/255, blue: 30/255, alpha: 1)
+        }
+        return UIColor.secondarySystemGroupedBackground.resolvedColor(with: traits)
+    })
+    private var panel: Color { Self.panelColor }
     private var muted: Color { Color(uiColor: .secondaryLabel) }
     private var selected: Color { scheme == .dark ? Color(white: 0.96) : .black }
     private var unselected: Color { scheme == .dark ? Color(white: 0.19) : Color(white: 0.92) }
@@ -98,7 +105,7 @@ struct TagBoxes: View {
                 Divider()
                 HStack(spacing: 11) {
                     Image(systemName: "tag").foregroundStyle(muted).accessibilityHidden(true)
-                    TextField("Add a tag", text: Binding(get: { draft.input }, set: { value in
+                    TextField(removing ? "Tag to remove" : "Add a tag", text: Binding(get: { draft.input }, set: { value in
                         draft.input = TagDraft.typing(value)
                         note = nil
                     }))
@@ -158,7 +165,7 @@ struct TagBoxes: View {
                             if let number = partial[name], let onRemovePartial {
                                 pill(name, chosen: false).contextMenu {
                                     Button("Add to All") { toggle(name, chosen: false) }
-                                    Button("Remove from \(number) Selected") { onRemovePartial(name) }
+                                    Button(number == 1 ? "Remove from 1 Snap" : "Remove from \(number) Snaps") { onRemovePartial(name) }
                                 }
                             } else {
                                 pill(name, chosen: false)
@@ -172,10 +179,16 @@ struct TagBoxes: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 12)
             .background(panel, in: RoundedRectangle(cornerRadius: 25, style: .continuous))
-            Text(count == 1 ? "Tap a tag to add it. Tap × to take it off this snap."
-                            : "Tap a tag to add it to all selected snaps. Tap × to remove it.")
+            Text(helper)
                 .font(.footnote).foregroundStyle(muted).padding(.horizontal, 6)
         }
+    }
+
+    private var helper: String {
+        if removing { return "Choose the tags to remove, then tap the checkmark." }
+        if count == 1 { return "Tap a tag to add it. Tap × to take it off this snap." }
+        if !partial.isEmpty { return "A fraction shows how many snaps already have a tag. Tap to add it to all, or hold to remove it." }
+        return "Tap a tag to add it to all selected snaps. Tap × to remove it."
     }
 
     private func pill(_ name: String, chosen: Bool) -> some View {

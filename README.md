@@ -18,8 +18,10 @@ Keep the same app identity and data container when updating. Do not uninstall Ca
 | Take a photo or video | After setup, tap **Camera** at the top right. Choose Photo or Video and press the shutter. Stop saves a video and keeps Camera open. Done returns to the calculator. [How private capture works](Docs/QUICK-CAMERA.md) |
 | Correct a calculation | Select digits in the display and enter their replacement. Open History to reuse a result. |
 | Change the look | Tap the gear beside History and choose **Appearance**. Pick Dark, Light or System. Dark is the default. |
-| Browse photos and videos | Open the three-line menu to filter or sort. Tap the active Library tab to step back one filter. Switching to Search or Albums and back keeps your place. Choose All to reset. |
-| Organize your library | Select items to add albums and tags. Open Albums → Utilities for automatic groups. Drag the handle on the right edge of the Library to browse by month and year. |
+| Browse photos and videos | Scroll toward older snaps to reveal **Years · Months · All**. Choose a year, a month, and then a photo to jump to its day. Drag the right edge to see the month and year. Tap the compact Library icon to expand the dock. |
+| Change the filter | Use the three-line menu to filter or sort. Tap the active Library tab to go back one filter. Choosing **All** in the filter menu clears the history. Visiting Collections or Search keeps your place. |
+| Apply albums and tags | Select snaps, tap **Albums & Tags**, then tap saved tags or type a new tag and press Return. Expand **Albums** to pick destinations. Tap the checkmark to save everything together. |
+| Find a collection | Tap **Collections → Utilities** to open or reorder the list. **Captured by Me** shows photos and videos taken with the Calc84 camera starting with build 42. Open **Albums & Folders** to create or arrange albums and folders. |
 | Manage hidden previews | Open **Settings → Hide Preview**. Use **Show Temporarily** to uncover previews or just skip prompts until a timer ends or you leave the app. Choose **End Now** to cover them sooner. |
 | View or edit a snap | Swipe down to return, or swipe up for Details. The title uses capture time and an approximate nearby town when available. Details keeps the original import date separate. |
 | Review locks | A padlock means Photo Lock. A crossed-out cloud means Cloud Lock. An outline shield means one provider is excluded. Select a mix to see exactly what can be deleted and review the locked items. |
@@ -29,7 +31,6 @@ Keep the same app identity and data container when updating. Do not uninstall Ca
 | Review protection | **Backups → Backup Status** shows checked, pending, failed and unprotected items. Enable the optional cloud check before deleting imported Photos originals here. |
 | Restore selected items | Under **Cloud Copies**, choose the provider, then **Restore Items or Test Recovery**. Choose a snapshot and verify its key. |
 | Move to another iPhone | **Backups → Transfer to iPhone** prepares a full encrypted archive for the share sheet. Use AirDrop and transfer the key separately. |
-| Review storage | Open **Largest Items** or **Storage Optimizer**. Estimate remaining space and review exact copies before choosing what to remove. |
 | Review privacy and notices | Open **Settings → About** in the unlocked library. |
 
 See [setup and recovery](SETUP.md), [the source map](Docs/PROJECT-MAP.md), [design notes](DESIGN.md) and [the feature map](Docs/SETTINGS-FEATURE-MAP.md).

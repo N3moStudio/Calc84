@@ -138,21 +138,18 @@ final class Calc84UITests: XCTestCase {
 
     func selectSeededPhoto() throws {
         let picker = XCUIApplication(bundleIdentifier: "com.apple.mobileslideshow.photospicker")
-        // Photos can expose its tile as a cell or an image. Still require the
-        // system grid identifier, the actual seeded pixels and enabled Add.
+        // Photos may not publish PXGGridLayout-Info on a cold simulator.
+        // Always require the seeded pixels and a live Photos confirmation.
         let grid = picker.descendants(matching: .any).matching(identifier: "PXGGridLayout-Info")
         let photo = grid.firstMatch
         let confirmations = picker.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ OR label == %@", "Add", "Done"))
         var add: XCUIElement { confirmations.firstMatch }
-        guard photo.waitForExistence(timeout: 15) else {
+        guard add.waitForExistence(timeout: 30) else {
             if app.buttons["Equals"].firstMatch.isHittable { print("QA_PICKER_LOCKED") }
-            else if add.exists { print("QA_PICKER_NO_TILE") }
             else { print("QA_PICKER_NOT_PRESENTED") }
-            XCTFail("The system picker did not present its seeded grid")
-            return
+            throw NSError(domain: "Missing Photos confirmation", code: 1)
         }
-        XCTAssertTrue(add.waitForExistence(timeout: 10), "Missing Photos confirmation")
-        XCTAssertFalse(add.isEnabled, "Picker must begin with zero selected items")
+        guard !add.isEnabled else { throw NSError(domain: "Photos already has a selection", code: 1) }
         let iconURL = try XCTUnwrap(Bundle(for: Calc84UITests.self).url(forResource: "AppIcon", withExtension: "png"))
         let iconImage = try XCTUnwrap(UIImage(contentsOfFile: iconURL.path)?.cgImage)
         let icon = try XCTUnwrap(PickerScreenshot(iconImage, width: 72))
@@ -165,16 +162,26 @@ final class Calc84UITests: XCTestCase {
         // window or the confirmation button finishes its presentation.
         // Match pixels and the whole coordinate transform across three samples.
         var before = try screenshot()
-        func bounds() -> [CGRect] { [app.frame, window.frame, photo.frame, add.frame] }
+        func bounds(_ tile: CGRect?) -> [CGRect] {
+            let outer = app.frame
+            var cell = photo.exists ? photo.frame : .zero
+            if cell.isEmpty, let tile {
+                let sx = outer.width / CGFloat(before.width)
+                let sy = outer.height / CGFloat(before.height)
+                cell = CGRect(x: outer.minX + tile.minX * sx, y: outer.minY + tile.minY * sy,
+                              width: tile.width * sx, height: tile.height * sy)
+            }
+            return [outer, window.frame, cell, add.exists ? add.frame : .zero]
+        }
         var previous = before.thumbnail(matching: icon)
-        var frames = bounds()
+        var frames = bounds(previous)
         var settled = 0
-        let loadDeadline = ProcessInfo.processInfo.systemUptime + 6
+        let loadDeadline = ProcessInfo.processInfo.systemUptime + 45
         repeat {
             Thread.sleep(forTimeInterval: 0.2)
             before = try screenshot()
             let current = before.thumbnail(matching: icon)
-            let next = bounds()
+            let next = bounds(current)
             if current != nil, current == previous, next == frames, next.allSatisfy({ !$0.isEmpty }) {
                 settled += 1
             } else {
@@ -184,8 +191,11 @@ final class Calc84UITests: XCTestCase {
             frames = next
         } while settled < 2 && ProcessInfo.processInfo.systemUptime < loadDeadline
         let tile = try XCTUnwrap(previous, "Missing seeded thumbnail")
-        XCTAssertEqual(settled, 2, "Photos presentation is still moving")
-        XCTAssertFalse(add.isEnabled)
+        guard settled == 2, add.exists, !add.isEnabled, app.state == .runningForeground,
+              !picker.alerts.firstMatch.exists, !app.alerts.firstMatch.exists else {
+            throw NSError(domain: "Unstable Photos picker", code: 1)
+        }
+        if !photo.exists { print("QA_PICKER_MATCHED_SEED_PIXELS") }
         let appFrame = frames[0], windowFrame = frames[1], photoFrame = frames[2]
         func tapImagePoint(_ point: CGPoint) {
             let x = appFrame.minX + point.x * appFrame.width / CGFloat(before.width)
@@ -217,7 +227,7 @@ final class Calc84UITests: XCTestCase {
         func stillEmpty() throws -> Bool {
             guard app.state == .runningForeground, !app.buttons["Equals"].firstMatch.isHittable,
                   !app.alerts.firstMatch.exists, !picker.alerts.firstMatch.exists,
-                  photo.exists, add.exists, bounds() == frames, try unchangedTile() else { return false }
+                  photo.exists, add.exists, bounds(tile) == frames, try unchangedTile() else { return false }
             let current = confirmations.firstMatch
             return !photo.isSelected && !selected.exists && current.exists &&
                 current.label == emptyLabel && !current.isEnabled
@@ -237,7 +247,7 @@ final class Calc84UITests: XCTestCase {
         }
         guard outcome == .completed, add.exists, add.isEnabled else {
             if app.buttons["Equals"].firstMatch.isHittable { print("QA_PICKER_LOCKED") }
-            else if !photo.exists { print("QA_PICKER_GRID_GONE") }
+            else if !photo.exists { print("QA_PICKER_GRID_UNAVAILABLE") }
             else if !add.exists { print("QA_PICKER_CONFIRMATION_GONE") }
             else if photo.isSelected || selected.exists { print("QA_PICKER_CONFIRMATION_DISABLED") }
             else if try !unchangedTile() { print("QA_PICKER_TILE_CHANGED") }
