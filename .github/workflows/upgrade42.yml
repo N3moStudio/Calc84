@@ -1,4 +1,4 @@
-name: Calc84 in-place upgrade
+name: Calc84 build 43 in-place unlock
 on:
   push:
     branches: [codex/calc84-finish-41]

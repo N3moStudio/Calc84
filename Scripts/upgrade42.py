@@ -16,7 +16,7 @@ BUNDLE = 'studio.n3mo.calc84'
 PHONE = 'com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max'
 RUNTIME = 'com.apple.CoreSimulator.SimRuntime.iOS-26-2'
 STAGES = ('intermediate', 'candidate')
-VERSIONS = ('41', '42')
+VERSIONS = ('41', '43')
 
 
 def require(value):

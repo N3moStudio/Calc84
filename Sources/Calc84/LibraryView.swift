@@ -163,6 +163,20 @@ private struct LibraryExportSelection: Identifiable {
     let items: [VaultItem]
 }
 
+/// Store only a builder, never the nested view value. Each layer returns
+/// before SwiftUI evaluates the next body. Eagerly calling the pane's
+/// getters in sequence overflowed the iPhone stack when unlocking.
+/// Keep this boundary outside individual cells so grid identity is unchanged.
+private struct LibraryPaneLayer<Content: View>: View {
+    private let build: @MainActor () -> Content
+
+    init(@ViewBuilder _ build: @escaping @MainActor () -> Content) {
+        self.build = build
+    }
+
+    var body: some View { build() }
+}
+
 private struct LibraryPane: View {
     let session: UUID
     let pageTab: LibraryTab
@@ -303,7 +317,7 @@ private struct LibraryPane: View {
     }
 
     private var paneRoot: some View {
-        screen(albumDetail: false)
+        LibraryPaneLayer { screen(albumDetail: false) }
             .allowsHitTesting(!browsingPeriods)
             .accessibilityHidden(browsingPeriods)
             .overlay {
@@ -323,7 +337,7 @@ private struct LibraryPane: View {
     }
 
     private var paneNavigation: some View {
-        NavigationStack(path: directoryPath) { paneRoot }
+        NavigationStack(path: directoryPath) { LibraryPaneLayer { paneRoot } }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if selecting { actionBar.modifier(AdaptiveLibraryBar()) }
             }
@@ -331,7 +345,7 @@ private struct LibraryPane: View {
     }
 
     private var settingsSheets: some View {
-        paneNavigation
+        LibraryPaneLayer { paneNavigation }
             .sheet(isPresented: $settings) {
                 NavigationStack {
                     VaultSettingsView(onViewLibrary: viewLibraryAfterImport($settings)).environmentObject(vault)
@@ -352,7 +366,7 @@ private struct LibraryPane: View {
     }
 
     private var backupSheets: some View {
-        settingsSheets
+        LibraryPaneLayer { settingsSheets }
             .sheet(isPresented: $adding, onDismiss: routeAdd) { addSheet }
             .onChange(of: adding) { _, presented in
                 if presented { photoRequest = nil }
@@ -373,7 +387,7 @@ private struct LibraryPane: View {
     }
 
     private var albumSheets: some View {
-        backupSheets
+        LibraryPaneLayer { backupSheets }
             .sheet(isPresented: $albumSheet) { albumEditor }
             .sheet(isPresented: presentingPreviewOptions) {
                 if let ticket = temporaryPreviewSession, vault.generation == ticket, vault.unlocked {
@@ -396,7 +410,7 @@ private struct LibraryPane: View {
     }
 
     private var importPickers: some View {
-        albumSheets
+        LibraryPaneLayer { albumSheets }
             .sheet(isPresented: $files) {
                 NavigationStack { SharedFilesImportView(onViewLibrary: viewLibraryAfterImport($files)) }
             }
@@ -410,7 +424,7 @@ private struct LibraryPane: View {
     }
 
     private var selectionChanges: some View {
-        importPickers
+        LibraryPaneLayer { importPickers }
             .onChange(of: content.revision) { _, _ in
                 selection = content.visibleSelection(selection)
                 if pageTab == .library && visible.isEmpty { timeline = LibraryTimeline() }
@@ -435,7 +449,7 @@ private struct LibraryPane: View {
     }
 
     private var contentUpdates: some View {
-        selectionChanges
+        LibraryPaneLayer { selectionChanges }
             .onReceive(vault.$items) { items in
                 // Concealment changes must reach inactive tabs before they reappear.
                 if isActive { vault.textSearch.prune(items: items) }
@@ -464,7 +478,7 @@ private struct LibraryPane: View {
     }
 
     var body: some View {
-        contentUpdates
+        LibraryPaneLayer { contentUpdates }
             .libraryDeletionAlert($deletion) { selection = []; selecting = false }
             .onReceive(vault.privacyInterruption) { _ in cancelAdd() }
             .onChange(of: vault.unlocked) { _, unlocked in
@@ -504,7 +518,7 @@ private struct LibraryPane: View {
                 .toolbar(.visible, for: .navigationBar)
                 .toolbar(.visible, for: .tabBar)
         } else {
-            screen(albumDetail: true)
+            LibraryPaneLayer { screen(albumDetail: true) }
                 .navigationTitle(selecting ? "\(selection.count.formatted()) Selected" : albumTitle(route))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar(.visible, for: .navigationBar)
@@ -535,88 +549,101 @@ private struct LibraryPane: View {
     }
     private func screen(albumDetail: Bool) -> some View {
         VStack(spacing: 0) {
-            if !albumDetail { header }
-            if pageTab == .library && !selecting && !vault.busy {
-                if vault.photoProgress != nil || vault.photoImportIssue != nil {
-                    PhotoImportBanner(resume: resumePhotos)
-                        .id(vault.photoProgress?.id)
-                } else if !vault.hasFailedFileImports {
-                    BackupReminderView { backupCenter = true }
-                }
-                if vault.hasFailedFileImports {
-                    let count = vault.failedImportCount
-                    Button {
-                        guard isActive, vault.unlocked, vault.generation == session,
-                              vault.hasFailedFileImports else { return }
-                        vault.retryImports()
-                    } label: {
-                        Text(count == 1 ? "Retry 1 File" : "Retry \(count) Files")
-                            .frame(minHeight: 44).contentShape(Rectangle())
-                    }
-                }
-            }
-            if shared.entry != nil || shared.working || shared.error != nil { receivedBackup }
-            if sharedFiles.hasPending { receivedFiles }
-            if !selecting {
-                if searching { searchField }
-                if albumDetail { filters }
-            }
-            if albumDetail, !selecting, let smart = LibrarySmartAlbum(route: filter), !visible.isEmpty {
-                Text(smart.detail).font(.footnote).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 15).padding(.vertical, 6)
-            }
-            if vault.busy {
-                if let request = vault.pendingBackup, vault.unlocked, request.generation == session {
-                    resumeBackup(requestID: request.id)
-                } else if vault.importing || cloud.running {
-                    VStack(spacing: 0) {
-                        HStack(spacing: 8) {
-                            Text(vault.importing ? "Importing" : (cloud.activeProvider?.title ?? "Cloud"))
-                                .fontWeight(.semibold)
-                            if vault.importing { Text(vault.importCount).monospacedDigit() }
-                            Spacer(minLength: 0)
-                            if vault.importing { Button("Cancel") { vault.cancelImport() }.frame(minHeight: 44) }
-                            else { Button("Pause") { cloud.pause() }.frame(minHeight: 44) }
-                        }.font(.subheadline)
-                        ProgressView(value: vault.importing ? vault.progress : cloud.progress)
-                            .progressViewStyle(.linear)
-                            .accessibilityLabel(vault.importing ? "Importing" : cloud.phase)
-                    }.padding(.horizontal, 15).padding(.bottom, 6)
-                } else {
-                    OperationProgressView(title: "Working", detail: vault.status, progress: nil)
-                        .padding(12).background(Calc84Palette.color(.surface, theme: theme))
-                }
-            }
-            if showingAlbums && !albumDetail {
-                albums(nil)
-            } else {
-                MemoryGrid(sections: sections, engine: vault.engine, columns: textSize.isAccessibilitySize ? 2 : (pageTab == .library || hiddenGrid ? 5 : 3),
-                    style: .photoLibrary, grouping: "Snaps", selection: selection, selecting: selecting,
-                    busy: vault.busy, setSelection: { selection = $0; selecting = !$0.isEmpty },
-                    identity: filter + "|" + search + "|" + gridOrder, open: open, action: itemAction,
-                    viewerVault: vault, documentSession: pageTab == .library ? session : nil,
-                    contentRevision: content.revision, beginSelection: { item in selection = [item.id]; selecting = true }, theme: theme,
-                    indicators: cloud.indicators(for: vault.cloudPreferences),
-                    albumCover: albumDetail ? albumCover : nil, leadingSectionChanged: observeLeadingSection,
-                    newestAtBottom: newestAtBottom, floatingDock: floatsOverGrid,
-                    focus: pageTab == .library ? timeline.focus : nil, compactDock: compactDock,
-                    requestDock: pageTab == .library && !browsingPeriods && !selecting && isActive ? changeDock : nil)
-                    .opacity(visible.isEmpty ? 0 : 1)
-                    .overlay {
-                        // Keep the presentation owner alive if unfavoriting the
-                        // current photo empties this query while its viewer is open.
-                        if visible.isEmpty && (content.isSearching || content.displayedFilter != filter) {
-                            ProgressView("Searching…")
-                        } else if visible.isEmpty {
-                            emptyLibrary
-                        }
-                    }
-                    .ignoresSafeArea(.container, edges: floatsOverGrid ? .bottom : [])
-                    .padding(.bottom, pageTab == .library && !selecting && !floatsOverGrid ? 16 : 0)
-            }
+            if !albumDetail { LibraryPaneLayer { header } }
+            LibraryPaneLayer { notices(albumDetail: albumDetail) }
+            LibraryPaneLayer { operationStatus }
+            LibraryPaneLayer { libraryContent(albumDetail: albumDetail) }
         }
         .background(Calc84Palette.color(.canvas, theme: theme))
     }
+
+    @ViewBuilder private func notices(albumDetail: Bool) -> some View {
+        if pageTab == .library && !selecting && !vault.busy {
+            if vault.photoProgress != nil || vault.photoImportIssue != nil {
+                PhotoImportBanner(resume: resumePhotos)
+                    .id(vault.photoProgress?.id)
+            } else if !vault.hasFailedFileImports {
+                BackupReminderView { backupCenter = true }
+            }
+            if vault.hasFailedFileImports {
+                let count = vault.failedImportCount
+                Button {
+                    guard isActive, vault.unlocked, vault.generation == session,
+                          vault.hasFailedFileImports else { return }
+                    vault.retryImports()
+                } label: {
+                    Text(count == 1 ? "Retry 1 File" : "Retry \(count) Files")
+                        .frame(minHeight: 44).contentShape(Rectangle())
+                }
+            }
+        }
+        if shared.entry != nil || shared.working || shared.error != nil { receivedBackup }
+        if sharedFiles.hasPending { receivedFiles }
+        if !selecting {
+            if searching { searchField }
+            if albumDetail { filters }
+        }
+        if albumDetail, !selecting, let smart = LibrarySmartAlbum(route: filter), !visible.isEmpty {
+            Text(smart.detail).font(.footnote).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 15).padding(.vertical, 6)
+        }
+    }
+
+    @ViewBuilder private var operationStatus: some View {
+        if vault.busy {
+            if let request = vault.pendingBackup, vault.unlocked, request.generation == session {
+                resumeBackup(requestID: request.id)
+            } else if vault.importing || cloud.running {
+                VStack(spacing: 0) {
+                    HStack(spacing: 8) {
+                        Text(vault.importing ? "Importing" : (cloud.activeProvider?.title ?? "Cloud"))
+                            .fontWeight(.semibold)
+                        if vault.importing { Text(vault.importCount).monospacedDigit() }
+                        Spacer(minLength: 0)
+                        if vault.importing { Button("Cancel") { vault.cancelImport() }.frame(minHeight: 44) }
+                        else { Button("Pause") { cloud.pause() }.frame(minHeight: 44) }
+                    }.font(.subheadline)
+                    ProgressView(value: vault.importing ? vault.progress : cloud.progress)
+                        .progressViewStyle(.linear)
+                        .accessibilityLabel(vault.importing ? "Importing" : cloud.phase)
+                }.padding(.horizontal, 15).padding(.bottom, 6)
+            } else {
+                OperationProgressView(title: "Working", detail: vault.status, progress: nil)
+                    .padding(12).background(Calc84Palette.color(.surface, theme: theme))
+            }
+        }
+    }
+
+    @ViewBuilder private func libraryContent(albumDetail: Bool) -> some View {
+        if showingAlbums && !albumDetail {
+            albums(nil)
+        } else {
+            MemoryGrid(sections: sections, engine: vault.engine, columns: textSize.isAccessibilitySize ? 2 : (pageTab == .library || hiddenGrid ? 5 : 3),
+                style: .photoLibrary, grouping: "Snaps", selection: selection, selecting: selecting,
+                busy: vault.busy, setSelection: { selection = $0; selecting = !$0.isEmpty },
+                identity: filter + "|" + search + "|" + gridOrder, open: open, action: itemAction,
+                viewerVault: vault, documentSession: pageTab == .library ? session : nil,
+                contentRevision: content.revision, beginSelection: { item in selection = [item.id]; selecting = true }, theme: theme,
+                indicators: cloud.indicators(for: vault.cloudPreferences),
+                albumCover: albumDetail ? albumCover : nil, leadingSectionChanged: observeLeadingSection,
+                newestAtBottom: newestAtBottom, floatingDock: floatsOverGrid,
+                focus: pageTab == .library ? timeline.focus : nil, compactDock: compactDock,
+                requestDock: pageTab == .library && !browsingPeriods && !selecting && isActive ? changeDock : nil)
+                .opacity(visible.isEmpty ? 0 : 1)
+                .overlay {
+                    // Keep the presentation owner alive if unfavoriting the
+                    // current photo empties this query while its viewer is open.
+                    if visible.isEmpty && (content.isSearching || content.displayedFilter != filter) {
+                        ProgressView("Searching…")
+                    } else if visible.isEmpty {
+                        LibraryPaneLayer { emptyLibrary }
+                    }
+                }
+                .ignoresSafeArea(.container, edges: floatsOverGrid ? .bottom : [])
+                .padding(.bottom, pageTab == .library && !selecting && !floatsOverGrid ? 16 : 0)
+        }
+    }
+
     private var albumCover: GridAlbumCover? {
         guard filter.hasPrefix("album:"), !visible.isEmpty else { return nil }
         let name = albumTitle(filter)
