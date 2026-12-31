@@ -53,7 +53,7 @@ struct AlbumLibraryView: View {
               let id = UUID(uuidString: String(route.dropFirst("folder:".count))) else { return nil }
         return directory.folders.first { $0.id == id }
     }
-    private var disclosureAnimation: Animation? { reduceMotion ? nil : .smooth(duration: 0.28) }
+    private var disclosureAnimation: Animation? { reduceMotion ? nil : .smooth(duration: 0.36) }
     private var displaySort: AlbumSortOrder {
         sort == .custom && !vault.albumPreferences.values.contains(where: { $0.rank != nil }) ? .name : sort
     }
@@ -141,7 +141,7 @@ struct AlbumLibraryView: View {
                         heading("Pinned", expanded: $pinnedExpanded, id: "album.pinned")
                         if pinnedExpanded {
                             previewStrip(pinned, children: nil)
-                                .transition(.opacity)
+                                .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
                         }
                     }
                 }
@@ -547,7 +547,7 @@ private struct NewAlbumView: View {
             } footer: {
                 if duplicate { Text("This album already exists. Choose another name.") }
                 else if name.count > 100 { Text("Use up to 100 characters.") }
-                else { Text("Touch and hold a snap in Library, tap Add to Album, then select this album.") }
+                else { Text("Touch and hold a snap in Library, tap Albums & Tags, then select this album.") }
             }
         }
         .navigationTitle("New Album").navigationBarTitleDisplayMode(.inline)

@@ -35,9 +35,10 @@ struct LibraryView: View {
                     if navigation.selected == .library, !selectingTabs.contains(.library), vault.unlocked {
                         if timeline.compact {
                             LibraryTimelineDock(state: $timeline) { navigation.select(.search) }
-                                .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.88, anchor: .bottom)))
+                                .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
                         } else if docked {
                             dockAdd(session: vault.generation)
+                                .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.92)))
                         }
                     }
                 }
@@ -225,7 +226,7 @@ private struct LibraryPane: View {
     private func changeDock(_ compact: Bool) {
         guard isActive, pageTab == .library, !selecting, !browsingPeriods, timeline.compact != compact,
               vault.unlocked, session == vault.generation else { return }
-        withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { timeline.compact = compact }
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.34)) { timeline.compact = compact }
     }
     private enum AddDestination { case photos, files, backup }
     @State private var pendingAdd: AddDestination?
@@ -727,7 +728,7 @@ private struct LibraryPane: View {
                 : filter == "Photos" ? "Tap + to import photos, or clear this filter to see everything."
                 : filter == "Videos" ? "Tap + to import videos, or clear this filter to see everything."
                 : filteringUnfiledSnaps ? "Snaps appear here until you add them to an album."
-                : filter.hasPrefix("album:") ? "Select snaps in Library and choose Add to Album."
+                : filter.hasPrefix("album:") ? "Select snaps in Library and choose Albums & Tags."
                 : LibrarySmartAlbum(route: filter)?.detail ?? "Add photos, videos, files or a backup.")
         } actions: {
             if !search.isEmpty {
@@ -1166,9 +1167,9 @@ private struct LibraryPane: View {
                 .accessibilityLabel("Share")
                 .accessibilityIdentifier("library.selection.share")
                 Button { albumSheet = true } label: {
-                    selectionActionLabel("Add to Album", symbol: "rectangle.stack.badge.plus")
+                    selectionActionLabel("Albums & Tags", symbol: "rectangle.stack.badge.plus")
                 }
-                .accessibilityLabel("Add to Album")
+                .accessibilityLabel("Albums & Tags")
                 .accessibilityHint("Add or remove albums and tags for the selected snaps.")
                 .accessibilityIdentifier("library.selection.album")
             }

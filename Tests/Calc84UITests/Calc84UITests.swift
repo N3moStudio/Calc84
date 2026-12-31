@@ -318,24 +318,21 @@ final class Calc84UITests: XCTestCase {
         XCTAssertTrue(library.isSelected, file: file, line: line)
     }
 
-    private func checkAlbumEditorSegments() {
-        tap("Add to Album")
+    private func checkAlbumTagBoxes() {
+        tap("Albums & Tags")
         let editor = app.navigationBars["Albums & Tags"]
-        XCTAssertTrue(editor.waitForExistence(timeout: 5))
-        let mode = app.segmentedControls.firstMatch
-        XCTAssertTrue(mode.waitForExistence(timeout: 5))
-        let add = mode.buttons["Add"]
-        let remove = mode.buttons["Remove"]
-        XCTAssertTrue(add.isSelected)
+        XCTAssertTrue(editor.waitForExistence(timeout: 8))
+        let field = app.textFields["album.tags.field"]
+        waitForStableControl(field)
+        XCTAssertTrue(app.staticTexts["Current Tags"].exists)
+        XCTAssertTrue(app.staticTexts["Saved Tags"].exists)
+        XCTAssertFalse(app.textFields["album.name"].exists)
+        XCTAssertFalse(app.buttons["album.save"].isEnabled)
+        app.buttons["album.choices"].tap()
+        waitForStableControl(app.textFields["album.name"])
         XCTAssertEqual(app.textFields["album.name"].label, "New album name")
-        XCTAssertFalse(editor.buttons["Add"].isEnabled)
-        remove.tap()
-        XCTAssertTrue(remove.isSelected)
-        XCTAssertEqual(app.textFields["album.name"].label, "Album name")
-        XCTAssertFalse(editor.buttons["Remove"].isEnabled)
-        add.tap()
-        XCTAssertTrue(add.isSelected)
-        XCTAssertEqual(app.textFields["album.name"].label, "New album name")
+        app.buttons["album.choices"].tap()
+        XCTAssertTrue(app.textFields["album.name"].waitForNonExistence(timeout: 5))
         capture("albums-and-tags-segmented")
         editor.buttons["Cancel"].tap()
         assertLibraryTabSelected("Library")
@@ -1494,7 +1491,7 @@ final class Calc84UITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["1 Snap Selected"].waitForExistence(timeout: 5))
         XCTAssertFalse(libraryTab.exists && libraryTab.isHittable)
         checkPhotoSafeguards()
-        checkAlbumEditorSegments()
+        checkAlbumTagBoxes()
         importedPhoto.press(forDuration: 0.85)
         tap("Share")
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "1 selected")).firstMatch.waitForExistence(timeout: 10), app.debugDescription)

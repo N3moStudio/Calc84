@@ -666,13 +666,31 @@ public final class VaultRepository {
     }
     @discardableResult
     public func organize(ids: Set<UUID>, albums: [String], tags: [String], mode: OrganizationMode) throws -> Bool {
+        try organize(ids: ids, changes: OrganizationChanges(albums: albums, tags: tags, mode: mode),
+                     requireUncovered: false)
+    }
+
+    /// Check every item before publishing a single manifest. A full snap
+    /// can exchange tags or albums without a temporary limit violation.
+    @discardableResult
+    public func organize(ids: Set<UUID>, changes: OrganizationChanges, requireUncovered: Bool) throws -> Bool {
         guard let key, let header, var next = manifest else { throw VaultError.locked }
-        let order = mode == .add && !albums.isEmpty ? next.nextAlbumOrder : 0
+        let order = changes.addAlbums.isEmpty ? 0 : next.nextAlbumOrder
+        let removeAlbums = Set(LibraryOrganization.names(changes.removeAlbums))
+        let removeTags = Set(LibraryOrganization.names(changes.removeTags, limit: 64))
+        let albums = LibraryOrganization.names(changes.addAlbums)
+        let tags = LibraryOrganization.names(changes.addTags, limit: 64)
+        guard removeAlbums.isDisjoint(with: albums), removeTags.isDisjoint(with: tags) else { throw VaultError.changed }
         var changed = false
         var changedAlbums = Set<String>()
         for i in try selectedIndices(ids) {
-            let names = LibraryOrganization.applying(albums, to: next.items[i].albumNames, mode: mode, limit: 100)
-            let labels = LibraryOrganization.applying(tags, to: next.items[i].tags ?? [], mode: mode, limit: 64)
+            try Task.checkCancellation()
+            let item = next.items[i]
+            guard !requireUncovered || TagDraft.editable(item) else { throw VaultError.changed }
+            let keptAlbums = item.albumNames.filter { !removeAlbums.contains($0) }
+            let keptTags = (item.tags ?? []).filter { !removeTags.contains($0) }
+            let names = albums.isEmpty ? keptAlbums : LibraryOrganization.names(keptAlbums + albums)
+            let labels = tags.isEmpty ? keptTags : LibraryOrganization.names(keptTags + tags, limit: 64)
             guard names.count <= 24, labels.count <= 32 else { throw VaultError.limit }
             guard names != next.items[i].albumNames || labels != (next.items[i].tags ?? []) else { continue }
             changed = true
@@ -683,6 +701,7 @@ public final class VaultRepository {
         guard changed else { return false }
         next.touchAlbums(changedAlbums)
         cleanAlbumCovers(&next)
+        try Task.checkCancellation()
         try persist(next, key: key, header: header); manifest = next
         return true
     }

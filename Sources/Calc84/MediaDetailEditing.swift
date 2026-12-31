@@ -45,151 +45,35 @@ struct MediaFileFacts: Equatable, Sendable {
 
 /// Only the new-entry field accepts comma-separated input. A saved label
 /// such as "Paris, France" is always edited or removed as one tag.
-struct MediaTagDraft {
-    struct Tag: Identifiable {
-        let id = UUID()
-        var text: String
-    }
-
-    let original: [String]
-    var tags: [Tag]
-    var input = ""
-
-    init(tags: [String]) {
-        original = tags
-        self.tags = tags.map { Tag(text: $0) }
-    }
-
-    static func editable(_ item: VaultItem) -> Bool {
-        item.visible && item.deletedAt == nil && !item.isPreviewHidden
-    }
-
-    private var typed: [String] { input.components(separatedBy: ",") }
-    var query: String { typed.last?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
-    private var values: [String] { tags.map(\.text) + typed }
-    var proposed: [String] { LibraryOrganization.names(values, limit: 64) }
-
-    var issue: String? {
-        if tags.contains(where: { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
-            return "Enter a tag or tap the minus button to remove it."
-        }
-        if values.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines).count > 64 }) {
-            return "Use up to 64 characters per tag."
-        }
-        if proposed.count > 32 { return "Use up to 32 tags per item." }
-        return nil
-    }
-
-    var canSave: Bool { issue == nil && proposed != original }
-
-    func suggestions(in saved: [String], limit: Int = 5) -> [String] {
-        let existing = Set(proposed)
-        let search = query
-        return Array(saved.lazy.filter {
-            !existing.contains($0) && (search.isEmpty || $0.localizedStandardContains(search))
-        }.prefix(limit))
-    }
-
-    mutating func add(_ suggestion: String? = nil) {
-        guard issue == nil else { return }
-        let additions = suggestion.map { Array(typed.dropLast()) + [$0] } ?? typed
-        var existing = Set(LibraryOrganization.names(tags.map(\.text), limit: 64))
-        let new = LibraryOrganization.names(additions, limit: 64).filter { existing.insert($0).inserted }
-        guard existing.count <= 32 else { return }
-        tags += new.map { Tag(text: $0) }
-        input = ""
-    }
-}
-
 struct MediaTagEditor: View {
     let id: UUID
     let session: UUID
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.dismiss) private var dismiss
-    @State private var draft: MediaTagDraft
+    @State private var draft: TagDraft
     @State private var saved = [String]()
-    @State private var limit = 5
+    @Environment(\.calc84Theme) private var theme
     @State private var saving = false
     @State private var failure: String?
-    @FocusState private var adding: Bool
 
     init(item: VaultItem, session: UUID) {
         id = item.id
         self.session = session
-        _draft = State(initialValue: MediaTagDraft(tags: item.tags ?? []))
+        _draft = State(initialValue: TagDraft(tags: item.tags ?? []))
     }
 
     private var allowed: Bool {
         vault.unlocked && session == vault.generation &&
-        vault.items.contains { $0.id == id && MediaTagDraft.editable($0) }
-    }
-
-    private var currentTags: some View {
-        Section("On This Item") {
-            ForEach($draft.tags) { $entry in
-                let tag = entry
-                HStack(spacing: 8) {
-                    TextField("Tag", text: $entry.text)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .accessibilityIdentifier("media.tags.existing")
-                        .frame(minHeight: 44)
-                    Button {
-                        draft.tags.removeAll { $0.id == tag.id }
-                    } label: {
-                        Image(systemName: "minus.circle").frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Remove \(tag.text)")
-                    .accessibilityIdentifier("media.tags.remove")
-                }
-            }
-        }
-    }
-
-    @ViewBuilder private var suggestions: some View {
-        let matches = draft.suggestions(in: saved, limit: limit + 1)
-        if !matches.isEmpty {
-            let canChoose = draft.issue == nil && draft.tags.count < 32
-            Section("Saved Tags") {
-                ForEach(matches.prefix(limit), id: \.self) { name in
-                    Button {
-                        draft.add(name)
-                    } label: {
-                        Label(name, systemImage: "plus")
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!canChoose)
-                    .accessibilityIdentifier("media.tags.suggestion")
-                }
-                if matches.count > limit {
-                    Button("Show More Tags") { limit += 20 }.frame(minHeight: 44)
-                }
-            }
-        }
+        vault.items.contains { $0.id == id && TagDraft.editable($0) }
     }
 
     var body: some View {
         if allowed {
-            ThemedForm {
-                Section {
-                    TextField("Add tags", text: $draft.input)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .focused($adding)
-                        .submitLabel(.done).onSubmit {
-                            draft.add()
-                            adding = false
-                        }
-                        .accessibilityIdentifier("media.tags.field")
-                        .frame(minHeight: 44)
-                } footer: {
-                    Text(draft.issue ?? "Separate new tags with commas.")
-                }
-                if !draft.tags.isEmpty { currentTags }
-                suggestions
+            ScrollView {
+                TagBoxes(draft: $draft, saved: saved, count: 1, partial: [:], prefix: "media.tags")
+                    .padding(.horizontal, 20).padding(.top, 22).padding(.bottom, 40)
             }
+            .background(Calc84Palette.color(.canvas, theme: theme).ignoresSafeArea())
             .disabled(saving)
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Tags").navigationBarTitleDisplayMode(.inline)
@@ -202,7 +86,6 @@ struct MediaTagEditor: View {
                         .accessibilityIdentifier("media.tags.save")
                 }
             }
-            .onChange(of: draft.query) { _, _ in limit = 5 }
             .onChange(of: vault.items) { _, _ in
                 // A suggestion's only source may have been concealed.
                 saved.removeAll()
@@ -224,7 +107,6 @@ struct MediaTagEditor: View {
     private func save() {
         guard allowed, !saving, !vault.busy, draft.canSave else { return }
         let updated = draft.proposed
-        adding = false
         saving = true
         Task {
             guard allowed else { return }

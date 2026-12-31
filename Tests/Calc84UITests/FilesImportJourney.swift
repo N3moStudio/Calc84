@@ -608,13 +608,15 @@ extension Calc84UITests {
         app.buttons["library.selection.album"].tap()
         let editor = app.navigationBars["Albums & Tags"]
         XCTAssertTrue(editor.waitForExistence(timeout: 8))
+        waitForStableControl(app.buttons["album.choices"])
+        app.buttons["album.choices"].tap()
         let album = app.buttons["Vacation"].firstMatch
         XCTAssertTrue(album.waitForExistence(timeout: 6))
         XCTAssertEqual(album.value as? String, "2 of 2 already here")
         XCTAssertEqual(app.buttons["Garden"].firstMatch.value as? String, "1 of 2 already here")
         try captureCalculator("overlap-restored")
-        app.buttons["album.tags"].tap()
-        let tag = app.buttons["sunset"].firstMatch
+        app.buttons["album.choices"].tap()
+        let tag = app.buttons.matching(NSPredicate(format: "label == %@", "sunset")).firstMatch
         XCTAssertTrue(tag.waitForExistence(timeout: 6))
         XCTAssertEqual(tag.value as? String, "2 of 2 tagged")
         editor.buttons["Cancel"].tap()

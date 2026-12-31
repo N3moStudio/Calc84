@@ -331,7 +331,8 @@ class ReviewTests(unittest.TestCase):
         import copy
         import re
         from review_native import WALKS, WALK_METHODS, WALK_SCREENS, validate_candidate_phase
-        self.assertEqual((len(WALK_METHODS), len(WALK_SCREENS)), (8, 59))
+        self.assertEqual((len(WALK_METHODS), len(WALK_SCREENS)), (8, 60))
+        self.assertIn("walk-tag-moved", WALKS["testReusableTagsWalkthrough"][1])
         for method, prefix in [('testHiddenOrderWalkthrough', 'walk-hidden'),
                                ('testDeletedOrderWalkthrough', 'walk-deleted')]:
             self.assertEqual(WALKS[method], (prefix, [prefix + '-' + state for state in ('menu', 'order', 'restored')]))

@@ -171,7 +171,7 @@ WALKS = {
         'walk-new-album', 'walk-utilities', 'walk-collapsed', 'walk-album-choices', 'walk-collections',
         'walk-album-list', 'walk-add-albums', 'walk-folder', 'walk-album-cover', 'walk-add-snaps']),
     'testReusableTagsWalkthrough': ('walk-tags', [
-        'walk-tag-suggestions', 'walk-tag-selection', 'walk-tag-bulk', 'walk-tag-options', 'walk-tag-remove', 'walk-tag-find']),
+        'walk-tag-suggestions', 'walk-tag-moved', 'walk-tag-selection', 'walk-tag-bulk', 'walk-tag-options', 'walk-tag-remove', 'walk-tag-find']),
     'testCloudLockSettings': ('cloud-lock', ['cloud-settings', 'cloud-manager', 'cloud-locked']),
     'testBulkProtectionWalkthrough': ('walk-protection', ['walk-protect', 'walk-protected',
         'walk-photo-only', 'walk-both-locks', 'walk-cloud-only',
@@ -710,6 +710,7 @@ class Review:
         # Front-load the file and keyboard regressions. The main journey has
         # already run on its own phone before the independent consent check.
         priority = {
+            'gallery': ('testReusableTagsWalkthrough', 'testMediaWalkthrough'),
             'setup': (PASSWORD_ROUTE, 'testSetupKeyboardAndValidationAtLargeText', 'testSetupKeyboardAndValidation'),
             'journey': ('testHiddenPreviewConsentEndsAtLock',),
         }.get(getattr(self, 'phase', None), ())
@@ -939,7 +940,7 @@ class Review:
                 cases = {case for case in expected(APP) if f'/{suite}/' in case}
                 require(cases, 'Missing ' + suite)
                 app.update(cases)
-            ui.add(UI + '/' + UI + '/testMediaWalkthrough')
+            ui.update(UI + '/' + UI + '/' + method for method in ('testMediaWalkthrough', 'testReusableTagsWalkthrough'))
         if include_menu:
             ui.update(UI + '/' + UI + '/' + name for name in (
                 'testCalculatorBasicAndScientificKeySizes',

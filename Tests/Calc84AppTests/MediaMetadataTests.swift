@@ -59,37 +59,36 @@ final class MediaMetadataTests: XCTestCase {
         XCTAssertEqual(other, MediaFileFacts())
     }
     func testDetailTagEditsPreserveCaseAndCommaLabels() {
-        var draft = MediaTagDraft(tags: ["Paris, France", "trip", "old"])
+        var draft = TagDraft(tags: ["Paris, France", "trip", "old"])
         XCTAssertFalse(draft.canSave)
-        draft.tags[1].text = "Trip"
-        draft.tags.removeLast()
-        draft.input = "trip, Trip,  Trip , co"
-        XCTAssertEqual(draft.suggestions(in: ["Coast", "Garden", "coast"]), ["Coast", "coast"])
-        draft.add("Coast")
-        XCTAssertEqual(draft.proposed, ["Paris, France", "Trip", "trip", "Coast"])
+        draft.remove("old")
+        draft.input = "trip, Trip, WINTER, Lake Trip"
+        XCTAssertEqual(draft.suggestions(in: ["Coast", "Garden", "coast"], query: "co"), ["Coast"])
+        draft.submit()
+        XCTAssertEqual(draft.proposed, ["Paris, France", "trip", "winter", "lake-trip"])
         XCTAssertTrue(draft.input.isEmpty)
         draft.add("sand, sea")
         draft.input = "  summer, summer , "
-        XCTAssertEqual(draft.proposed, ["Paris, France", "Trip", "trip", "Coast", "sand, sea", "summer"])
+        XCTAssertEqual(draft.proposed, ["Paris, France", "trip", "winter", "lake-trip", "sand, sea", "summer"])
         XCTAssertTrue(draft.canSave)
         XCTAssertEqual(draft.original, ["Paris, France", "trip", "old"])
         draft.input = ""
-        draft.tags.removeAll()
+        for name in draft.current { draft.remove(name) }
         XCTAssertTrue(draft.canSave)
         XCTAssertEqual(draft.proposed, [])
     }
     func testDetailTagEditorRefusesOversizeChangesAndFiltersPrivateSuggestions() throws {
-        var draft = MediaTagDraft(tags: (1...31).map { "tag-\($0)" })
+        var draft = TagDraft(tags: (1...31).map { "tag-\($0)" })
         draft.input = String(repeating: "a", count: 65)
         XCTAssertFalse(draft.canSave)
         draft.input = String(repeating: "a", count: 64)
         XCTAssertTrue(draft.canSave)
-        draft.add()
+        draft.submit()
         draft.input = "one too many"
         XCTAssertFalse(draft.canSave)
         draft.input = ""
-        draft.tags[0].text = "   "
-        XCTAssertFalse(draft.canSave)
+        draft.input = "   "
+        XCTAssertEqual(draft.proposed.count, 32)
 
         let library = VaultRepository(root: root.appendingPathComponent("Test library"))
         try library.create(password: "disposable tag editor fixture")
@@ -102,11 +101,11 @@ final class MediaMetadataTests: XCTestCase {
         var deleted = try item(details: .init())
         deleted.tags = ["removed"]
         deleted.deletedAt = expected
-        XCTAssertTrue(MediaTagDraft.editable(visible))
-        XCTAssertFalse(MediaTagDraft.editable(hidden))
-        XCTAssertFalse(MediaTagDraft.editable(deleted))
+        XCTAssertTrue(TagDraft.editable(visible))
+        XCTAssertFalse(TagDraft.editable(hidden))
+        XCTAssertFalse(TagDraft.editable(deleted))
         let saved = LibraryOrganization.reusableTags(in: library.items + [deleted])
-        XCTAssertEqual(MediaTagDraft(tags: []).suggestions(in: saved), ["visible"])
+        XCTAssertEqual(TagDraft(tags: []).suggestions(in: saved), ["visible"])
     }
     func testSavedPhotosAdjustmentsWinAndLegacyItemsRecoverEmbeddedValues() async throws {
         let url = try jpeg()

@@ -95,7 +95,12 @@ public actor VaultEngine {
     }
     public func applyOrganization(ids: Set<UUID>, albums: [String], tags: [String], mode: OrganizationMode) throws
         -> (items: [VaultItem], changed: Bool) {
-        let changed = try repository.organize(ids: ids, albums: albums, tags: tags, mode: mode)
+        try applyOrganization(ids: ids, changes: OrganizationChanges(albums: albums, tags: tags, mode: mode),
+                              requireUncovered: false)
+    }
+    public func applyOrganization(ids: Set<UUID>, changes: OrganizationChanges, requireUncovered: Bool) throws
+        -> (items: [VaultItem], changed: Bool) {
+        let changed = try repository.organize(ids: ids, changes: changes, requireUncovered: requireUncovered)
         return (repository.items, changed)
     }
     public func setAlbumPreference(_ value: AlbumPreference, name: String, createOnly: Bool = false) throws -> [String: AlbumPreference] {

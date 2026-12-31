@@ -992,7 +992,7 @@ private struct MediaDetailsView: View {
     private func details(for item: VaultItem) -> some View {
         NavigationStack {
             ThemedForm {
-                if MediaTagDraft.editable(item) {
+                if TagDraft.editable(item) {
                     Section { tags(item) }
                 }
                 Section {
@@ -1026,7 +1026,7 @@ private struct MediaDetailsView: View {
                 }
             }
             .navigationDestination(isPresented: $editingTags) {
-                if MediaTagDraft.editable(item) { MediaTagEditor(item: item, session: session) }
+                if TagDraft.editable(item) { MediaTagEditor(item: item, session: session) }
             }
             .navigationDestination(isPresented: $adjusting) { CaptureMetadataEditor(item: item) }
             .navigationTitle("Details").navigationBarTitleDisplayMode(.inline)

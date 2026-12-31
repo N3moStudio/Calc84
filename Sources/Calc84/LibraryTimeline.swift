@@ -90,7 +90,7 @@ struct LibraryTimelineDock: View {
         .frame(maxWidth: .infinity)
     }
 
-    private var motion: Animation? { reduceMotion ? nil : .smooth(duration: 0.26) }
+    private var motion: Animation? { reduceMotion ? nil : .smooth(duration: 0.34) }
 
     private func round(_ symbol: String, name: String, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -190,7 +190,7 @@ struct LibraryHighlightsLayer: View {
     }
 
     private var transition: AnyTransition {
-        reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96))
+        reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.96))
     }
 
     private func cards(_ groups: [LibraryHighlights.Group], annual: Bool) -> some View {
@@ -247,7 +247,7 @@ struct LibraryHighlightsLayer: View {
         let title = choice.day.formatted(annual ? .dateTime.year() : .dateTime.day())
         return Button {
             guard valid, vault.permitsOverview(choice.id, generation: session) else { return }
-            withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.38)) {
                 if annual { state.show(.months, month: choice.day) }
                 else { state.show(.all, item: choice.id) }
             }

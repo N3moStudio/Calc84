@@ -587,10 +587,14 @@ final class VaultModel: ObservableObject {
         }
     }
     func organize(ids: Set<UUID>, albums: [String], tags: [String], mode: OrganizationMode) async -> Bool {
+        await organize(ids: ids, changes: OrganizationChanges(albums: albums, tags: tags, mode: mode),
+                       requireUncovered: false)
+    }
+    func organize(ids: Set<UUID>, changes: OrganizationChanges, requireUncovered: Bool) async -> Bool {
         guard unlocked, !busy else { return false }
         let operationToken = beginOperation(); defer { endOperation(operationToken) }; let ticket = generation
         do {
-            let result = try await engine.applyOrganization(ids: ids, albums: albums, tags: tags, mode: mode)
+            let result = try await engine.applyOrganization(ids: ids, changes: changes, requireUncovered: requireUncovered)
             // Covered selections must dismiss identically whether or not a
             // label already applied. Only a real change needs another backup.
             guard result.changed else { return unlocked && ticket == generation }

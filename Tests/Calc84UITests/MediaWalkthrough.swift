@@ -262,7 +262,7 @@ extension Calc84UITests {
         checkTarget(share)
         XCTAssertEqual(share.label, "Share")
         checkTarget(add, beside: [share])
-        XCTAssertEqual(add.label, "Add to Album")
+        XCTAssertEqual(add.label, "Albums & Tags")
         checkTarget(delete, beside: [share, add])
         XCTAssertEqual(delete.label, "Delete")
         XCTAssertFalse(app.buttons["library.selection.more"].exists)
@@ -272,7 +272,9 @@ extension Calc84UITests {
         add.tap()
         let editor = app.navigationBars["Albums & Tags"]
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
-        let save = editor.buttons["Add"]
+        let save = app.buttons["album.save"]
+        ready(app.buttons["album.choices"])
+        app.buttons["album.choices"].tap()
         XCTAssertTrue(save.exists)
         XCTAssertFalse(save.isEnabled)
         let title = app.textFields["album.name"]
@@ -295,17 +297,13 @@ extension Calc84UITests {
         checkTarget(existing)
         existing.tap()
         XCTAssertTrue(existing.isSelected)
-        let tags = app.buttons["album.tags"]
         let tagField = app.textFields["album.tags.field"]
-        XCTAssertFalse(tagField.exists)
-        checkTarget(tags)
-        tags.tap()
         ready(tagField)
         tagField.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         tagField.typeText("coastal\n")
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
-        XCTAssertEqual(tagField.value as? String, "coastal")
+        XCTAssertTrue(app.buttons.matching(identifier: "album.tags.remove").firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(existing.isSelected)
         ready(save)
         try captureCalculator("walk-album-choices")
@@ -723,7 +721,7 @@ extension Calc84UITests {
         let row = app.buttons["media.editTags"].firstMatch
         let editor = app.navigationBars["Tags"]
         let field = app.textFields["media.tags.field"]
-        let existing = app.textFields.matching(identifier: "media.tags.existing")
+        let existing = app.buttons.matching(identifier: "media.tags.remove")
         let save = app.buttons["media.tags.save"]
         let keyboard = app.keyboards.firstMatch
         func checkTags(_ names: [String], line: UInt = #line) {
@@ -738,7 +736,7 @@ extension Calc84UITests {
             row.tap()
             XCTAssertTrue(editor.waitForExistence(timeout: 5))
             waitForStableControl(field)
-            XCTAssertTrue(field.label == "Add tags" || field.placeholderValue == "Add tags")
+            XCTAssertTrue(field.label == "Add a tag" || field.placeholderValue == "Add a tag")
             XCTAssertTrue(save.exists && !save.isEnabled)
             XCTAssertEqual(save.label, "Save")
         }
@@ -751,7 +749,7 @@ extension Calc84UITests {
         }
         func remove(_ name: String) {
             let button = app.buttons.matching(identifier: "media.tags.remove")
-                .matching(NSPredicate(format: "label == %@", "Remove " + name)).firstMatch
+                .matching(NSPredicate(format: "label == %@", name)).firstMatch
             waitForStableControl(button)
             button.tap()
             XCTAssertTrue(button.waitForNonExistence(timeout: 5))
@@ -791,13 +789,13 @@ extension Calc84UITests {
         try captureCalculator("walk-tags-edit")
         suggestion.tap()
         XCTAssertTrue(suggestion.waitForNonExistence(timeout: 5))
-        let wave = existing.element(boundBy: 0)
-        waitForStableControl(wave)
-        XCTAssertEqual(wave.value as? String, "wave")
-        wave.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
+        remove("wave")
+        waitForStableControl(field)
+        field.tap()
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-        wave.typeText("s")
-        XCTAssertEqual(wave.value as? String, "waves")
+        field.typeText("Waves\n")
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(existing.count, 3)
         commit(["coastal", "waves", "sunset"])
         openEditor()
         remove("waves")
