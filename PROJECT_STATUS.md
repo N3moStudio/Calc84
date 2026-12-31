@@ -1,6 +1,12 @@
 # Calc84 review status
 
-**0.17.0 (42) has a private unsigned test build.** Development on `codex/calc84-finish-41` started from `review/native-36` in [N3moStudio/Calc84](https://github.com/N3moStudio/Calc84). The in-place rename preserved repository ID `1430640983` and the default branch `main`. Keep the installable IPA private.
+**0.17.0 (43) has a private unsigned test build.** Development on `codex/calc84-finish-41` started from `review/native-36` in [N3moStudio/Calc84](https://github.com/N3moStudio/Calc84). The in-place rename preserved repository ID `1430640983` and the default branch `main`. Keep the installable IPA private.
+
+## Build 43 unlock fix
+
+Build 42 could exceed the iPhone thread stack when creating the Library after a successful code entry. LibraryPane now stores builders at each presentation boundary. The [unsigned build 43 package](https://github.com/N3moStudio/Calc84/actions/runs/52900308654) passed inspection. None of the seven direct getter calls from the outer Library body through pane navigation remain in its arm64 executable.
+
+On an iOS 26.2 simulator, the [41 to 43 check](https://github.com/N3moStudio/Calc84/actions/runs/52900302876) seeded 74 synthetic photos, installed the update in place, entered the code, held Equals and reached the populated grid on two launches. The [41 to 42 control](https://github.com/N3moStudio/Calc84/actions/runs/52899903292) also passed. The affected physical phone and a direct 42 to 43 installation remain unverified. No vault format or key changes.
 
 ## Build 42 focused review
 
