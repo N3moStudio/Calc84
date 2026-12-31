@@ -44,9 +44,8 @@ extension StudioQuery {
     var matchesCalculatorLock: Bool {
         matches("Lock & Return to Calculator")
     }
-    var matchesStorageOptimizer: Bool {
-        matches("Library Tools Storage Optimizer duplicates space Find Exact Copies") ||
-        matches("Largest Items size storage files photos videos")
+    var matchesCameraSaves: Bool {
+        matches("Camera Saves pending captures saved photos videos progress retry")
     }
 }
 
@@ -75,7 +74,7 @@ struct VaultSettingsView: View {
         let cloudLock = query.matchesCloudLock
         let protection = privacy || hidePreview || photoLock || cloudLock
         let indexing = query.matches("Photo Indexing Search Text OCR words in photos")
-        let tools = query.matchesStorageOptimizer
+        let camera = query.matchesCameraSaves
         let about = query.matchesAbout
         let guides = BackupGuide.allCases.filter { $0.matches(query) }
         return ThemedList(directory: true) {
@@ -118,17 +117,17 @@ struct VaultSettingsView: View {
                     }
                 } header: { StudioHeading("Privacy") }
             }
-            if indexing || tools {
+            if indexing || camera {
                 Section {
                     if indexing {
                         NavigationLink { PrivateSearchSettings(search: vault.textSearch) } label: {
                             SettingsRow("Photo Indexing", symbol: "text.viewfinder", detail: "Search for words in photos on this phone")
                         }.accessibilityIdentifier("settings.textSearch")
                     }
-                    if tools {
-                        NavigationLink { StorageOptimizerView() } label: {
-                            SettingsRow("Library Tools", symbol: "square.on.square", detail: "Find duplicates and large files")
-                        }.disabled(vault.busy)
+                    if camera {
+                        NavigationLink { CameraSavesView(monitor: vault.cameraSaves) } label: {
+                            SettingsRow("Camera Saves", symbol: "camera", detail: "Check what reached your library")
+                        }.accessibilityIdentifier("settings.cameraSaves")
                     }
                 } header: { StudioHeading("Library") }
             }
@@ -146,7 +145,7 @@ struct VaultSettingsView: View {
                     }
                 } header: { StudioHeading("Help") }
             }
-            if !(look || backups || cloud || protection || indexing || tools || about || !guides.isEmpty) && !query.matchesCalculatorLock {
+            if !(look || backups || cloud || protection || indexing || camera || about || !guides.isEmpty) && !query.matchesCalculatorLock {
                 ContentUnavailableView.search(text: search).listRowBackground(Color.clear)
                     .accessibilityIdentifier("settings.noResults")
             }

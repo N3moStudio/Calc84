@@ -4,6 +4,35 @@ import UIKit
 import AVFoundation
 import CalcCore
 
+/// The capture callback owns this even if the user dismisses the camera.
+/// Ask for a short finalization window, never for a background recording.
+@MainActor
+private final class CameraSaveWindow {
+    private var identifier: UIBackgroundTaskIdentifier = .invalid
+    private var timeout: Task<Void, Never>?
+
+    func begin() {
+        guard identifier == .invalid else { return }
+        identifier = UIApplication.shared.beginBackgroundTask(withName: "Finish camera save") { [weak self] in
+            self?.end()
+        }
+        guard identifier != .invalid else { return }
+        timeout = Task {
+            try? await Task.sleep(for: .seconds(20))
+            end()
+        }
+    }
+
+    func end() {
+        guard identifier != .invalid else { return }
+        let task = identifier
+        identifier = .invalid
+        timeout?.cancel()
+        timeout = nil
+        UIApplication.shared.endBackgroundTask(task)
+    }
+}
+
 /// The calculator supplies an opaque destination only. No library model,
 /// previously captured image, selection or viewer is passed into this screen.
 @MainActor
@@ -15,6 +44,14 @@ final class QuickCamera: ObservableObject, Identifiable {
     @Published private(set) var phase = Phase.idle
     @Published private(set) var movie = false
     @Published private(set) var silent = false
+    private(set) var hasPreview = false
+    // Continuous gestures update only the zoom readout. The preview layer,
+    // elapsed-time display and shutter don't need to redraw on every tick.
+    @MainActor final class ZoomReadout: ObservableObject {
+        @Published fileprivate(set) var state: CameraZoom?
+    }
+    let zoom = ZoomReadout()
+    private var zoomRevision: UInt = 0
     @Published private(set) var saved = false
     @Published var notice: String?
     private(set) var started = Date()
@@ -27,7 +64,8 @@ final class QuickCamera: ObservableObject, Identifiable {
     private var front = false
     private var active = true
     private var resumeAfterPermission = false
-    private var closeWhenSaved = false
+    private var prepared: CameraInbox.Prepared?
+    private var submitted: CameraSaveWindow?
     private var worker: Task<Void, Never>?
     private var savedIndicator: Task<Void, Never>?
 
@@ -52,7 +90,23 @@ final class QuickCamera: ObservableObject, Identifiable {
     func flip() {
         guard phase == .ready else { return }
         front.toggle()
+        zoom.state = nil
         configure()
+    }
+
+    func setZoom(_ value: CGFloat, animated: Bool = false) {
+        guard active, phase == .ready || phase == .recording,
+              let state = zoom.state, state.adjustable, value.isFinite else { return }
+        let next = state.setting(value)
+        guard next != state else { return }
+        zoom.state = next
+        zoomRevision &+= 1
+        let revision = zoomRevision
+        device.setZoom(next.value, animated: animated) { [weak self] applied in
+            guard let self, self.active, self.phase != .closed,
+                  self.zoomRevision == revision, self.zoom.state != applied else { return }
+            self.zoom.state = applied
+        }
     }
 
     private func permission(_ media: AVMediaType) async -> Bool {
@@ -67,26 +121,50 @@ final class QuickCamera: ObservableObject, Identifiable {
     }
 
     private func configure() {
+        zoomRevision &+= 1
         saved = false
         phase = .configuring
         worker = Task {
             do {
-                guard device.available else { phase = .unavailable; return }
-                if library == nil { library = try await destination() }
+                try Task.checkCancellation()
+                if library == nil {
+                    let available = await device.available
+                    try Task.checkCancellation()
+                    guard available else { phase = .unavailable; return }
+                    library = try await destination()
+                }
                 try Task.checkCancellation()
                 let camera = await permission(.video)
                 try Task.checkCancellation()
-                guard camera else { phase = .denied; return }
-                let audio = movie ? await permission(.audio) : false
+                guard camera else {
+                    prepared = nil
+                    phase = .denied
+                    return
+                }
+                // Each system prompt can briefly make the scene inactive.
+                // Wait for foreground before presenting the next prompt.
+                guard active else { resumeAfterPermission = true; return }
+                let microphone = await permission(.audio)
                 try Task.checkCancellation()
                 guard active else { resumeAfterPermission = true; return }
                 phase = .configuring
-                silent = movie && !audio
-                try await device.configure(front: front, movie: movie, audio: audio)
+                silent = movie && !microphone
+                let front = front, video = movie, factor = zoom.state?.value ?? 1
+                async let configuration = device.configure(front: front, movie: video,
+                                                           audio: video && microphone, zoom: factor)
+                if prepared == nil, let library {
+                    let value = await inbox.prewarm(libraryID: library)
+                    try Task.checkCancellation()
+                    prepared = value
+                }
+                let state = try await configuration
                 try Task.checkCancellation()
+                zoom.state = state
+                hasPreview = true
                 phase = .ready
             } catch {
                 if !Task.isCancelled {
+                    prepared = nil
                     device.close()
                     phase = .unavailable
                 }
@@ -97,6 +175,7 @@ final class QuickCamera: ObservableObject, Identifiable {
     func shutter() {
         guard active else { return }
         if phase == .recording {
+            submitted?.begin()
             phase = .saving
             device.stopRecording()
             return
@@ -106,22 +185,29 @@ final class QuickCamera: ObservableObject, Identifiable {
         phase = movie ? .starting : .saving
         worker = Task {
             do {
-                let shot = try await inbox.reserve(libraryID: library, movie: movie)
+                try Task.checkCancellation()
+                let shot = try await inbox.reserve(libraryID: library, movie: movie, prepared: prepared)
                 guard active, !Task.isCancelled, phase != .closed, !movie || phase == .starting else {
                     _ = await inbox.finish(shot)
-                    if closeWhenSaved { close() }
                     return
+                }
+                let window = CameraSaveWindow()
+                submitted = window
+                let finished: @MainActor (CameraInbox.Outcome) -> Void = { [weak self] outcome in
+                    window.end()
+                    guard let self, self.submitted === window else { return }
+                    self.submitted = nil
+                    self.finish(outcome)
                 }
                 if movie {
                     device.record(shot, orientation: orientation, started: { [weak self] in
-                        guard let self, self.phase == .starting else { return }
+                        guard let self, self.submitted === window, self.phase == .starting else { return }
                         self.started = Date()
                         self.phase = .recording
-                    }, finished: { [weak self] outcome in self?.finish(outcome) })
+                    }, finished: finished)
                 } else {
-                    device.takePhoto(shot, orientation: orientation, finished: { [weak self] outcome in
-                        self?.finish(outcome)
-                    })
+                    window.begin()
+                    device.takePhoto(shot, orientation: orientation, finished: finished)
                 }
             } catch {
                 if !Task.isCancelled { finish(.failed) }
@@ -131,8 +217,6 @@ final class QuickCamera: ObservableObject, Identifiable {
 
     private func finish(_ outcome: CameraInbox.Outcome) {
         guard phase != .closed else { return }
-        if closeWhenSaved, outcome == .saved { close(); return }
-        closeWhenSaved = false
         phase = .ready
         switch outcome {
         case .saved:
@@ -149,18 +233,10 @@ final class QuickCamera: ObservableObject, Identifiable {
         }
     }
 
-    func done() {
-        switch phase {
-        case .starting, .recording:
-            closeWhenSaved = true
-            phase = .saving
-            device.stopRecording()
-        case .saving: closeWhenSaved = true
-        default: close()
-        }
-    }
+    func done() { close() }
 
     func activate() {
+        guard phase != .closed else { return }
         active = true
         if resumeAfterPermission, phase == .permission {
             resumeAfterPermission = false
@@ -182,6 +258,12 @@ final class QuickCamera: ObservableObject, Identifiable {
         active = false
         worker?.cancel()
         savedIndicator?.cancel()
+        prepared = nil
+        if let submitted, phase == .starting || phase == .recording {
+            submitted.begin()
+            device.stopRecording()
+        }
+        submitted = nil
         device.close()
         phase = .closed
     }

@@ -8,6 +8,13 @@ private final class CameraPreviewSurface: UIView {
     override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
     var preview: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
     var orient: ((AVCaptureVideoOrientation) -> Void)?
+    var magnify: ((CGFloat) -> Void)?
+
+    @objc func pinch(_ gesture: UIPinchGestureRecognizer) {
+        guard gesture.state == .changed else { return }
+        magnify?(gesture.scale)
+        gesture.scale = 1
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -37,6 +44,11 @@ private struct CameraPreview: UIViewRepresentable {
     func makeUIView(context: Context) -> CameraPreviewSurface {
         let surface = CameraPreviewSurface()
         surface.orient = { [weak camera] in camera?.orientation = $0 }
+        surface.magnify = { [weak camera] scale in
+            guard let camera, let zoom = camera.zoom.state else { return }
+            camera.setZoom(zoom.pinching(by: scale).value)
+        }
+        surface.addGestureRecognizer(UIPinchGestureRecognizer(target: surface, action: #selector(CameraPreviewSurface.pinch(_:))))
         surface.preview.videoGravity = .resizeAspectFill
         surface.preview.session = camera.session
         return surface
@@ -48,6 +60,7 @@ private struct CameraPreview: UIViewRepresentable {
 
     static func dismantleUIView(_ surface: CameraPreviewSurface, coordinator: ()) {
         surface.orient = nil
+        surface.magnify = nil
         surface.preview.session = nil
     }
 }
@@ -102,7 +115,12 @@ struct QuickCameraView: View {
         .accessibilityAction(.escape) { camera.done() }
         .onAppear { camera.launch() }
         .onDisappear { camera.close() }
-        .onChange(of: camera.phase) { _, state in if state == .closed { dismiss() } }
+        .onChange(of: camera.phase) { _, state in
+            guard state == .closed else { return }
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { dismiss() }
+        }
         .onChange(of: scene) { _, phase in
             if phase == .active { camera.activate() }
             else { camera.deactivate(background: phase == .background) }
@@ -132,11 +150,11 @@ struct QuickCameraView: View {
     private var finder: some View {
         ZStack {
             Color.black
-            // Do not attach a preview layer while checking hardware or
-            // permission, or while reconfiguring the session.
-            if available || recording || camera.phase == .saving || camera.phase == .starting {
+            // Attach only after authorization. Keep the same preview layer
+            // during a mode or camera switch so it needn't reconnect.
+            if camera.hasPreview {
                 CameraPreview(camera: camera).accessibilityHidden(true)
-            } else {
+            } else if camera.phase != .closed {
                 ProgressView().tint(.white).accessibilityLabel("Opening camera")
             }
             VStack(spacing: 8) {
@@ -161,14 +179,12 @@ struct QuickCameraView: View {
                     }
                 }
                 Spacer()
-                HStack(spacing: 8) {
-                    Text("1×").accessibilityLabel("One times zoom")
-                    if camera.silent {
-                        Image(systemName: "mic.slash.fill").accessibilityLabel("No audio")
+                if available || recording || camera.phase == .starting || camera.phase == .saving {
+                    CameraZoomControls(readout: camera.zoom, silent: camera.silent) { value, animated in
+                        camera.setZoom(value, animated: animated)
                     }
-                }.font(.body.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .padding(.horizontal, 16).frame(minHeight: 44)
-                    .background(.black.opacity(0.66), in: Capsule())
+                    .disabled(!available && !recording)
+                }
             }.padding(16)
         }.clipShape(RoundedRectangle(cornerRadius: 8))
     }

@@ -1,16 +1,17 @@
 # Quick Camera
 
-Finish setting up Calc84 first. On either keypad, tap **Camera** at the top right. Allow camera access when iOS asks. Opening Camera starts a preview. A photo or video always requires a separate tap.
+Finish setting up Calc84 first. On either keypad, tap **Camera** at the top right. On first use, iOS asks for camera access and then microphone access. Only Video uses the microphone. Opening Camera starts a preview. A photo or video always requires a separate tap.
 
+- Tap a zoom stop, pinch the preview or hold and drag the dial. The available zoom levels depend on the phone and selected camera.
 - In **Photo**, press the white shutter. You can take another photo after the save completes.
-- In **Video**, allow microphone access for sound. A crossed-out microphone means the video will be silent. Tap the red shutter to start. While recording, the timer, Recording label and square stop control stay visible.
-- **Stop** saves the video and keeps Camera open. **Done** finishes any recording and returns to the calculator. The circular arrows switch cameras before you take a shot.
+- In **Video**, use microphone access for sound. A crossed-out microphone means the video will be silent. Tap the red shutter to start. While recording, the timer, Recording label and square stop control stay visible.
+- **Stop** saves the video and keeps Camera open. **Done** immediately returns to the calculator while the camera finishes saving. The circular arrows switch cameras before you take a shot.
 
 Camera has no gallery or link to Library. To see your captures, enter your usual calculator code and hold Equals. If Double Equals is blocking entry, lift that extra block first. A new capture starts with **Hide Preview** and **Cloud Lock** on. Use Details to change either. Photo Lock is separate.
 
 ## Keep your captures
 
-Wait for **Saved**, then open Library with your code. Confirm the new snaps arrived before deleting, replacing or updating the app. A capture waiting on this phone is outside your Library backup. Once it joins Library, an encrypted Files backup includes it. Calc84 never adds a camera capture to Apple Photos automatically.
+Open Library with your code, even if you left the camera before seeing **Saved**. Go to **Settings → Camera Saves** to check progress and try again. Use **Backup Status** to verify separate copies. Confirm the new snaps arrived before deleting, replacing or updating the app. A capture waiting on this phone is outside your Library backup. Once it joins Library, an encrypted Files backup includes it. Calc84 never adds a camera capture to Apple Photos automatically.
 
 Leaving the app or locking the phone ends the camera session. A recording cut short may have only a playable portion. Force quitting before the file finishes can lose an unfinished capture. If Calc84 cannot verify a save, keep the app installed, free up space if needed and unlock Library again. A readable pending capture can finish on the next unlock.
 

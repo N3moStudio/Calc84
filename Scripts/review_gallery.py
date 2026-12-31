@@ -58,7 +58,7 @@ section[hidden],figure[hidden]{display:none}footer{border-top:1px solid #344a56;
 <main aria-live="polite">ROWS</main>
 <footer><strong>Display modes</strong>
 <p>A and B use System display mode. Light and Dark show the two simulator appearances. B has an alternate Settings layout.</p>
-<small>Original 0.17.0 (37) · BASE_REV<br>Review 0.17.0 (41) · HEAD_REV<br>Images show simulator builds. The separate device package uses design A.</small></footer>
+<small>Original 0.17.0 (37) · BASE_REV<br>Review 0.17.0 (42) · HEAD_REV<br>Images show simulator builds. The separate device package uses design A.</small></footer>
 <script>
 const s=document.querySelector('#screen'), sections=Array.from(document.querySelectorAll('section'));
 let mode='light';
@@ -84,7 +84,7 @@ def build(input_dir, report, out):
                 'Missing current installation evidence')
     else:
         require(report.get('journeyUpdates') == {'30': SOURCE_30}, 'Missing build 30 upgrade evidence')
-    variants = list(zip(VARIANTS, ('Original · 37','A · 41','B · 41')))
+    variants = list(zip(VARIANTS, ('Original · 37','A · 42','B · 42')))
     if not historical:
         variants = variants[1:]
     require(SCREEN_NAMES | SCIENTIFIC_NAMES == {'review-'+s for s in ROUTES}, 'Route list differs from screenshot allowlist')

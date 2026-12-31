@@ -121,7 +121,6 @@ public actor VaultEngine {
     public func searchIndex() throws -> PrivateSearchIndex { try repository.searchIndex() }
     public func saveSearchIndex(_ value: PrivateSearchIndex) throws { try repository.saveSearchIndex(value) }
     public func storageReport() throws -> LibraryStorageReport { try repository.storageReport() }
-    public func duplicates() throws -> [DuplicateGroup] { try repository.duplicates() }
     public func materialize(id: UUID, to: URL) throws { try repository.materialize(id: id, to: to) }
     public func verifyImportedCopies(_ ids: [UUID], allowEmptyDocuments: Bool = false) throws {
         try repository.verifyImportedCopies(ids, allowEmptyDocuments: allowEmptyDocuments)

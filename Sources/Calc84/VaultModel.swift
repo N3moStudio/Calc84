@@ -63,6 +63,10 @@ final class VaultModel: ObservableObject {
     private var importTask: Task<Void, Never>?
     private var cameraTask: Task<Void, Never>?
     private var pendingCameraLibrary: UUID?
+    private var cameraAuthorizedLibrary: UUID?
+    private let cameraInbox: CameraInbox
+    let cameraSaves = CameraSaveMonitor()
+    private static let cameraRetryMessage = "Some camera saves need attention. Open Camera Saves in Settings to try again."
     private var replacementTask: Task<URL, Error>?
     private var setupTask: Task<Void, Never>?
     private var automaticBackupTask: Task<Void, Never>?
@@ -188,13 +192,19 @@ final class VaultModel: ObservableObject {
         if operationGate.end(token) { busy = false }
     }
 
-    init(engine: VaultEngine? = nil, deviceAccess: DeviceAccess = DeviceAccess(),
+    init(engine: VaultEngine? = nil, deviceAccess: DeviceAccess = DeviceAccess(), cameraInbox: CameraInbox = .shared,
          privacyNotifications: NotificationCenter = .default,
          backupRuntime: @escaping @MainActor () -> any ManualBackupRuntime = makeManualBackupRuntime) {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         self.engine = engine ?? VaultEngine(root: base.appendingPathComponent("Calc84Library", isDirectory: true))
         self.deviceAccess = deviceAccess
+        self.cameraInbox = cameraInbox
         self.backupRuntime = backupRuntime
+        NotificationCenter.default.publisher(for: CameraInbox.didFinish)
+            .receive(on: RunLoop.main).sink { [weak self] note in
+                guard let self, let sender = note.object as? CameraInbox, sender === self.cameraInbox else { return }
+                self.retryCameraSaves()
+            }.store(in: &lifecycle)
         for name in [UIScene.willDeactivateNotification, UIApplication.willResignActiveNotification,
                      UIApplication.protectedDataWillBecomeUnavailableNotification,
                      UIScene.didEnterBackgroundNotification, UIApplication.didEnterBackgroundNotification] {
@@ -293,10 +303,8 @@ final class VaultModel: ObservableObject {
                 // Save a retained archive first. It predates any camera captures
                 // taken while locked, so its receipt must not cover those captures.
                 offerRetainedBackup(for: authenticatedLibrary)
-                if CameraInbox.hasPending(libraryID: authenticatedLibrary) {
-                    pendingCameraLibrary = authenticatedLibrary
-                    receiveCameraIfReady()
-                }
+                cameraAuthorizedLibrary = authenticatedLibrary
+                retryCameraSaves()
             }
         }
         await lockTask?.value
@@ -472,6 +480,8 @@ final class VaultModel: ObservableObject {
         automaticBackupPending = false
         replacementTask?.cancel()
         pendingCameraLibrary = nil
+        cameraAuthorizedLibrary = nil
+        cameraSaves.reset()
         cameraTask?.cancel()
         setupTask?.cancel(); importTask?.cancel(); automaticBackupTask?.cancel(); automaticFolderWakeTask?.cancel()
         folderBackupWork?.cancel(); folderBackupWork = nil; fileDeletionTask?.cancel()
@@ -504,7 +514,7 @@ final class VaultModel: ObservableObject {
                         "lastEncryptedExport", "backupReminderSnoozedUntil", "libraryNeedsBackup", RecoveryEvidenceStore.key] {
                 UserDefaults.standard.removeObject(forKey: key)
             }
-            do { try await CameraInbox.shared.discard(libraryID: id) }
+            do { try await cameraInbox.discard(libraryID: id) }
             catch { message = "The library was erased, but pending camera files couldn’t be removed." }
             do { try await deviceAccess.forget(for: id) }
             catch { message = "The library was erased, but secure-code cleanup failed. " + error.localizedDescription }
@@ -789,13 +799,29 @@ final class VaultModel: ObservableObject {
             }
         }
     }
-    /// Only a fresh code entry creates this request. A setup or recovery
-    /// session cannot drain the capture inbox or authorize its contents.
+    /// Only a fresh code entry grants this session access. Neither foreground
+    /// notifications nor a setup or recovery session confer that permission.
+    func retryCameraSaves() {
+        guard let id = cameraAuthorizedLibrary, unlocked, !interrupted, !EmergencyAccess.blocked else { return }
+        if message == Self.cameraRetryMessage { message = nil }
+        guard cameraInbox.hasPending(libraryID: id) else {
+            pendingCameraLibrary = nil
+            if cameraTask == nil { cameraSaves.settle() }
+            return
+        }
+        pendingCameraLibrary = id
+        if cameraTask == nil { cameraSaves.begin() }
+        receiveCameraIfReady()
+    }
+
     private func receiveCameraIfReady() {
-        guard let id = pendingCameraLibrary, unlocked, !busy, !interrupted,
-              !EmergencyAccess.blocked, cameraTask == nil else { return }
+        guard let id = pendingCameraLibrary, cameraAuthorizedLibrary == id,
+              unlocked, !busy, !interrupted, !EmergencyAccess.blocked,
+              cameraTask == nil, photoImportReview == nil, fileImportReview == nil else { return }
         pendingCameraLibrary = nil
+        guard cameraInbox.hasPending(libraryID: id) else { cameraSaves.settle(); return }
         let ticket = generation, token = beginOperation()
+        cameraSaves.begin()
         status = "Saving camera captures…"
         cameraTask = Task {
             defer {
@@ -804,7 +830,11 @@ final class VaultModel: ObservableObject {
             }
             var incomplete = false
             do {
-                _ = try await CameraInbox.shared.importPending(into: engine, libraryID: id)
+                _ = try await cameraInbox.importPending(into: engine, libraryID: id,
+                                                        waitForLiveCapture: false) { [weak self] progress in
+                    guard let self, self.generation == ticket, self.unlocked else { return }
+                    self.cameraSaves.update(progress)
+                }
             } catch { incomplete = true }
             // A previous capture may already have committed when a later one
             // failed. Refresh the checked items and both providers' exclusions.
@@ -822,7 +852,8 @@ final class VaultModel: ObservableObject {
             } catch { incomplete = true }
             guard ticket == generation, unlocked, !Task.isCancelled else { return }
             status = ""
-            if incomplete { message = "Some camera captures couldn’t be added. Free up space if needed, then unlock again." }
+            cameraSaves.settle(incomplete: incomplete, waiting: cameraSaves.progress.waiting > 0 && cameraInbox.hasPending(libraryID: id))
+            if incomplete, message == nil { message = Self.cameraRetryMessage }
         }
     }
 

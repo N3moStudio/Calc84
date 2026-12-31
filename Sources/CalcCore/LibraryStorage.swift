@@ -1,20 +1,11 @@
 import Foundation
 
-public struct DuplicateGroup: Identifiable, Equatable, Sendable {
-    public let ids: [UUID]
-    public var id: UUID { ids[0] }
-    public init(ids: [UUID]) { self.ids = ids }
-}
-
 public struct LibraryStorageReport: Sendable {
     public let encryptedBytes: Int64
     public let searchBytes: Int64
     public let resourceBytes: [UUID: Int64]
     public init(encryptedBytes: Int64, searchBytes: Int64, resourceBytes: [UUID: Int64]) {
         self.encryptedBytes = encryptedBytes; self.searchBytes = searchBytes; self.resourceBytes = resourceBytes
-    }
-    public func bytes(for item: VaultItem) -> Int64 {
-        Set([item.id, item.companionID, item.thumbnailID].compactMap { $0 }).reduce(0) { $0 + (resourceBytes[$1] ?? 0) }
     }
 }
 

@@ -16,6 +16,44 @@ struct LibraryQuery: Equatable {
     var manualOrder: [UUID]?
 }
 
+/// Collections, Albums and the open folder share one snapshot. Keep only
+/// offsets per membership, then resolve covers when a card comes on screen.
+@MainActor
+final class AlbumMembershipIndex {
+    private var originals: [VaultItem]
+    private var offsets: [String: [Int]] = [:]
+    private var covers: [String: (preference: AlbumPreference, cover: GridAlbumCover)] = [:]
+    private(set) var favoriteCount = 0
+    var count: Int { originals.count }
+    var names: Set<String> { Set(offsets.keys) }
+
+    fileprivate init(_ originals: [VaultItem]) {
+        self.originals = originals
+        for (position, item) in originals.enumerated() {
+            if item.favorite == true { favoriteCount += 1 }
+            for name in item.albumNames { offsets[name, default: []].append(position) }
+        }
+    }
+
+    func cover(named name: String, preference: AlbumPreference) -> GridAlbumCover {
+        guard let positions = offsets[name] else { return GridAlbumCover(name: name, count: 0, tiles: []) }
+        if let cached = covers[name], cached.preference == preference { return cached.cover }
+        let members = positions.map { originals[$0] }
+        let cover = GridAlbumCover(name: name, count: positions.count,
+                                   tiles: preference.coverItems(in: members, album: name))
+        covers[name] = (preference, cover)
+        return cover
+    }
+
+    // A departing navigation destination can still retain its old snapshot.
+    fileprivate func clear() {
+        originals = []
+        offsets = [:]
+        covers = [:]
+        favoriteCount = 0
+    }
+}
+
 /// Only item/query changes rebuild the index. A selection sweep never sorts it.
 @MainActor
 final class LibraryContentStore: ObservableObject {
@@ -38,8 +76,21 @@ final class LibraryContentStore: ObservableObject {
         return cover
     }
 
-    private(set) var albumItems: [VaultItem] = []
+    private var albumItems: [VaultItem] = []
+    private var cachedMemberships: AlbumMembershipIndex?
+
+    /// A library update can arrive before the first Collections query.
+    /// Defer the directory until the source matches, including an empty vault.
+    func albumMemberships(matching source: [VaultItem]) -> AlbumMembershipIndex? {
+        guard query != nil, items == source else { return nil }
+        if let cachedMemberships { return cachedMemberships }
+        let result = AlbumMembershipIndex(albumItems)
+        cachedMemberships = result
+        return result
+    }
+
     private(set) var smartCounts: [LibrarySmartAlbum: Int] = [:]
+    var activeSmartCounts: [LibrarySmartAlbum: Int]? { query?.includeSmartCounts == true ? smartCounts : nil }
     private(set) var revision = UUID()
     private var items: [VaultItem] = []
     private var query: LibraryQuery?
@@ -79,6 +130,8 @@ final class LibraryContentStore: ObservableObject {
         searchTask?.cancel()
         searchTask = nil
         if itemsChanged {
+            cachedMemberships?.clear()
+            cachedMemberships = nil
             self.items = items
             albumItems = items.filter { $0.visible && $0.deletedAt == nil }
         }
@@ -89,7 +142,7 @@ final class LibraryContentStore: ObservableObject {
             smartCounts = albumItems.reduce(into: [:]) { counts, item in
                 for group in index.memberships(of: item) { counts[group, default: 0] += 1 }
             }
-        }
+        } else { smartCounts = [:] }
         let deleted = query.filter == "Recently Deleted"
         let candidates = deleted ? items.filter { UtilityCollection.recentlyDeleted.includes($0) } : albumItems
         let all = query.filter == "All" || query.filter == "All Items" || deleted
@@ -97,6 +150,7 @@ final class LibraryContentStore: ObservableObject {
         let filtered = all ? candidates : candidates.filter { item in
             if let smart { return index.memberships(of: item).contains(smart) }
             switch query.filter {
+            case "Hidden": return UtilityCollection.hidden.includes(item)
             case "Photos": return UTType(item.contentType)?.conforms(to: .image) == true
             case "Videos": return UTType(item.contentType)?.conforms(to: .movie) == true
             case "Files":
@@ -175,7 +229,7 @@ final class LibraryContentStore: ObservableObject {
         visible = items
         revision = UUID()
         sections = LibraryPresentation.sections(items, source: query.dateSource, newestFirst: query.newestFirst,
-            manualOrder: query.filter == "Recently Deleted" ? query.manualOrder : nil)
+            manualOrder: query.filter == "Recently Deleted" || query.filter == "Hidden" ? query.manualOrder : nil)
     }
 }
 #endif

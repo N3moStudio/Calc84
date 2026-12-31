@@ -3,21 +3,18 @@ import SwiftUI
 import UniformTypeIdentifiers
 import CalcCore
 
-enum AlbumCreation: String, Identifiable {
-    case album, folder
-    var id: String { rawValue }
-}
-
 struct AlbumLibraryView: View {
     @Environment(\.calc84Theme) private var theme
     @EnvironmentObject private var vault: VaultModel
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.pixelLength) private var pixelLength
-    let items: [VaultItem]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.dismiss) private var dismiss
+    let memberships: AlbumMembershipIndex
     let engine: VaultEngine
-    let smartCounts: [LibrarySmartAlbum: Int]
-    @Binding var allAlbums: Bool
-    @Binding var creation: AlbumCreation?
+    let smartCounts: [LibrarySmartAlbum: Int]?
+    let route: String?
     let lock: () -> Void
     let open: (String) -> Void
 
@@ -34,27 +31,29 @@ struct AlbumLibraryView: View {
             switch self { case .rename: 1; case .add: 2; case .move: 3 }
         }
     }
-    private enum Utility: String, Identifiable {
-        case duplicates, hidden
+    private enum Creation: String, Identifiable {
+        case album, folder
         var id: String { rawValue }
     }
 
     @AppStorage("library.utilitiesExpanded") private var utilitiesExpanded = true
     @AppStorage("library.pinnedExpanded") private var pinnedExpanded = true
-    @AppStorage("library.albumsExpanded") private var albumsExpanded = true
     @AppStorage("library.albumSort") private var sort: AlbumSortOrder = .custom
     @AppStorage("library.albumList") private var asList = false
+    @State private var creation: Creation?
     @State private var editing: EditingAlbum?
     @State private var ordering = false
-    @State private var moreUtilities = false
-    @State private var utility: Utility?
     @State private var scope = Scope.all
-    @State private var folderID: UUID?
     @State private var folderAction: FolderAction?
     @State private var deleting: AlbumFolder?
 
     private var directory: AlbumDirectory { vault.albumDirectory }
-    private var currentFolder: AlbumFolder? { directory.folders.first { $0.id == folderID } }
+    private var currentFolder: AlbumFolder? {
+        guard let route, route.hasPrefix("folder:"),
+              let id = UUID(uuidString: String(route.dropFirst("folder:".count))) else { return nil }
+        return directory.folders.first { $0.id == id }
+    }
+    private var disclosureAnimation: Animation? { reduceMotion ? nil : .smooth(duration: 0.28) }
     private var displaySort: AlbumSortOrder {
         sort == .custom && !vault.albumPreferences.values.contains(where: { $0.rank != nil }) ? .name : sort
     }
@@ -64,46 +63,45 @@ struct AlbumLibraryView: View {
     private var busy: Bool { vault.busy || !vault.unlocked }
 
     var body: some View {
-        let grouped = items.reduce(into: [String: [VaultItem]]()) { groups, item in
-            for name in item.albumNames { groups[name, default: []].append(item) }
+        if route == "utilities:all" {
+            CollectionUtilitiesList(favorites: memberships.favoriteCount, counts: smartCounts, busy: busy, open: open)
+        } else {
+            albums
         }
-        let names = LibraryOrganization.orderedAlbums(Set(grouped.keys), preferences: vault.albumPreferences,
+    }
+
+    private var albums: some View {
+        let names = LibraryOrganization.orderedAlbums(memberships.names, preferences: vault.albumPreferences,
                                                       sort: sort, directory: directory)
-        Group {
-            if allAlbums { albumBrowser(names, grouped: grouped) }
-            else { collections(names, grouped: grouped) }
+        let albums = directory.contents(of: names)
+        return Group {
+            if route == nil {
+                collections(albums.root, children: albums.inFolders)
+            } else if route == "albums:all" {
+                albumBrowser(albums.root, children: albums.inFolders, folder: nil, count: names.count)
+            } else if let folder = currentFolder {
+                albumBrowser(albums.inFolders[folder.id] ?? [], children: [:], folder: folder, count: names.count)
+            } else {
+                // A folder can disappear while its screen is on the stack.
+                Color.clear.onAppear { dismiss() }
+            }
         }
-        .onChange(of: allAlbums) { _, active in if !active { folderID = nil } }
         .sheet(item: $creation) { request in
             NavigationStack {
                 switch request {
                 case .album:
                     NewAlbumView {
                         if scope == .folders { scope = .all }
-                        albumsExpanded = true
                     }
                 case .folder:
                     AlbumFolderNameView(folder: nil) {
                         if scope == .albums { scope = .all }
-                        albumsExpanded = true
                     }
                 }
             }.presentationDetents([.medium, .large])
         }
-        .sheet(item: $utility) { request in
-            NavigationStack {
-                Group {
-                    switch request {
-                    case .duplicates: ExactCopiesView()
-                    case .hidden: PhotoLockView(hiding: true, initiallyHidden: true)
-                    }
-                }.toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("Done") { utility = nil } }
-                }
-            }
-        }
         .sheet(isPresented: $ordering) {
-            let order = LibraryOrganization.orderedAlbums(Set(grouped.keys), preferences: vault.albumPreferences)
+            let order = LibraryOrganization.orderedAlbums(memberships.names, preferences: vault.albumPreferences)
             NavigationStack {
                 AlbumOrderView(names: order, preferences: vault.albumPreferences) { sort = .custom }
             }
@@ -125,53 +123,47 @@ struct AlbumLibraryView: View {
             Button("Delete Folder", role: .destructive) {
                 let session = vault.generation
                 Task {
-                    if session == vault.generation, await vault.changeFolder(.delete(folder.id)) { folderID = nil }
+                    guard session == vault.generation else { return }
+                    _ = await vault.changeFolder(.delete(folder.id))
                 }
             }
             Button("Cancel", role: .cancel) {}
         } message: { _ in Text("Albums return to the Albums screen. All snaps stay in their albums.") }
     }
 
-    private func collections(_ names: [String], grouped: [String: [VaultItem]]) -> some View {
+    private func collections(_ names: [String], children: [UUID: [String]]) -> some View {
         let pinned = names.filter { vault.albumPreferences[$0]?.pinned == true }
         return ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                utilities
+            VStack(alignment: .leading, spacing: 20) {
+                CollectionUtilityPreview(expanded: $utilitiesExpanded, busy: busy, open: open)
                 if !pinned.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 8) {
                         heading("Pinned", expanded: $pinnedExpanded, id: "album.pinned")
                         if pinnedExpanded {
-                            previewStrip(pinned, grouped: grouped, pinned: true)
+                            previewStrip(pinned, children: nil)
+                                .transition(.opacity)
                         }
                     }
                 }
                 VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        heading("Albums & Folders", expanded: $albumsExpanded, id: "album.previews")
-                        Button { creation = .album } label: {
-                            ViewThatFits(in: .horizontal) {
-                                Label("New Album", systemImage: "plus").font(.subheadline.weight(.semibold)).fixedSize()
-                                Image(systemName: "rectangle.stack.badge.plus").font(.title3)
-                            }
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
+                    Button { open("albums:all") } label: {
+                        HStack(spacing: 6) {
+                            Text("Albums & Folders").font(.title2.bold()).multilineTextAlignment(.leading)
+                            Image(systemName: "chevron.forward")
+                                .font(.body.weight(.semibold)).foregroundStyle(muted)
+                            Spacer(minLength: 0)
                         }
-                        .accessibilityIdentifier("album.new").accessibilityLabel("New Album")
-                        .disabled(busy)
-                    }.padding(.trailing, 16)
-                    if albumsExpanded {
-                        previewStrip(names, grouped: grouped, pinned: false)
-                        Button { folderID = nil; allAlbums = true } label: {
-                            Text("See All Albums").font(.body.weight(.semibold))
-                                .frame(maxWidth: .infinity, minHeight: 50)
-                                .modifier(Calc84Glass(tint: .clear, shape: Capsule()))
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain).accessibilityIdentifier("album.seeAll")
-                        .padding(.horizontal, 16)
+                        .frame(minHeight: 44).contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain).accessibilityIdentifier("album.seeAll")
+                    .accessibilityLabel("Albums & Folders").accessibilityAddTraits(.isHeader)
+                    .accessibilityHint("View, create and organize albums and folders.")
+                    .padding(.horizontal, 16)
+                    previewStrip(names, children: children)
                 }
             }
+            .animation(disclosureAnimation, value: utilitiesExpanded)
+            .animation(disclosureAnimation, value: pinnedExpanded)
             .padding(.bottom, 24)
         }
     }
@@ -181,8 +173,9 @@ struct AlbumLibraryView: View {
             HStack(spacing: 8) {
                 Text(title).font(.title2.bold()).multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
-                Image(systemName: expanded.wrappedValue ? "chevron.down" : "chevron.right")
+                Image(systemName: "chevron.forward")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(muted)
+                    .rotationEffect(.degrees(expanded.wrappedValue ? (layoutDirection == .rightToLeft ? -90 : 90) : 0))
             }
             .frame(minHeight: 44).contentShape(Rectangle())
         }
@@ -194,116 +187,77 @@ struct AlbumLibraryView: View {
         .padding(.horizontal, 16)
     }
 
-    private var utilities: some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: textSize.isAccessibilitySize ? 1 : 2)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 0) {
-                heading("Utilities", expanded: $utilitiesExpanded, id: "album.utilities")
-                if utilitiesExpanded {
-                    Button { moreUtilities.toggle() } label: {
-                        Image(systemName: moreUtilities ? "ellipsis.circle.fill" : "ellipsis.circle")
-                            .font(.title3).frame(width: 44, height: 44).contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("More Utilities")
-                    .accessibilityValue(moreUtilities ? "Expanded" : "Collapsed")
-                    .accessibilityIdentifier("album.moreUtilities")
-                    .padding(.trailing, 8)
-                }
-            }
-            if utilitiesExpanded {
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 6) {
-                    shortcut("Favorites", symbol: "heart") { open("Favorites") }
-                    shortcut("Duplicates", symbol: "square.on.square") { utility = .duplicates }.disabled(busy)
-                    shortcut("Hidden", symbol: "eye.slash") { utility = .hidden }.disabled(busy)
-                    shortcut("Recently Deleted", symbol: "trash") { open("Recently Deleted") }
-                    if moreUtilities {
-                        shortcut("All Items", symbol: "square.grid.2x2", count: items.count) { open("All") }
-                        ForEach(LibrarySmartAlbum.allCases) { group in
-                            shortcut(group.title, symbol: group.symbol, count: smartCounts[group] ?? 0) { open(group.route) }
-                                .accessibilityHint(group.detail)
-                                .accessibilityIdentifier("album.smart." + group.rawValue)
-                        }
-                    }
-                }.padding(.horizontal, 16)
-            }
-        }
-    }
-
-    private func shortcut(_ title: String, symbol: String, count: Int? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: symbol).frame(width: 20).foregroundStyle(muted)
-                Text(title).font(.subheadline.weight(.medium))
-                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                if let count { Text(count.formatted()).font(.caption).foregroundStyle(muted) }
-            }
-            .padding(.horizontal, 10).padding(.vertical, 6)
-            .frame(minHeight: 44).background(surface, in: RoundedRectangle(cornerRadius: 10))
-            .contentShape(Rectangle())
-        }.buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityValue(count?.formatted() ?? "")
-    }
-
-    private func previewStrip(_ names: [String], grouped: [String: [VaultItem]], pinned: Bool) -> some View {
-        let side: CGFloat = textSize.isAccessibilitySize ? 212 : pinned ? 130 : 170
+    private func previewStrip(_ names: [String], children: [UUID: [String]]?) -> some View {
+        let side: CGFloat = textSize.isAccessibilitySize ? 212 : children == nil ? 130 : 170
         return ScrollView(.horizontal) {
             LazyHStack(spacing: 10) {
-                if !pinned {
-                    folders(names, list: false, side: side)
+                if let children {
+                    folders(children, list: false, side: side)
                 }
-                ForEach(names.filter { pinned || directory.folderID(for: $0) == nil }, id: \.self) { name in
-                    album(name, values: grouped[name] ?? [], list: false).frame(width: side, height: side)
+                ForEach(names, id: \.self) { name in
+                    album(name, list: false).frame(width: side, height: side)
                 }
                 if names.isEmpty && directory.folders.isEmpty {
-                    coverCard("All Items", count: items.count, list: false, tiles: Array(items.prefix(4))) {
-                        open("All")
-                    }.frame(width: side, height: side)
+                    Button { open("albums:all") } label: {
+                        VStack(spacing: 12) {
+                            Image(systemName: "rectangle.stack").font(.largeTitle)
+                            Text("No Albums Yet").font(.subheadline.weight(.semibold))
+                        }
+                        .multilineTextAlignment(.center).foregroundStyle(muted)
+                        .padding(10).frame(width: side, height: side)
+                        .background(surface, in: RoundedRectangle(cornerRadius: 16))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Open Albums to create an album or folder.")
                 }
             }.padding(.horizontal, 16)
         }.frame(height: side).scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
     }
 
-    private func albumBrowser(_ names: [String], grouped: [String: [VaultItem]]) -> some View {
-        let folder = currentFolder
-        let visible = names.filter { name in
-            if let folder { return directory.folderID(for: name) == folder.id }
-            return scope == .albums || (scope == .all && directory.folderID(for: name) == nil)
-        }
+    private func albumBrowser(_ names: [String], children: [UUID: [String]],
+                              folder: AlbumFolder?, count: Int) -> some View {
+        let visible = folder == nil && scope == .folders ? [] : names
         let includeFolders = folder == nil && scope != .albums && !directory.folders.isEmpty
         let columns = Array(repeating: GridItem(.flexible(), spacing: 16), count: asList || textSize.isAccessibilitySize ? 1 : 2)
-        return VStack(spacing: 8) {
-            browserHeader(folder, count: names.count)
-            ScrollView {
-                if folder == nil && scope != .all {
-                    Button { scope = .all } label: {
-                        Label(scope.rawValue, systemImage: "xmark.circle.fill")
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    }.accessibilityHint("Show all albums and folders.").padding(.horizontal, 16)
-                }
-                if visible.isEmpty && !includeFolders {
-                    emptyBrowser(folder)
-                } else {
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: asList ? ListLayout.rowGap : 16) {
-                        if includeFolders { folders(names, list: asList) }
-                        ForEach(visible, id: \.self) { name in
-                            album(name, values: grouped[name] ?? [], list: asList)
-                                .overlay(alignment: .top) {
-                                    if asList && (includeFolders || name != visible.first) { listSeparator }
-                                }
-                        }
+        return ScrollView {
+            if folder == nil && scope != .all {
+                Button { scope = .all } label: {
+                    Label(scope.rawValue, systemImage: "xmark.circle.fill")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }.accessibilityHint("Show all albums and folders.").padding(.horizontal, 16)
+            }
+            if visible.isEmpty && !includeFolders {
+                emptyBrowser(folder)
+            } else {
+                LazyVGrid(columns: columns, alignment: .leading, spacing: asList ? ListLayout.rowGap : 16) {
+                    if includeFolders { folders(children, list: asList) }
+                    ForEach(visible, id: \.self) { name in
+                        album(name, list: asList)
+                            .overlay(alignment: .top) {
+                                if asList && (includeFolders || name != visible.first) { listSeparator }
+                            }
                     }
-                    .background {
-                        if asList {
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .fill(surface).padding(-8)
-                                .allowsHitTesting(false).accessibilityHidden(true)
-                        }
-                    }
-                    .padding(.horizontal, 16).padding(.vertical, 8)
                 }
-            }.id(folder?.id)
+                .background {
+                    if asList {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(surface).padding(-8)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+                .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 24)
+            }
+        }
+        .background(Calc84Palette.color(.canvas, theme: theme))
+        .navigationTitle(folder?.name ?? "Albums")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                browserActions(folder, count: count)
+            }
         }
     }
 
@@ -327,61 +281,46 @@ struct AlbumLibraryView: View {
                     .accessibilityIdentifier("album.addToFolder").disabled(busy)
             }
         } else if scope == .folders {
-            ContentUnavailableView {
-                Label("No Folders", systemImage: "folder")
-            } description: {
-                Text("Folders keep related albums together.")
-            } actions: { Button("New Folder") { creation = .folder }.disabled(busy) }
+            ContentUnavailableView("No Folders", systemImage: "folder",
+                                   description: Text("Tap + to create a folder."))
+        } else if scope == .albums && !directory.folders.isEmpty {
+            ContentUnavailableView("No Albums Here", systemImage: "rectangle.stack",
+                                   description: Text("Clear the filter to open a folder or tap + to create an album."))
         } else {
-            ContentUnavailableView {
-                Label("No Albums", systemImage: "rectangle.stack")
-            } description: {
-                Text("Select snaps in Library and choose Add to Album.")
-            } actions: { Button("New Album") { creation = .album }.disabled(busy) }
+            ContentUnavailableView("No Albums", systemImage: "rectangle.stack",
+                                   description: Text("Tap + to create an album or folder."))
         }
     }
 
-    private func browserHeader(_ folder: AlbumFolder?, count: Int) -> some View {
-        let title = Text(folder?.name ?? "Albums").font(.title2.bold())
-            .frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
-        return VStack(spacing: 6) {
-            HStack(spacing: 8) {
-                Button {
-                    if folder != nil { folderID = nil } else { allAlbums = false }
-                } label: { browserSymbol("chevron.backward") }
-                .accessibilityLabel(folder == nil ? "Back to Collections" : "Back to Albums")
-                if !textSize.isAccessibilitySize { title.lineLimit(2) }
-                else { Spacer(minLength: 0) }
-                Button(action: lock) { browserSymbol("lock") }.accessibilityLabel("Lock & Return to Calculator")
-                if let folder {
-                    Button { folderAction = .add(folder) } label: { browserSymbol("plus") }
-                        .accessibilityLabel("Add Albums").disabled(busy)
-                    Menu { folderCommands(folder) } label: { browserSymbol("ellipsis") }
-                        .menuOrder(.fixed).accessibilityLabel("Folder Options")
-                        .accessibilityIdentifier("album.folderOptions")
-                } else {
-                    Menu {
-                        Button("New Album", systemImage: "rectangle.stack.badge.plus") { creation = .album }
-                        Button("New Folder", systemImage: "folder.badge.plus") { creation = .folder }
-                    } label: { browserSymbol("plus") }
-                    .accessibilityLabel("Create Album or Folder").disabled(busy)
-                    albumOptions(count: count)
-                }
+    @ViewBuilder private func browserActions(_ folder: AlbumFolder?, count: Int) -> some View {
+        if let folder {
+            Button("Add Albums", systemImage: "plus") { folderAction = .add(folder) }
+                .labelStyle(.iconOnly).disabled(busy)
+            Menu("Folder Options", systemImage: "ellipsis") {
+                folderCommands(folder)
+                Divider()
+                lockCommand
             }
-            if textSize.isAccessibilitySize { title }
-        }.padding(.horizontal, 16).padding(.vertical, 8)
+            .labelStyle(.iconOnly).menuOrder(.fixed)
+            .accessibilityIdentifier("album.folderOptions")
+        } else {
+            Menu("Create Album or Folder", systemImage: "plus") {
+                Button("New Album", systemImage: "rectangle.stack.badge.plus") { creation = .album }
+                Button("New Folder", systemImage: "folder.badge.plus") { creation = .folder }
+            }
+            .labelStyle(.iconOnly).menuOrder(.fixed)
+            .accessibilityIdentifier("collections.add")
+            .disabled(busy)
+            albumOptions(count: count)
+        }
     }
 
-    private func browserSymbol(_ symbol: String) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: 19, weight: .medium))
-            .foregroundStyle(ink)
-            .frame(width: 44, height: 44)
-            .modifier(Calc84Glass(tint: .clear, shape: Circle()))
+    private var lockCommand: some View {
+        Button("Lock & Return to Calculator", systemImage: "lock.fill", action: lock)
     }
 
     private func albumOptions(count: Int) -> some View {
-        Menu {
+        Menu("Album Options", systemImage: "ellipsis") {
             ControlGroup {
                 Button("Album Cover", systemImage: "square.grid.2x2") { asList = false }
                     .accessibilityAddTraits(asList ? [] : .isSelected)
@@ -405,10 +344,10 @@ struct AlbumLibraryView: View {
                     Label("Folders", systemImage: "folder").tag(Scope.folders)
                 }.pickerStyle(.inline)
             }
-            Button("New Folder", systemImage: "folder.badge.plus") { creation = .folder }
-                .disabled(vault.busy || !vault.unlocked)
-        } label: { browserSymbol("ellipsis") }
-        .menuOrder(.fixed)
+            Divider()
+            lockCommand
+        }
+        .labelStyle(.iconOnly).menuOrder(.fixed)
         .accessibilityLabel("Album Options")
         .accessibilityValue("\(displaySort.rawValue), \(asList ? "List View" : "Album Cover"), \(scope.rawValue)")
         .accessibilityIdentifier("album.options")
@@ -422,15 +361,11 @@ struct AlbumLibraryView: View {
         }.disabled(vault.busy || !vault.unlocked)
     }
 
-    private func folders(_ names: [String], list: Bool, side: CGFloat? = nil) -> some View {
-        let counts = names.reduce(into: [UUID: Int]()) { result, name in
-            if let id = directory.folderID(for: name) { result[id, default: 0] += 1 }
-        }
+    private func folders(_ children: [UUID: [String]], list: Bool, side: CGFloat? = nil) -> some View {
         let sorted = directory.folders(sortedBy: displaySort)
         return ForEach(sorted) { folder in
-            coverCard(folder.name, count: counts[folder.id] ?? 0, list: list, folder: true, tiles: []) {
-                folderID = folder.id
-                allAlbums = true
+            coverCard(folder.name, count: children[folder.id]?.count ?? 0, list: list, folder: true, tiles: []) {
+                open("folder:" + folder.id.uuidString)
             }
             .frame(width: side, height: side)
             .contextMenu { folderCommands(folder) }
@@ -440,10 +375,10 @@ struct AlbumLibraryView: View {
         }
     }
 
-    private func album(_ name: String, values: [VaultItem], list: Bool) -> some View {
+    private func album(_ name: String, list: Bool) -> some View {
         let preference = vault.albumPreferences[name] ?? .init()
-        let tiles = preference.coverItems(in: values, album: name)
-        return coverCard(name, count: values.count, list: list, pinned: preference.pinned, tiles: tiles) {
+        let cover = memberships.cover(named: name, preference: preference)
+        return coverCard(name, count: cover.count, list: list, pinned: preference.pinned, tiles: cover.tiles) {
             open("album:" + name)
         }
         .contextMenu {
@@ -496,7 +431,7 @@ struct AlbumLibraryView: View {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 Text(name).multilineTextAlignment(.leading)
                                     .lineLimit(textSize.isAccessibilitySize ? 3 : 2)
-                                if allAlbums && pinned {
+                                if route != nil && pinned {
                                     Image(systemName: "pin.fill").font(.caption)
                                         .fixedSize().accessibilityHidden(true)
                                 }

@@ -75,7 +75,13 @@ extension Calc84UITests {
         XCTAssertTrue(recentlyDeleted.waitForExistence(timeout: 5))
 
         try captureCalculator("collections")
-        for label in ["Favorites", "Duplicates", "Hidden"] {
+        let settings = app.buttons["collections.settings"].firstMatch
+        let create = app.buttons["collections.add"].firstMatch
+        waitForInteractive(settings)
+        XCTAssertFalse(create.exists)
+        XCTAssertFalse(app.buttons["Duplicates"].exists)
+        XCTAssertFalse(app.buttons["album.smart.large"].exists)
+        for label in ["Favorites", "Hidden", "Recently Deleted"] {
             let shortcut = app.buttons[label].firstMatch
             XCTAssertTrue(shortcut.isHittable, label)
             XCTAssertGreaterThanOrEqual(shortcut.frame.height, 43.9, label)
@@ -84,11 +90,40 @@ extension Calc84UITests {
         XCTAssertTrue(app.staticTexts["No Favs Yet"].waitForExistence(timeout: 8))
         collections.tap()
         XCTAssertTrue(recentlyDeleted.waitForExistence(timeout: 8))
-        app.buttons["Duplicates"].firstMatch.tap()
-        let duplicates = app.navigationBars["Exact Copies"]
-        XCTAssertTrue(duplicates.waitForExistence(timeout: 8))
-        duplicates.buttons["Done"].tap()
-        XCTAssertTrue(duplicates.waitForNonExistence(timeout: 8))
+        app.buttons["Hidden"].firstMatch.tap()
+        let hidden = app.navigationBars["Hidden"]
+        XCTAssertTrue(hidden.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["No Hidden Items"].waitForExistence(timeout: 8))
+        let show = app.buttons["preview.temporary"].firstMatch
+        XCTAssertTrue(show.exists)
+        XCTAssertFalse(show.isEnabled)
+        XCTAssertFalse(app.segmentedControls.buttons["Visible"].exists)
+        XCTAssertFalse(hidden.buttons["Done"].exists)
+        hidden.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(hidden.waitForNonExistence(timeout: 8))
+
+        let directory = app.descendants(matching: .any).matching(identifier: "album.seeAll").firstMatch
+        waitForInteractive(directory)
+        XCTAssertEqual(directory.label, "Albums & Folders")
+        directory.tap()
+        let albums = app.navigationBars["Albums"]
+        XCTAssertTrue(albums.waitForExistence(timeout: 8))
+        XCTAssertFalse(albums.buttons["Done"].exists)
+        waitForInteractive(create)
+        create.tap()
+        let addAlbum = app.buttons["New Album"].firstMatch
+        waitForInteractive(addAlbum)
+        XCTAssertTrue(app.buttons["New Folder"].firstMatch.isHittable)
+        addAlbum.tap()
+        let draft = app.navigationBars["New Album"]
+        XCTAssertTrue(draft.waitForExistence(timeout: 8))
+        XCTAssertFalse(draft.buttons["Create"].isEnabled)
+        draft.buttons["Cancel"].tap()
+        XCTAssertTrue(draft.waitForNonExistence(timeout: 8))
+        waitForInteractive(albums.buttons.element(boundBy: 0))
+        albums.buttons.element(boundBy: 0).tap()
+        waitForInteractive(settings)
+        XCTAssertFalse(create.exists)
 
         search.tap()
         assertLibraryTabSelected("Search")

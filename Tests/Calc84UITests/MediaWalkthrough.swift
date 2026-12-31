@@ -97,29 +97,29 @@ extension Calc84UITests {
         XCTAssertFalse(first.isSelected)
         checkGrid(columns: 5)
 
-        let newAlbum = app.buttons["album.new"]
-        let collectionsAdd = app.buttons["collections.add"]
-        let seeAll = app.buttons["album.seeAll"]
-        visit(collections, showing: collectionsAdd)
-        checkTarget(settings, beside: [collectionsAdd])
+        let createMenu = app.buttons["collections.add"].firstMatch
+        let albumOptions = app.buttons["album.options"].firstMatch
+        let directoryLink = app.descendants(matching: .any).matching(identifier: "album.seeAll").firstMatch
+        visit(collections, showing: settings)
+        checkTarget(settings)
+        XCTAssertFalse(createMenu.exists)
+        XCTAssertFalse(app.buttons["New Album"].exists || app.buttons["See All Albums"].exists)
         let utilities = app.descendants(matching: .any).matching(identifier: "album.utilities").firstMatch
-        let moreUtilities = app.buttons["album.moreUtilities"]
+        let collapse = app.buttons["album.collapseUtilities"].firstMatch
         let anniversary = app.buttons["album.smart.anniversary"]
         let deleted = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Recently Deleted")).firstMatch
         func card(_ name: String, _ summary: String, line: UInt = #line) -> XCUIElement {
             let exact = NSPredicate(format: "label == %@", name + ", " + summary)
             let matches = app.buttons.matching(exact)
             let button = matches.firstMatch
-            // A new card replaces the All Items placeholder after the sheet
-            // dismisses. Wait for the button before sending any scroll gesture.
+            // Wait for the card after a creation sheet dismisses.
             if !button.waitForExistence(timeout: 5) {
                 // Only aggregate counts and flags. Never print a library label.
                 let all = app.descendants(matching: .any)
                 let cards = NSPredicate(format: "identifier == 'album.card' OR identifier == 'folder.card'")
                 let prefix = all.matching(NSPredicate(format: "label BEGINSWITH %@", name)).count
-                let placeholder = app.buttons["All Items, 2 items"].exists
-                let heading = all.matching(identifier: "album.previews").firstMatch
-                let expanded = heading.exists && heading.value as? String == "Expanded"
+                let placeholder = app.staticTexts["No Albums"].exists
+                let expanded = albumOptions.exists
                 print("QA_CARD line=\(line) cards=\(all.matching(cards).count) buttons=\(app.buttons.matching(cards).count) exact=\(all.matching(exact).count) prefix=\(prefix) placeholder=\(placeholder) expanded=\(expanded)")
             }
             XCTAssertEqual(matches.count, 1, "Expected a unique album or folder button with its count", line: line)
@@ -134,31 +134,70 @@ extension Calc84UITests {
             ready(row, line: line)
             XCTAssertLessThan(row.frame.maxY, tabs.frame.minY, line: line)
         }
-        func expandSmartAlbums() {
-            if !anniversary.exists {
-                revealSmartAlbum(moreUtilities)
-                moreUtilities.tap()
-            }
+        func openUtilities() {
+            revealSmartAlbum(utilities)
+            utilities.tap()
+            XCTAssertTrue(app.navigationBars["Utilities"].waitForExistence(timeout: 5))
             revealSmartAlbum(anniversary)
         }
         checkTarget(utilities)
+        checkTarget(collapse, beside: [utilities])
         ready(deleted)
-        expandSmartAlbums()
+        let favoriteShortcut = app.buttons["Favorites"].firstMatch
+        let hiddenShortcut = app.buttons["Hidden"].firstMatch
+        ready(favoriteShortcut)
+        ready(hiddenShortcut)
+        XCTAssertEqual(favoriteShortcut.frame.midX, hiddenShortcut.frame.midX, accuracy: 1)
+        XCTAssertEqual(favoriteShortcut.frame.midX, deleted.frame.midX, accuracy: 1)
+        XCTAssertLessThan(favoriteShortcut.frame.maxY, hiddenShortcut.frame.minY)
+        XCTAssertLessThan(hiddenShortcut.frame.maxY, deleted.frame.minY)
+        XCTAssertLessThan(deleted.frame.width, app.frame.width * 0.8)
+        XCTAssertFalse(app.buttons["album.moreUtilities"].exists)
+        openUtilities()
+        for title in ["Favorites", "Hidden", "Recently Deleted", "Captured by Me", "Unprotected", "Videos", "Screenshots", "On This Day"] {
+            let row = app.buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
+            ready(row)
+            let value = row.value as? String
+            if title == "Hidden" || title == "Recently Deleted" {
+                XCTAssertEqual(value, "Locked")
+            } else {
+                XCTAssertNotNil(value.flatMap { Int($0) })
+            }
+        }
+        XCTAssertFalse(app.buttons["Duplicates"].exists || app.buttons["Large Files"].exists || app.buttons["All Items"].exists)
+        XCTAssertFalse(app.buttons["Documents"].exists)
         try captureCalculator("walk-utilities")
-        revealSmartAlbum(utilities)
-        utilities.tap()
-        XCTAssertTrue(anniversary.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(moreUtilities.waitForNonExistence(timeout: 5))
+        verifyUtilitiesOrder()
+        ready(collapse)
+        collapse.tap()
+        XCTAssertTrue(deleted.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(collapse.value as? String, "Collapsed")
+        checkTarget(utilities)
+        checkTarget(directoryLink)
         try captureCalculator("walk-collapsed")
         visit(library, showing: app.buttons["library.filterMenu"])
-        visit(collections, showing: collectionsAdd)
+        visit(collections, showing: settings)
         ready(utilities)
-        XCTAssertFalse(anniversary.exists || moreUtilities.exists)
-        utilities.tap()
+        XCTAssertFalse(deleted.exists)
+        XCTAssertEqual(collapse.value as? String, "Collapsed")
+        collapse.tap()
         ready(deleted)
+        func openDirectory() {
+            revealSmartAlbum(directoryLink)
+            XCTAssertEqual(directoryLink.label, "Albums & Folders")
+            directoryLink.tap()
+            ready(createMenu)
+            ready(albumOptions)
+            XCTAssertTrue(app.navigationBars["Albums"].exists)
+            XCTAssertFalse(createMenu.frame.intersects(albumOptions.frame))
+            XCTAssertFalse(settings.exists)
+        }
         func createAlbum(_ title: String, capture: Bool = false) throws {
-            revealSmartAlbum(newAlbum)
-            checkTarget(newAlbum)
+            openDirectory()
+            createMenu.tap()
+            let newAlbum = app.buttons["New Album"].firstMatch
+            ready(newAlbum)
+            XCTAssertTrue(app.buttons["New Folder"].firstMatch.exists)
             newAlbum.tap()
             let creation = app.navigationBars["New Album"]
             let create = creation.buttons["Create"]
@@ -177,6 +216,13 @@ extension Calc84UITests {
         }
         try createAlbum("Coast", capture: true)
         revealSmartAlbum(card("Coast", "0 items"))
+        // Native navigation must allow an interactive edge swipe from Albums
+        // back to Collections, including after presenting a creation sheet.
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.52))
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.52)))
+        ready(settings)
+        XCTAssertTrue(createMenu.waitForNonExistence(timeout: 5))
+        revealSmartAlbum(directoryLink)
         visit(library, showing: app.buttons["library.filterMenu"])
         checkGrid(columns: 5)
 
@@ -246,10 +292,11 @@ extension Calc84UITests {
         XCTAssertTrue(library.isSelected)
         XCTAssertFalse(app.buttons["library.selection.delete"].exists)
 
-        visit(collections, showing: collectionsAdd)
-        revealSmartAlbum(seeAll)
+        visit(collections, showing: settings)
+        revealSmartAlbum(directoryLink)
         try captureCalculator("walk-collections")
-        collectionsAdd.tap()
+        openDirectory()
+        createMenu.tap()
         let newFolder = app.buttons["New Folder"].firstMatch
         ready(newFolder)
         XCTAssertTrue(app.buttons["New Album"].firstMatch.exists)
@@ -265,9 +312,6 @@ extension Calc84UITests {
         createFolder.tap()
         XCTAssertTrue(folderSheet.waitForNonExistence(timeout: 10))
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
-        ready(seeAll)
-        seeAll.tap()
-        let albumOptions = app.buttons["album.options"]
         ready(albumOptions)
         let garden = card("Garden", "2 items")
         let customize = app.buttons["album.customize"].firstMatch
@@ -319,8 +363,10 @@ extension Calc84UITests {
         XCTAssertTrue(addSheet.waitForNonExistence(timeout: 10))
         ready(coast)
         XCTAssertFalse(garden.exists)
-        let folderBack = app.buttons["Back to Albums"].firstMatch
-        checkTarget(folderBack, beside: [app.buttons["album.folderOptions"]])
+        let folderBack = app.navigationBars["Trips"].buttons.element(boundBy: 0)
+        ready(folderBack)
+        XCTAssertLessThan(folderBack.frame.midX, app.frame.midX)
+        XCTAssertFalse(folderBack.frame.intersects(app.buttons["album.folderOptions"].frame))
         try captureCalculator("walk-folder")
         folderBack.tap()
         let filled = card("Trips", "1 album")
@@ -551,10 +597,10 @@ extension Calc84UITests {
         // smart album, then pop back without touching the adjacent Lock button.
         visit(collections, showing: customize)
         XCTAssertTrue(album.waitForExistence(timeout: 5))
-        visit(collections, showing: collectionsAdd)
+        visit(collections, showing: settings)
         XCTAssertTrue(album.waitForNonExistence(timeout: 5))
         ready(utilities)
-        expandSmartAlbums()
+        openUtilities()
         let videos = app.buttons["album.smart.videos"]
         revealSmartAlbum(videos)
         videos.tap()
@@ -562,15 +608,15 @@ extension Calc84UITests {
         XCTAssertTrue(videoGrid.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["No Videos"].waitForExistence(timeout: 5))
         XCTAssertTrue(first.waitForNonExistence(timeout: 5))
-        visit(collections, showing: collectionsAdd)
+        back()
         XCTAssertTrue(videoGrid.waitForNonExistence(timeout: 5))
-        expandSmartAlbums()
+        ready(app.buttons["utilities.edit"].firstMatch)
+        back()
+        ready(settings)
 
         // Add an existing snap from inside an empty album. Membership
         // changes must not duplicate the original in the main Library.
         try createAlbum("Beach")
-        revealSmartAlbum(seeAll)
-        seeAll.tap()
         let beach = card("Beach", "0 items")
         ready(beach)
         beach.tap()
@@ -590,9 +636,60 @@ extension Calc84UITests {
         XCTAssertTrue(picker.waitForNonExistence(timeout: 10))
         ready(first)
         XCTAssertEqual(photos.count, 1)
+        back()
+        ready(createMenu)
+        ready(card("Beach", "1 item"))
+        XCTAssertTrue(filled.exists)
+        XCTAssertFalse(coast.exists)
         visit(library, showing: app.buttons["library.filterMenu"])
         ready(app.buttons["2 Snaps"])
         checkGrid(columns: 5)
+    }
+
+    /// Commit a drag, verify both the strip and a fresh Utilities page,
+    /// then restore the standard order for the remaining walkthrough.
+    private func verifyUtilitiesOrder() {
+        let edit = app.buttons["utilities.edit"].firstMatch
+        let save = app.buttons["utilities.save"].firstMatch
+        let reset = app.buttons["utilities.reset"].firstMatch
+        let heading = app.descendants(matching: .any).matching(identifier: "album.utilities").firstMatch
+        let entries = app.descendants(matching: .any)
+        let first = entries.matching(identifier: "utilities.row.favorites").firstMatch
+        let second = entries.matching(identifier: "utilities.row.hidden").firstMatch
+        let favorites = app.buttons["Favorites"].firstMatch
+        let hidden = app.buttons["Hidden"].firstMatch
+        waitForInteractive(edit)
+        edit.tap()
+        waitForInteractive(save)
+        waitForInteractive(reset)
+        XCTAssertTrue(first.waitForExistence(timeout: 5) && second.waitForExistence(timeout: 5))
+        XCTAssertLessThan(first.frame.midY, second.frame.midY)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let x = app.frame.width - 50
+        let grip = origin.withOffset(CGVector(dx: x, dy: second.frame.midY))
+        let destination = origin.withOffset(CGVector(dx: x, dy: first.frame.midY - 5))
+        grip.press(forDuration: 0.75, thenDragTo: destination, withVelocity: .slow, thenHoldForDuration: 0.35)
+        XCTAssertTrue(observeUI(timeout: 5) { first.exists && second.exists && second.frame.midY < first.frame.midY })
+        save.tap()
+        waitForInteractive(edit)
+        back()
+        waitForInteractive(heading)
+        waitForInteractive(hidden)
+        waitForInteractive(favorites)
+        XCTAssertLessThan(hidden.frame.midY, favorites.frame.midY)
+        heading.tap()
+        waitForInteractive(edit)
+        XCTAssertLessThan(hidden.frame.midY, favorites.frame.midY)
+        edit.tap()
+        waitForInteractive(reset)
+        reset.tap()
+        XCTAssertTrue(observeUI(timeout: 5) { first.exists && second.exists && first.frame.midY < second.frame.midY })
+        save.tap()
+        waitForInteractive(edit)
+        back()
+        waitForInteractive(heading)
+        waitForInteractive(favorites)
+        XCTAssertLessThan(favorites.frame.midY, hidden.frame.midY)
     }
 
     /// Both snaps start with the shared tag "coastal". Reopen the viewer

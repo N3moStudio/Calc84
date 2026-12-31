@@ -35,6 +35,21 @@ public struct AlbumDirectory: Codable, Equatable, Sendable {
 
     public func folderID(for album: String) -> UUID? { entries[album]?.folder }
 
+    /// Split the sorted album names once, including empty albums that have
+    /// preferences but no photos yet. A folder's children only appear inside it.
+    public func contents(of orderedAlbums: [String]) -> (root: [String], inFolders: [UUID: [String]]) {
+        var root = [String]()
+        var inFolders = [UUID: [String]]()
+        for name in orderedAlbums {
+            if let id = folderID(for: name) {
+                inFolders[id, default: []].append(name)
+            } else {
+                root.append(name)
+            }
+        }
+        return (root, inFolders)
+    }
+
     public func folders(sortedBy sort: AlbumSortOrder) -> [AlbumFolder] {
         folders.sorted {
             switch sort {

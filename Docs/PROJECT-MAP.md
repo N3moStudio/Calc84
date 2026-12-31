@@ -10,7 +10,7 @@ See [the active settings map](SETTINGS-FEATURE-MAP.md) and [design guidance](../
 | Album browsing | LibrarySmartAlbum.swift and AlbumLibraryView.swift group active items. MemoryGrid.swift provides month headings and the date scrubber. CaptureMetadataEditor.swift changes the stored date and coordinates. |
 | Backup verification | BackupHealth.swift, BackupHealthView.swift and PhotoBackupProof.swift scope checks to the library and connection. CloudConnectionTest.swift verifies test-only encrypted samples. |
 | Large uploads and recovery | CloudParts.swift handles segmented ciphertext. CloudRecoveryReview.swift and CloudRecoveryPicker.swift authenticate a snapshot and restore selected originals and related resources. |
-| Transfers and storage | OfflineTransferView.swift prepares a full encrypted archive. StorageOptimizerView.swift and StoragePlanning.swift provide duplicate review and provider forecasts. |
+| Transfers and storage | OfflineTransferView.swift prepares a full encrypted archive. StoragePlanning.swift provides provider forecasts. CameraSavesView.swift reports progress from the private CameraInbox. |
 | Credits and licenses | AboutView.swift displays the source license, credits, earlier MIT text and component notices from Resources. [Rights and notices](../NOTICE.md) define the scope. |
 
 ## November 22 backup replacement
@@ -80,7 +80,7 @@ See [UI redesign](UI-REDESIGN.md) and [new-chat handoff](NEW-CHAT-HANDOFF.md). T
 | Organization | `CalcCore/LibraryOrganization`, `VaultTypes`, `VaultRepository`, `AlbumTagEditor`, `AlbumLibraryView` | Optional memberships/tags, pins/covers, atomic writes, filtered cloud metadata and import ID mapping |
 | Private OCR | `LibraryTextSearch`, `PrivateSearchIndex` in `CalcCore/LibraryOrganization` | Opt-in Vision, encrypted local sidecar, bounded decoding, cancellation and batches |
 | Search | `LibraryContentStore`, `LibraryOrganization.matches` | AND-term matching across names, all albums, tags and recognized text |
-| Storage | `CalcCore/LibraryStorage`, `StorageOptimizerView`, `SharedFilesImportView`, `StoragePreflight` | Encrypted bytes, authenticated duplicate review, import/restore estimates |
+| Storage | `CalcCore/LibraryStorage`, `SharedFilesImportView`, `StoragePreflight` | Encrypted bytes, import/restore estimates |
 | Backup evidence | `BackupCoverageView`, `RecoveryEvidenceStore`, `CalcCore/BackupStatus`, `CloudBackupModel` | Exact snapshot/digest recovery matching and per-provider coverage |
 | Wallpaper editing | `WallpaperEditor`, `Wallpaper`, `CalcCore/AppearancePolicy` | Range/crop/still-frame preferences, source retention for public re-editing, private temp cleanup |
 | Verification | `LibraryToolsTests`, `test_recovery.py` | Migration, encrypted-index bounds/authentication, cloud metadata filtering, duplicate and wallpaper policy regressions |

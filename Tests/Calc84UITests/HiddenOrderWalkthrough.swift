@@ -81,7 +81,7 @@ extension Calc84UITests {
 
     func openOrderMenu(_ name: String, menu: XCUIElement, restored: Bool = false) {
         let library = app.buttons["library.filterMenu"].firstMatch
-        orderControl(library, value: "All, Date Captured, newest first")
+        orderControl(library, value: "All, Date Captured, oldest first")
         let collections = app.tabBars.firstMatch.buttons["Collections"]
         orderControl(collections)
         collections.tap()

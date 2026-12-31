@@ -73,9 +73,8 @@ struct PhotoLockView: View {
     @State private var removal: ProtectionRequest?
     @State private var temporarySession: UUID?
 
-    init(hiding: Bool = false, initiallyHidden: Bool = false) {
+    init(hiding: Bool = false) {
         mode = hiding ? .preview : .photo
-        _locked = State(initialValue: hiding && initiallyHidden)
     }
 
     init(cloudLock: Bool) {

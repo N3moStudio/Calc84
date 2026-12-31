@@ -42,7 +42,7 @@ public enum LibraryDateSource: String, CaseIterable, Sendable {
     case captured, imported
     public var title: String { self == .captured ? "Date Captured" : "Date Imported" }
 }
-public struct LibrarySection: Identifiable, Equatable {
+public struct LibrarySection: Identifiable, Equatable, Sendable {
     public let id: String
     public let date: Date
     public let items: [VaultItem]

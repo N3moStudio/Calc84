@@ -59,7 +59,9 @@ final class CaptureReceiptTests: XCTestCase {
         let video = try receipt(format: .movie, duration: 1.25)
         XCTAssertEqual(try db.acceptCapture(video, file: file), .imported)
         XCTAssertEqual(db.items.count, 3)
+        XCTAssertNil(old.capturedByMe)
         for item in db.items where item.id != old.id {
+            XCTAssertEqual(item.capturedByMe, true)
             XCTAssertTrue(item.visible && item.isPreviewHidden)
             XCTAssertEqual(item.captured, date)
             XCTAssertFalse(item.isDeletionProtected)
@@ -82,6 +84,29 @@ final class CaptureReceiptTests: XCTestCase {
             XCTAssertEqual(plan.itemIDs, [old.id])
             XCTAssertEqual(Set(plan.sources.keys), [old.id])
         }
+    }
+
+    func testOnlyCameraReceiptsSupplyOriginAndItSurvivesFilesRestoreAndImport() throws {
+        let password = VaultCode.generateRecovery()
+        let camera = VaultRepository(root: folder.appendingPathComponent("shoot"))
+        try camera.create(password: password)
+        let shot = try CaptureReceipt(id: UUID(), libraryID: camera.identifier(), format: .jpeg,
+                                      captured: date, digest: BackupCopy.digest(file))
+        XCTAssertEqual(try camera.acceptCapture(shot, file: file, thumbnail: Data([9])), .imported)
+        let other = try camera.add(data: Data([2, 3]), name: shot.format.name, contentType: "public.jpeg")
+        let archive = folder.appendingPathComponent("test.c84backup")
+        try camera.exportBackup(to: archive)
+        let restored = VaultRepository(root: folder.appendingPathComponent("restore"))
+        try restored.restore(from: archive, password: password)
+        XCTAssertEqual(restored.items.filter { $0.capturedByMe == true }.map(\.id), [shot.id])
+        XCTAssertTrue(restored.items.contains { $0.id == other.id && $0.capturedByMe == nil })
+        _ = try db.importBackup(restored, selected: [shot.id, other.id])
+        let imported = try XCTUnwrap(db.items.first { $0.capturedByMe == true })
+        XCTAssertTrue(imported.visible && imported.isPreviewHidden)
+        XCTAssertEqual(imported.added, restored.items.first { $0.id == shot.id }?.added)
+        XCTAssertEqual(imported.captured, date)
+        XCTAssertEqual(try db.contents(of: imported.id), still)
+        XCTAssertEqual(db.items.filter { $0.capturedByMe == true }.count, 1)
     }
 
     func testInterruptedReservationAndLostAcknowledgementDoNotDuplicateOrOverwrite() throws {

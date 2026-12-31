@@ -225,12 +225,8 @@ final class StudioAppearanceTests: XCTestCase {
         XCTAssertTrue(StudioQuery("Cloud Backups").matchesCloudCopies)
         XCTAssertTrue(StudioQuery("How Cloud Backups Work").matchesCloudCopies)
         XCTAssertTrue(StudioQuery("Code & Recovery").matchesPrivacy)
-        XCTAssertTrue(StudioQuery("Largest Items").matchesStorageOptimizer)
-        XCTAssertTrue(StudioQuery("Library Tools").matchesStorageOptimizer)
-        XCTAssertTrue(StudioQuery("Find Exact Copies").matchesStorageOptimizer)
         for text in ["Library size", "Originals and resources", "Stored resources"] {
             XCTAssertFalse(StudioQuery(text).matchesAbout)
-            XCTAssertFalse(StudioQuery(text).matchesStorageOptimizer)
         }
         for guide in BackupGuide.allCases {
             XCTAssertTrue(guide.matches(StudioQuery("help")))
@@ -255,12 +251,16 @@ final class StudioAppearanceTests: XCTestCase {
         XCTAssertFalse(StudioQuery("forgot code qzx").matchesPrivacy)
     }
 
-    func testLibrarySizeCountsOnlyCurrentResourcesOnce() {
-        let photo = UUID(), preview = UUID(), motion = UUID(), stale = UUID()
-        let report = LibraryStorageReport(encryptedBytes: 9000, searchBytes: 2000,
-            resourceBytes: [photo: 3000, preview: 250, motion: 1500, stale: 700])
-        XCTAssertEqual(report.librarySize(for: []), 0)
-        XCTAssertEqual(report.librarySize(for: [photo, preview, motion, preview]), 4750)
-        XCTAssertNil(report.librarySize(for: [photo, UUID()]))
+    func testCameraSavesSearchExcludesRetiredLibraryTools() {
+        for term in ["Camera Saves", "pending captures", "saved photos", "videos", "CAPTURES pending"] {
+            XCTAssertTrue(StudioQuery(term).matchesCameraSaves, term)
+        }
+        for term in ["Library Tools", "Largest Items", "Find Exact Copies", "Storage Optimizer",
+                     "Library size", "Stored resources", "Cloud Backups", "Camera Saves qzx"] {
+            XCTAssertFalse(StudioQuery(term).matchesCameraSaves, term)
+        }
+        XCTAssertFalse(StudioQuery("Camera Saves").matchesBackups)
+        XCTAssertFalse(StudioQuery("Camera Saves").matchesCloudCopies)
+        XCTAssertFalse(StudioQuery("Camera Saves").matchesPrivacy)
     }
 }

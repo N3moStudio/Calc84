@@ -1,6 +1,6 @@
 # Calc84 review status
 
-**0.17.0 (41) is a review candidate.** Development on `codex/calc84-finish-41` started from `review/native-36` in [N3moStudio/Calc84](https://github.com/N3moStudio/Calc84). The in-place rename preserved repository ID `1430640983` and the default branch `main`. Keep the installable IPA private.
+**0.17.0 (42) is in development.** Development on `codex/calc84-finish-41` started from `review/native-36` in [N3moStudio/Calc84](https://github.com/N3moStudio/Calc84). The in-place rename preserved repository ID `1430640983` and the default branch `main`. Keep the installable IPA private.
 
 ## Current iOS review scope
 
@@ -11,6 +11,10 @@ The current check selects the iPhone 17 Pro Max on iOS 26.2. The current suite u
 Record the commit, completed checks, failures and skips for each run. Historical results below apply only to the revisions tested. This scope leaves private delivery requirements unchanged.
 
 **Before updating an existing installation**, [create and verify a full backup](SETUP.md#before-updating). Keep the file outside the app and its recovery key separately.
+
+## Later Utilities work
+
+Keep these out of build 42. Revisit Duplicates with a dedicated photo review, QR Codes with on-device detection, and Map with location consent and hidden-preview checks. Retain import duplicate protection throughout.
 
 ## Build 41 baseline checklist
 

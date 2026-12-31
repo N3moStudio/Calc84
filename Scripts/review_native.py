@@ -123,7 +123,7 @@ PRIVACY = {UI + '/' + UI + '/' + name for name in (
 def edit_cases():
     app = {APP + '/' + name for name in (
         'LibraryContentStoreTests/testHiddenLivePhotoAndStillHaveTheSameExportAndDeletionNotices',
-        'LibraryContentStoreTests/testDuplicateLabelsProtectMatchingCopiesAndDistinguishPhotoLockFromExclusion',
+        'StudioAppearanceTests/testCameraSavesSearchExcludesRetiredLibraryTools',
         'LibraryContentStoreTests/testIdleIndexBatchesKeepGridStableAndChangedQueriesDropStaleSelections',
         'LibraryContentStoreTests/testUnreadablePhotosWaitForRetryWithoutBlockingNewImports',
         'LibraryContentStoreTests/testManualIndexingPauseSurvivesReopeningSettingsUntilExplicitResumeOrLock',
@@ -184,7 +184,7 @@ WALKS = {
 }
 DIRECTORY_SCREENS = ['folder', 'reminders', 'help', 'copies', 'access', 'replace', 'about',
                      'files-guide', 'key-guide', 'restore-guide', 'cloud-guide', 'code-guide', 'recovery-guide',
-                     'privacy-guide', 'notices', 'indexing', 'largest-items', 'optimizer']
+                     'privacy-guide', 'notices', 'indexing', 'camera-saves']
 COMPONENTS = ['activity-' + mark + '-' + state
               for mark in ('division', 'folded', 'keys', 'equals', 'bars', 'split', 'classic')
               for state in ('empty', 'answer', 'long')] + ['activity-type-empty', 'activity-type-long'] + [
@@ -1196,8 +1196,10 @@ class Review:
     def menu(self):
         # Use camera fixtures for success, denial and interruption. The
         # simulator itself exercises the unavailable state and Done.
-        tests = {m for m in expected(APP) if '/QuickCameraTests/' in m}
-        require(len(tests) >= 6, 'Missing camera checks')
+        suites = ('/QuickCameraTests/', '/CameraDeliveryTests/')
+        tests = {m for m in expected(APP) if any(suite in m for suite in suites)}
+        require(all(sum(suite in m for m in tests) >= minimum for suite, minimum in zip(suites, (14, 6))),
+                'Missing camera checks')
         failed = []
         try:
             self.xcode('camera', tests)

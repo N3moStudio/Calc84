@@ -2,7 +2,7 @@
 
 Calc84 combines a scientific calculator with a local encrypted library for photos, videos and files. It runs on iOS 17 or later. The calculator works offline. Optional cloud backups use your MEGA or Koofr account.
 
-**0.17.0 (41) is a review candidate.** This branch uses synthetic data for simulator testing. The current review covers the candidate alone. In-place updates from earlier builds remain unverified for this revision. No public download is offered.
+**0.17.0 (42) is in development.** This branch uses synthetic data for simulator testing. The current review covers the candidate alone. In-place updates from earlier builds remain unverified for this revision. No public download is offered.
 
 ## Before updating
 

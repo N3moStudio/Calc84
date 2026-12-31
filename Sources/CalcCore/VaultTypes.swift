@@ -37,6 +37,9 @@ public struct VaultItem: Codable, Identifiable, Equatable, Sendable {
     public var longitude: Double? = nil
     /// Older imports without PhotoKit classification can use filename hints.
     public var isScreenshot: Bool? = nil
+    /// Only a verified Calc84 camera receipt supplies this flag. Older
+    /// libraries have no reliable provenance, so don't infer it from a name.
+    public internal(set) var capturedByMe: Bool? = nil
     public var favorite: Bool? = nil
     // Absence preserves the original encoding for unprotected and older items.
     public internal(set) var deletionProtected: Bool? = nil

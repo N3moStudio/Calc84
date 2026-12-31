@@ -28,19 +28,6 @@ final class LibraryContentStoreTests: XCTestCase {
         XCTAssertTrue(ExportMediaView.showsLivePhotoGuidance([visible, paired]))
     }
 
-    func testDuplicateLabelsProtectMatchingCopiesAndDistinguishPhotoLockFromExclusion() throws {
-        let copy = try item("seed.jpg", metadata: ["deletionProtected": true])
-        let hidden = try item("seed.mov", type: "com.apple.quicktime-movie", metadata: ["previewHidden": true])
-        XCTAssertEqual(CopyReviewLabel.title(copy, number: 1, covered: true), "Copy 1 · Matches a hidden photo")
-        XCTAssertEqual(CopyReviewLabel.title(hidden, number: 2, covered: true), "Copy 2 · Hidden video")
-        XCTAssertEqual(CopyReviewLabel.title(copy, number: 1, covered: false), "seed.jpg")
-        let automatic = CloudBackupPolicy(mode: .automatic)
-        XCTAssertEqual(CopyReviewLabel.policy(automatic, item: copy), "paused by Photo Lock")
-        XCTAssertEqual(CopyReviewLabel.policy(.init(blocked: [copy.id]), item: copy), "Never Upload")
-        XCTAssertEqual(CopyReviewLabel.policy(.init(), item: hidden), "not selected")
-        XCTAssertEqual(CopyReviewLabel.policy(automatic, item: hidden), "eligible")
-    }
-
     func testAlbumEditorHidesTagsAndMembershipsForMixedAndHiddenSelections() throws {
         typealias Summary = AlbumTagEditor.SelectionSummary
         let photo = try item("seed.jpg", metadata: ["album": "Garden", "tags": ["flower", "day"]])
@@ -443,14 +430,17 @@ final class LibraryContentStoreTests: XCTestCase {
         let document = try item("book.pdf", type: "com.adobe.pdf", bytes: 99_999_999)
         let removed = try item("Screenshot.png", metadata: ["deletedAt": 5])
         let hidden = try item("Screenshot.png", metadata: ["isThumbnail": true])
-        let items = [old, byName, falseMatch, movie, document, removed, hidden]
+        let privateClip = try item("private.mov", type: "com.apple.quicktime-movie",
+                                   metadata: ["previewHidden": true, "capturedByMe": true, "captured": captured.timeIntervalSinceReferenceDate])
+        let privateShot = try item("Screenshot.png", metadata: ["previewHidden": true])
+        let items = [old, byName, falseMatch, movie, document, removed, hidden, privateClip, privateShot]
         var query = LibraryQuery(filter: "All", search: "", dateSource: .imported, newestFirst: true,
-                                 albumDay: today, unprotected: [old.id, movie.id, removed.id], includeSmartCounts: true)
+                                 albumDay: today, unprotected: [old.id, movie.id, removed.id, privateClip.id], includeSmartCounts: true)
         let store = LibraryContentStore()
         store.update(items: items, query: query)
         let expected: [LibrarySmartAlbum: Set<UUID>] = [
-            .screenshots: [old.id, byName.id], .videos: [movie.id], .documents: [document.id],
-            .anniversary: [old.id], .unprotected: [old.id, movie.id], .large: [movie.id]
+            .screenshots: [old.id, byName.id], .videos: [movie.id], .capturedByMe: [privateClip.id],
+            .anniversary: [old.id], .unprotected: [old.id, movie.id, privateClip.id]
         ]
         for group in LibrarySmartAlbum.allCases {
             XCTAssertEqual(store.smartCounts[group], expected[group]?.count)
@@ -467,6 +457,78 @@ final class LibraryContentStoreTests: XCTestCase {
         store.update(items: items, query: query)
         XCTAssertTrue(store.visible.isEmpty)
         XCTAssertNil(LibrarySmartAlbum(route: "album:Videos"))
+        XCTAssertNil(LibrarySmartAlbum(route: "smart:large"))
+        query.filter = "Hidden"
+        store.update(items: items, query: query)
+        XCTAssertEqual(Set(store.visible.map(\.id)), [privateClip.id, privateShot.id])
+        XCTAssertTrue(store.visible.allSatisfy(\.isPreviewHidden))
+        XCTAssertNil(LibrarySmartAlbum(route: "smart:documents"))
+        query.manualOrder = [privateShot.id, privateClip.id]
+        store.update(items: items, query: query)
+        XCTAssertEqual(store.sections.count, 1)
+        XCTAssertEqual(store.sections.first?.items.map(\.id), query.manualOrder)
+        query.manualOrder?.reverse()
+        store.update(items: items, query: query)
+        XCTAssertEqual(store.sections.first?.items.map(\.id), query.manualOrder)
+    }
+
+    func testAlbumDirectoryReusesMembershipsAndHonorsOrderAndCoverChanges() throws {
+        let later = try item("later.jpg", metadata: ["albums": ["Garden", "Trip"], "albumOrder": [2, 1]])
+        let earlier = try item("earlier.jpg", metadata: ["albums": ["Garden"], "albumOrder": [1], "favorite": true])
+        let unfiled = try item("unfiled.jpg")
+        let removed = try item("deleted.jpg", metadata: ["albums": ["Old"], "deletedAt": 5, "favorite": true])
+        let internalFile = try item("copy.jpg", metadata: ["albums": ["Old"], "isThumbnail": true])
+        let items = [later, earlier, unfiled, removed, internalFile]
+        let store = LibraryContentStore()
+        var query = LibraryQuery(filter: "All", search: "", dateSource: .captured, newestFirst: true,
+                                 includeSmartCounts: true)
+        XCTAssertNil(store.albumMemberships(matching: []))
+        XCTAssertNil(store.activeSmartCounts)
+        store.update(items: items, query: query)
+        let directory = try XCTUnwrap(store.albumMemberships(matching: items))
+        XCTAssertEqual(directory.count, 3)
+        XCTAssertEqual(directory.favoriteCount, 1)
+        XCTAssertEqual(directory.names, ["Garden", "Trip"])
+        XCTAssertNotNil(store.activeSmartCounts)
+        let automatic = directory.cover(named: "Garden", preference: .init())
+        XCTAssertEqual(automatic.tiles.map(\.id), [earlier.id, later.id])
+        let custom = directory.cover(named: "Garden", preference: .init(coverID: later.id))
+        XCTAssertEqual(custom.tiles.map(\.id), [later.id])
+        XCTAssertEqual(custom.count, 2)
+        query.filter = "album:Trip"
+        query.includeSmartCounts = false
+        store.update(items: items, query: query)
+        XCTAssertNil(store.activeSmartCounts)
+        XCTAssertTrue(store.albumMemberships(matching: items) === directory)
+        XCTAssertEqual(directory.cover(named: "Garden", preference: .init()), automatic)
+    }
+
+    func testAlbumDirectoryDiscardsStaleCoversOnHideRenameAndLock() throws {
+        var original = try item("one.jpg", metadata: ["albums": ["Garden"]])
+        let query = LibraryQuery(filter: "All", search: "", dateSource: .captured, newestFirst: false)
+        let store = LibraryContentStore()
+        store.update(items: [original], query: query)
+        let first = try XCTUnwrap(store.albumMemberships(matching: [original]))
+        XCTAssertEqual(first.cover(named: "Garden", preference: .init()).tiles, [original])
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [String: Any])
+        fields["previewHidden"] = true
+        original = try JSONDecoder().decode(VaultItem.self, from: JSONSerialization.data(withJSONObject: fields))
+        XCTAssertNil(store.albumMemberships(matching: [original]))
+        store.update(items: [original], query: query)
+        XCTAssertTrue(first.cover(named: "Garden", preference: .init()).tiles.isEmpty)
+        let hidden = try XCTUnwrap(store.albumMemberships(matching: [original]))
+        XCTAssertEqual(hidden.cover(named: "Garden", preference: .init()).tiles.first?.isPreviewHidden, true)
+        original.albums = ["Porch"]
+        store.update(items: [original], query: query)
+        XCTAssertTrue(hidden.names.isEmpty)
+        let renamed = try XCTUnwrap(store.albumMemberships(matching: [original]))
+        XCTAssertEqual(renamed.names, ["Porch"])
+        XCTAssertEqual(renamed.cover(named: "Porch", preference: .init()).count, 1)
+        store.update(items: [], query: query)
+        XCTAssertTrue(renamed.names.isEmpty)
+        XCTAssertTrue(renamed.cover(named: "Porch", preference: .init()).tiles.isEmpty)
+        XCTAssertNil(store.albumMemberships(matching: [original]))
+        XCTAssertEqual(store.albumMemberships(matching: [])?.count, 0)
     }
 
     func testAlbumCoverRequiresCurrentRouteAndRechecksConcealment() throws {

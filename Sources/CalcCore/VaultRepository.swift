@@ -426,7 +426,10 @@ public final class VaultRepository {
         }
 
         var main = try fileRecord(file, name, contentType, id: capture?.id ?? photoID ?? UUID())
-        if capture != nil { main.previewHidden = true }
+        if capture != nil {
+            main.previewHidden = true
+            main.capturedByMe = true
+        }
         main.isScreenshot = details.isScreenshot
         let motion = try companion.map { url -> VaultItem in
             var item = try fileRecord(url, "Live Photo video.mov", companionType ?? "com.apple.quicktime-movie")
@@ -853,19 +856,6 @@ public final class VaultRepository {
             if let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent), url.pathExtension == "enc" { resources[id] = bytes }
         }
         return .init(encryptedBytes: total, searchBytes: search, resourceBytes: resources)
-    }
-    public func duplicates() throws -> [DuplicateGroup] {
-        guard manifest != nil else { throw VaultError.locked }
-        let active = items.filter { $0.visible && $0.deletedAt == nil }
-        let candidates = Dictionary(grouping: active) { "\($0.contentType)|\($0.byteCount)|\($0.companionID != nil)" }.values.filter { $0.count > 1 }
-        var matches: [String: [UUID]] = [:]
-        for group in candidates {
-            for item in group.sorted(by: { $0.added < $1.added }) {
-                try Task.checkCancellation()
-                matches[try importSignature(item), default: []].append(item.id)
-            }
-        }
-        return matches.values.filter { $0.count > 1 }.map { DuplicateGroup(ids: $0) }.sorted { $0.id.uuidString < $1.id.uuidString }
     }
     public func remove(id: UUID) throws {
         try removeMany(ids: [id])
@@ -1775,6 +1765,7 @@ public final class VaultRepository {
                         // import times and location choices, including removed GPS.
                         if !detailsOnly && next.items[index].captured == nil { next.items[index].captured = item.captured }
                         if !detailsOnly && next.items[index].isScreenshot == nil { next.items[index].isScreenshot = item.isScreenshot }
+                        if !detailsOnly && item.capturedByMe == true { next.items[index].capturedByMe = true }
                         if item.isDeletionProtected { next.items[index].deletionProtected = true }
                         if item.isPreviewHidden { next.items[index].previewHidden = true }
                         restrictions[signature]?.apply(to: &next.items[index])
@@ -1818,6 +1809,7 @@ public final class VaultRepository {
                     var copy = VaultItem(id: id, name: resource.name, contentType: resource.contentType, byteCount: resource.byteCount, added: resource.added)
                     copy.captured = resource.captured; copy.duration = resource.duration
                     copy.isScreenshot = resource.isScreenshot
+                    copy.capturedByMe = resource.capturedByMe
                     copy.deletionProtected = resource.deletionProtected
                     copy.previewHidden = resource.previewHidden
                     if resource.id == item.id { restrictions[signature]?.apply(to: &copy) }
@@ -1936,6 +1928,7 @@ public final class VaultRepository {
             copy.captured = resource.captured; copy.duration = resource.duration
             copy.latitude = resource.latitude; copy.longitude = resource.longitude
             copy.isScreenshot = resource.isScreenshot; copy.favorite = resource.favorite
+            copy.capturedByMe = resource.capturedByMe
             copy.previewHidden = resource.previewHidden; copy.deletionProtected = resource.deletionProtected
             copy.tags = resource.tags
             if !resource.albumNames.isEmpty { copy.setAlbums(resource.albumNames) { _ in ordinal } }

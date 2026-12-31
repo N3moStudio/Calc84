@@ -411,7 +411,7 @@ final class LibraryToolsTests: XCTestCase {
         XCTAssertFalse(try repo.searchIndex().enabled)
         XCTAssertLessThanOrEqual(PrivateSearchIndex.bounded(String(repeating: "📷", count: 4000)).utf8.count, 4096)
     }
-    func testExactDuplicatesIncludeLiveMotionAndExcludeDeletedItems() throws {
+    func testBackupReviewDistinguishesLiveMotionAndExcludesDeletedSourceItems() throws {
         let repo = try library()
         let a = try item(repo), b = try item(repo), deleted = try item(repo)
         try repo.update(id: deleted.id, deleted: true)
@@ -420,8 +420,15 @@ final class LibraryToolsTests: XCTestCase {
         let motionB = try repo.add(data: Data("motion two".utf8), name: "two.mov", contentType: "com.apple.quicktime-movie")
         try repo.associate(primary: liveA.id, companion: motionA.id, thumbnail: nil)
         try repo.associate(primary: liveB.id, companion: motionB.id, thumbnail: nil)
-        let result = try repo.duplicates()
-        XCTAssertEqual(result.count, 1); XCTAssertEqual(Set(result[0].ids), [a.id, b.id])
+        let destination = try library()
+        let input = ReviewSource(id: UUID(), root: repo.root, credential: try repo.credential())
+        let result = try destination.review([input])
+        XCTAssertEqual(result.matches.count, 3)
+        XCTAssertEqual(Set(result.incoming.map(\.item)), [a.id, b.id, liveA.id, liveB.id])
+        let pair = try XCTUnwrap(result.matches.first { $0.copies.count == 2 })
+        XCTAssertEqual(Set(pair.copies.map(\.item.id)), [a.id, b.id])
+        XCTAssertEqual(result.suggested.count, 3)
+        XCTAssertTrue(destination.items.isEmpty)
         XCTAssertEqual(repo.items.count, 7)
     }
     func testSearchCiphertextCannotBeOpenedByAnotherLibrary() throws {
@@ -463,10 +470,14 @@ final class LibraryToolsTests: XCTestCase {
         let repo = try library(), photo = try item(repo)
         let motion = try repo.add(data: Data(repeating: 4, count: 250), name: "motion", contentType: "public.movie")
         try repo.associate(primary: photo.id, companion: motion.id, thumbnail: nil)
-        let primary = try XCTUnwrap(repo.items.first { $0.id == photo.id })
         let report = try repo.storageReport()
-        XCTAssertEqual(report.bytes(for: primary), (report.resourceBytes[photo.id] ?? 0) + (report.resourceBytes[motion.id] ?? 0))
-        XCTAssertGreaterThan(report.encryptedBytes, report.bytes(for: primary))
+        let forecast = CloudStorageForecast(items: repo.items, report: report, policy: .init(mode: .automatic),
+                                            receipt: nil, libraryID: UUID())
+        let originalBytes = try XCTUnwrap(report.resourceBytes[photo.id])
+        let motionBytes = try XCTUnwrap(report.resourceBytes[motion.id])
+        XCTAssertEqual(forecast.eligibleCount, 1)
+        XCTAssertEqual(forecast.pendingBytes, originalBytes + motionBytes)
+        XCTAssertGreaterThan(report.encryptedBytes, forecast.pendingBytes)
         XCTAssertEqual(report.searchBytes, 0)
         XCTAssertEqual(StorageBudget.required(sourceBytes: Int64.max, copies: 3), Int64.max)
         XCTAssertEqual(StorageBudget.required(sourceBytes: -1, copies: 3), StorageBudget.reserve)

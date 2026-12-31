@@ -293,14 +293,13 @@ final class Calc84UITests: XCTestCase {
         let collections = libraryTabBar.buttons["Collections"]
         XCTAssertTrue(collections.waitForExistence(timeout: 8), file: file, line: line)
         if !collections.isSelected { collections.tap() }
-        let add = app.buttons["collections.add"].firstMatch
+        let gear = app.buttons["collections.settings"].firstMatch
         // Returning to Collections may restore an album. Reselect to get
         // the root gear instead of opening that album’s customization sheet.
-        if !add.waitForExistence(timeout: 2) { collections.tap() }
-        XCTAssertTrue(add.waitForExistence(timeout: 5), file: file, line: line)
+        if !observeUI(timeout: 2, { gear.exists && gear.isHittable }) { collections.tap() }
+        waitForInteractive(gear, file: file, line: line)
         XCTAssertTrue(collections.isSelected, file: file, line: line)
-        let gear = app.buttons["collections.settings"].firstMatch
-        XCTAssertTrue(gear.waitForExistence(timeout: 5) && gear.isHittable, file: file, line: line)
+        XCTAssertFalse(app.buttons["collections.add"].exists, file: file, line: line)
         XCTAssertEqual(gear.label, "Settings", file: file, line: line)
         gear.tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 8), file: file, line: line)
@@ -912,21 +911,36 @@ final class Calc84UITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(add.frame.height, 43.9)
         XCTAssertGreaterThanOrEqual(add.frame.width, 43.9)
 
-        // The Collections shortcut should open the covered items directly,
-        // with the same consent and selection protections as the manager.
-        libraryTabBar.buttons["Collections"].tap()
+        // Hidden is a browsable album. Only the Settings manager can change
+        // the stored preview flags through the Visible / Hidden picker.
         let hiddenShortcut = app.buttons["Hidden"].firstMatch
-        waitForInteractive(hiddenShortcut)
-        hiddenShortcut.tap()
-        let hiddenManager = app.navigationBars["Hide Preview"]
-        XCTAssertTrue(hiddenManager.waitForExistence(timeout: 8))
-        let segment = app.segmentedControls.buttons["Hidden"].firstMatch
-        waitForInteractive(segment)
-        XCTAssertTrue(segment.isSelected)
-        try checkCover()
-        XCTAssertFalse(app.buttons["preview.apply"].firstMatch.isEnabled)
+        let hiddenAlbum = app.navigationBars["Hidden"]
         let hiddenSort = app.buttons["hidden.sortMenu"].firstMatch
-        waitForInteractive(hiddenSort)
+        let temporary = app.buttons["preview.temporary"].firstMatch
+        let end = app.buttons["preview.end"].firstMatch
+        func openHidden() {
+            libraryTabBar.buttons["Collections"].tap()
+            waitForInteractive(hiddenShortcut)
+            hiddenShortcut.tap()
+            XCTAssertTrue(hiddenAlbum.waitForExistence(timeout: 8))
+            waitForInteractive(hiddenSort)
+            XCTAssertFalse(app.segmentedControls.buttons["Visible"].exists)
+            XCTAssertFalse(app.segmentedControls.buttons["Hidden"].exists)
+            XCTAssertFalse(app.buttons["preview.apply"].exists)
+            XCTAssertFalse(hiddenAlbum.buttons["Done"].exists)
+        }
+        func backFromHidden() {
+            let previous = hiddenAlbum.buttons.element(boundBy: 0)
+            waitForInteractive(previous)
+            previous.tap()
+            XCTAssertTrue(hiddenAlbum.waitForNonExistence(timeout: 8))
+            waitForInteractive(hiddenShortcut)
+        }
+        openHidden()
+        try checkCover()
+        waitForInteractive(temporary)
+        XCTAssertLessThan(temporary.frame.midX, hiddenSort.frame.midX)
+        XCTAssertGreaterThanOrEqual(min(temporary.frame.height, temporary.frame.width), 43.9)
         hiddenSort.tap()
         waitForInteractive(app.buttons["Date Imported"].firstMatch)
         XCTAssertTrue(app.buttons["Custom Order"].exists)
@@ -935,8 +949,7 @@ final class Calc84UITests: XCTestCase {
         app.buttons["Date Imported"].tap()
         XCTAssertTrue(app.buttons["Date Imported"].waitForNonExistence(timeout: 5))
         XCTAssertEqual(hiddenSort.value as? String, "Date Imported, newest first")
-        hiddenManager.buttons["Done"].tap()
-        XCTAssertTrue(hiddenManager.waitForNonExistence(timeout: 8))
+        backFromHidden()
 
         openLibrarySettings()
         let manager = app.buttons["settings.hidePreview"].firstMatch
@@ -1062,35 +1075,40 @@ final class Calc84UITests: XCTestCase {
         app.terminate()
         app.launch()
         resumeAfterLock()
-        XCTAssertEqual(app.buttons["library.filterMenu"].firstMatch.value as? String, "All, Date Captured, newest first")
+        XCTAssertEqual(app.buttons["library.filterMenu"].firstMatch.value as? String, "All, Date Captured, oldest first")
 
-        func openHidden() {
-            libraryTabBar.buttons["Collections"].tap()
-            waitForInteractive(hiddenShortcut)
-            hiddenShortcut.tap()
-            waitForInteractive(hiddenSort)
-            XCTAssertEqual(hiddenSort.value as? String, "Date Imported, newest first")
-        }
-        func returnToLibrary() {
-            hiddenManager.buttons["Done"].tap()
-            XCTAssertTrue(hiddenManager.waitForNonExistence(timeout: 8))
-            let library = libraryTabBar.buttons["Library"]
-            waitForInteractive(library)
-            library.tap()
-            waitForInteractive(app.buttons["library.filterMenu"].firstMatch)
+        func checkTemporaryStatus(_ title: String, ending: Bool) {
+            backFromHidden()
+            openLibrarySettings()
+            reveal(manager)
+            waitForInteractive(manager)
+            manager.tap()
+            XCTAssertTrue(app.navigationBars["Hide Preview"].waitForExistence(timeout: 8))
+            waitForInteractive(end)
+            XCTAssertEqual(end.label, "End Now")
+            XCTAssertTrue(app.staticTexts[title].exists)
+            let limit = NSPredicate(format: "label BEGINSWITH 'Until ' AND label ENDSWITH 'or session end'")
+            XCTAssertTrue(app.staticTexts.matching(limit).firstMatch.exists)
+            if ending {
+                end.tap()
+                waitForInteractive(temporary)
+                XCTAssertFalse(app.staticTexts[title].exists)
+            }
+            back()
+            closeLibrarySettings()
         }
         openHidden()
+        XCTAssertEqual(hiddenSort.value as? String, "Date Imported, newest first")
         waitForInteractive(covered)
         XCTAssertFalse(photo.exists)
         try startTemporaryPreview(skipPromptsOnly: false)
         waitForThumbnail()
-        let end = app.buttons["preview.end"].firstMatch
-        XCTAssertEqual(end.label, "End Now")
-        end.tap()
+        checkTemporaryStatus("Previews visible", ending: true)
         try checkCover()
 
+        openHidden()
         try startTemporaryPreview(skipPromptsOnly: true)
-        returnToLibrary()
+        checkTemporaryStatus("Prompts paused", ending: false)
         try checkCover()
         covered.tap()
         waitForStableControl(options)
@@ -1100,9 +1118,12 @@ final class Calc84UITests: XCTestCase {
         XCTAssertFalse(photo.exists)
         openHidden()
         waitForStableControl(end)
+        XCTAssertEqual(end.label, "End Temporary Access")
         end.tap()
-        waitForInteractive(app.buttons["preview.temporary"].firstMatch)
-        returnToLibrary()
+        waitForInteractive(temporary)
+        backFromHidden()
+        libraryTabBar.buttons["Library"].tap()
+        waitForInteractive(app.buttons["library.filterMenu"].firstMatch)
         ask(); no.tap()
         waitForInteractive(covered)
     }
@@ -1148,10 +1169,9 @@ final class Calc84UITests: XCTestCase {
         XCTAssertEqual(confirm.label, skipPromptsOnly ? "Skip Prompts" : "Show Previews")
         confirm.tap()
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 8))
-        waitForStableControl(app.buttons["preview.end"].firstMatch)
-        XCTAssertTrue(app.staticTexts[skipPromptsOnly ? "Prompts paused" : "Previews visible"].exists)
-        let timeLimit = NSPredicate(format: "label BEGINSWITH 'Until ' AND label ENDSWITH 'or session end'")
-        XCTAssertTrue(app.staticTexts.matching(timeLimit).firstMatch.exists)
+        let end = app.buttons["preview.end"].firstMatch
+        waitForStableControl(end)
+        XCTAssertEqual(end.label, "End Temporary Access")
     }
 
     func testOriginalDeletionDenial() throws {
@@ -1339,7 +1359,7 @@ final class Calc84UITests: XCTestCase {
 
         collectionsTab.tap()
         assertLibraryTabSelected("Collections")
-        XCTAssertTrue(app.buttons["album.moreUtilities"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["album.collapseUtilities"].waitForExistence(timeout: 10))
         let deleted = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Recently Deleted")).firstMatch
         reveal(deleted); deleted.tap()
         let nothingDeleted = app.staticTexts["Nothing Deleted"]
@@ -1355,7 +1375,7 @@ final class Calc84UITests: XCTestCase {
         XCTAssertTrue(app.buttons["Oldest First"].waitForNonExistence(timeout: 5))
         XCTAssertEqual(trashSort.value as? String, "Date Captured, oldest first")
         libraryTab.tap()
-        XCTAssertEqual(menu.value as? String, "Photos, Date Captured, newest first")
+        XCTAssertEqual(menu.value as? String, "Photos, Date Captured, oldest first")
         XCTAssertTrue(app.staticTexts["No Photos"].waitForExistence(timeout: 5))
         let allSnaps = app.buttons["Show All Snaps"].firstMatch
         XCTAssertTrue(allSnaps.isHittable)
@@ -1386,14 +1406,7 @@ final class Calc84UITests: XCTestCase {
         openLibrarySettings()
         capture("04-settings")
         XCTAssertFalse(app.buttons["Storage"].exists)
-        tap("Library Tools"); tap("Largest Items")
-        XCTAssertTrue(app.staticTexts["No Items"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Find Exact Duplicates"].exists)
-        capture("largest-items-empty")
-        back()
-        tap("Find Exact Copies")
-        XCTAssertTrue(app.navigationBars["Exact Copies"].waitForExistence(timeout: 10))
-        back(); back()
+        checkCameraSaves()
         let textSearch = app.buttons["settings.textSearch"].firstMatch
         if !textSearch.isHittable { app.swipeDown() }
         reveal(textSearch)
@@ -1470,22 +1483,9 @@ final class Calc84UITests: XCTestCase {
         XCTAssertTrue(app.buttons["Add to Library"].isHittable,
                       "Dismissing a system alert must restore usable library controls")
         capture("populated-library")
-        openLibrarySettings(); tap("Library Tools"); tap("Largest Items")
-        let largestItem = app.switches.matching(NSPredicate(format: "identifier BEGINSWITH %@", "largest.select.")).firstMatch
-        XCTAssertTrue(largestItem.waitForExistence(timeout: 10))
-        let largestToggle = largestItem.switches.firstMatch.exists ? largestItem.switches.firstMatch : largestItem
-        largestToggle.tap()
-        tap("Move Selected to Recently Deleted")
-        let moveAlert = app.alerts["Move 1 item to Recently Deleted?"]
-        XCTAssertTrue(moveAlert.waitForExistence(timeout: 5))
-        XCTAssertTrue(moveAlert.buttons["Cancel"].isHittable)
-        capture("largest-items-cancel-confirmation")
-        moveAlert.buttons["Cancel"].tap()
-        XCTAssertEqual(largestItem.value as? String, "1")
-        tap("Clear Selection")
-        XCTAssertEqual(largestItem.value as? String, "0")
-        capture("largest-items-populated")
-        back(); back(); closeLibrarySettings()
+        openLibrarySettings()
+        checkCameraSaves()
+        closeLibrarySettings()
         XCTAssertTrue(app.buttons["1 Snap"].waitForExistence(timeout: 10))
         let importedPhoto = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Photo, ")).firstMatch
         XCTAssertTrue(importedPhoto.waitForExistence(timeout: 10))

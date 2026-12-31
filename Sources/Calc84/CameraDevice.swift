@@ -7,10 +7,11 @@ import CalcCore
 /// granting permissions never invoke either shutter command.
 protocol CameraDevice: AnyObject {
     var session: AVCaptureSession { get }
-    var available: Bool { get }
+    var available: Bool { get async }
     func authorization(_ media: AVMediaType) -> AVAuthorizationStatus
     func request(_ media: AVMediaType) async -> Bool
-    func configure(front: Bool, movie: Bool, audio: Bool) async throws
+    func configure(front: Bool, movie: Bool, audio: Bool, zoom: CGFloat) async throws -> CameraZoom?
+    func setZoom(_ value: CGFloat, animated: Bool, applied: @escaping @MainActor (CameraZoom?) -> Void)
     func takePhoto(_ shot: CameraSpool.Shot, orientation: AVCaptureVideoOrientation,
                    finished: @escaping @MainActor (CameraInbox.Outcome) -> Void)
     func record(_ shot: CameraSpool.Shot, orientation: AVCaptureVideoOrientation,
@@ -29,13 +30,25 @@ final class LiveCameraDevice: NSObject, CameraDevice, AVCapturePhotoCaptureDeleg
     private let queue = DispatchQueue(label: "studio.n3mo.calc84.camera", qos: .userInitiated)
     private let lock = NSLock()
     private var closed = false
+    // Protected by lock. A drag can deliver more events than the session
+    // can apply. Keep only the newest request behind the current write.
+    private struct ZoomRequest {
+        let value: CGFloat
+        let animated: Bool
+        let applied: @MainActor (CameraZoom?) -> Void
+    }
+    private var pendingZoom: ZoomRequest?
+    private var cameraInput: AVCaptureDeviceInput? // session queue only
+    private var microphoneInput: AVCaptureDeviceInput?
     private var photo: AVCapturePhotoOutput?
     private var movie: AVCaptureMovieFileOutput?
     private var current: CameraSpool.Shot?
     private var photoID: Int64?
+    private var processedJPEG: Data?
     private var started: (@MainActor () -> Void)?
     private var finished: (@MainActor (CameraInbox.Outcome) -> Void)?
-    private var stopping = false
+    private var stopRequested = false
+    private var stopIssued = false
     // AVFoundation delegates can finish after a forced dismissal.
     private var lifetime: LiveCameraDevice?
 
@@ -45,7 +58,15 @@ final class LiveCameraDevice: NSObject, CameraDevice, AVCapturePhotoCaptureDeleg
         return closed
     }
 
-    var available: Bool { AVCaptureDevice.default(for: .video) != nil }
+    var available: Bool {
+        get async {
+            await withCheckedContinuation { continuation in
+                queue.async { [self] in
+                    continuation.resume(returning: !isClosed && AVCaptureDevice.default(for: .video) != nil)
+                }
+            }
+        }
+    }
     func authorization(_ media: AVMediaType) -> AVAuthorizationStatus {
         AVCaptureDevice.authorizationStatus(for: media)
     }
@@ -53,17 +74,17 @@ final class LiveCameraDevice: NSObject, CameraDevice, AVCapturePhotoCaptureDeleg
         await AVCaptureDevice.requestAccess(for: media)
     }
 
-    func configure(front: Bool, movie: Bool, audio: Bool) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+    func configure(front: Bool, movie: Bool, audio: Bool, zoom: CGFloat) async throws -> CameraZoom? {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<CameraZoom?, Error>) in
             queue.async { [self] in
                 do {
                     guard !isClosed, current == nil else { throw CancellationError() }
-                    if session.isRunning { session.stopRunning() }
                     try install(front: front, video: movie, audio: audio)
                     guard !isClosed else { throw CancellationError() }
-                    session.startRunning()
+                    photo?.setPreparedPhotoSettingsArray([photoSettings()], completionHandler: nil)
+                    if !session.isRunning { session.startRunning() }
                     guard !isClosed, session.isRunning else { throw VaultError.missing }
-                    continuation.resume()
+                    continuation.resume(returning: applyZoom(zoom, animated: false))
                 } catch { continuation.resume(throwing: error) }
             }
         }
@@ -72,24 +93,49 @@ final class LiveCameraDevice: NSObject, CameraDevice, AVCapturePhotoCaptureDeleg
     private func install(front: Bool, video: Bool, audio: Bool) throws {
         session.beginConfiguration()
         defer { session.commitConfiguration() }
-        session.outputs.forEach { session.removeOutput($0) }
-        session.inputs.forEach { session.removeInput($0) }
-        photo = nil
-        movie = nil
-        guard let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video,
-                                                    position: front ? .front : .back) else { throw VaultError.missing }
-        let input = try AVCaptureDeviceInput(device: camera)
-        guard session.canAddInput(input) else { throw VaultError.missing }
-        session.addInput(input)
+
+        // Switch only what changed. In particular a mode change keeps the
+        // camera input, and flipping the lens keeps the current output.
+        if video, let photo {
+            session.removeOutput(photo)
+            self.photo = nil
+        }
+        if !video, let movie {
+            session.removeOutput(movie)
+            self.movie = nil
+        }
+        if let microphoneInput, !video || !audio {
+            session.removeInput(microphoneInput)
+            self.microphoneInput = nil
+        }
+        let position: AVCaptureDevice.Position = front ? .front : .back
+        if cameraInput?.device.position != position {
+            if let cameraInput { session.removeInput(cameraInput) }
+            cameraInput = nil
+            // Virtual cameras switch physical lenses without interrupting
+            // a movie. Keep a single-camera fallback.
+            let types: [AVCaptureDevice.DeviceType] = front ? [.builtInWideAngleCamera] :
+                [.builtInTripleCamera, .builtInDualWideCamera, .builtInDualCamera, .builtInWideAngleCamera]
+            for type in types {
+                guard let device = AVCaptureDevice.default(type, for: .video, position: position),
+                      let input = try? AVCaptureDeviceInput(device: device), session.canAddInput(input) else { continue }
+                session.addInput(input)
+                cameraInput = input
+                break
+            }
+        }
+        guard cameraInput != nil else { throw VaultError.missing }
         let preset: AVCaptureSession.Preset = video ? .high : .photo
-        if session.canSetSessionPreset(preset) { session.sessionPreset = preset }
+        if session.sessionPreset != preset, session.canSetSessionPreset(preset) { session.sessionPreset = preset }
         if video {
-            if audio {
+            if audio && microphoneInput == nil {
                 guard let mic = AVCaptureDevice.default(for: .audio) else { throw VaultError.missing }
                 let audioInput = try AVCaptureDeviceInput(device: mic)
                 guard session.canAddInput(audioInput) else { throw VaultError.missing }
                 session.addInput(audioInput)
+                microphoneInput = audioInput
             }
+            guard movie == nil else { return }
             let output = AVCaptureMovieFileOutput()
             guard session.canAddOutput(output) else { throw VaultError.missing }
             session.addOutput(output)
@@ -97,19 +143,79 @@ final class LiveCameraDevice: NSObject, CameraDevice, AVCapturePhotoCaptureDeleg
             output.minFreeDiskSpaceLimit = 128 * 1024 * 1024
             movie = output
         } else {
-            let output = AVCapturePhotoOutput()
-            guard session.canAddOutput(output) else { throw VaultError.missing }
-            session.addOutput(output)
-            guard output.availablePhotoCodecTypes.contains(.jpeg) else { throw VaultError.missing }
-            photo = output
+            if photo == nil {
+                let output = AVCapturePhotoOutput()
+                guard session.canAddOutput(output) else { throw VaultError.missing }
+                session.addOutput(output)
+                photo = output
+            }
+            guard let photo, photo.availablePhotoCodecTypes.contains(.jpeg) else { throw VaultError.missing }
+            if photo.isZeroShutterLagSupported && !photo.isZeroShutterLagEnabled {
+                photo.isZeroShutterLagEnabled = true
+            }
         }
+    }
+
+    private func photoSettings() -> AVCapturePhotoSettings {
+        AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+    }
+
+    func setZoom(_ value: CGFloat, animated: Bool, applied: @escaping @MainActor (CameraZoom?) -> Void) {
+        let enqueue = lock.withLock {
+            guard !closed else { return false }
+            let first = pendingZoom == nil
+            pendingZoom = ZoomRequest(value: value, animated: animated, applied: applied)
+            return first
+        }
+        guard enqueue else { return }
+        queue.async { [self] in
+            let request = lock.withLock {
+                defer { pendingZoom = nil }
+                return pendingZoom
+            }
+            guard let request, !isClosed else { return }
+            let state = applyZoom(request.value, animated: request.animated)
+            Task { @MainActor in request.applied(state) }
+        }
+    }
+
+    private func applyZoom(_ value: CGFloat, animated: Bool) -> CameraZoom? {
+        guard let lens = cameraInput?.device, session.isRunning, !isClosed else { return nil }
+        do { try lens.lockForConfiguration() } catch { return nil }
+        defer { lens.unlockForConfiguration() }
+        // Recheck limits under the configuration lock. Active formats and
+        // available ranges can change between preview and recording.
+        let format = lens.activeFormat
+        var multiplier: CGFloat?
+        var recommended: ClosedRange<CGFloat>?
+        if #available(iOS 18.0, *) {
+            multiplier = lens.displayVideoZoomFactorMultiplier
+            recommended = format.systemRecommendedVideoZoomRange
+        }
+        guard !isClosed, let zoom = CameraZoom(
+            minimum: lens.minAvailableVideoZoomFactor,
+            maximum: min(lens.maxAvailableVideoZoomFactor, format.videoMaxZoomFactor),
+            recommended: recommended, multiplier: multiplier,
+            wideIndex: lens.constituentDevices.firstIndex { $0.deviceType == .builtInWideAngleCamera },
+            switches: lens.virtualDeviceSwitchOverVideoZoomFactors.map { CGFloat($0.doubleValue) },
+            native: format.secondaryNativeResolutionZoomFactors, value: value
+        ) else { return nil }
+        let target = zoom.deviceFactor
+        if lens.isRampingVideoZoom { lens.cancelVideoZoomRamp() }
+        if animated && target != lens.videoZoomFactor {
+            let stops = abs(log2(target / lens.videoZoomFactor))
+            lens.ramp(toVideoZoomFactor: target, withRate: Float(max(4, stops * 5)))
+        } else {
+            lens.videoZoomFactor = target
+        }
+        return zoom
     }
 
     private func begin(_ shot: CameraSpool.Shot, output: AVCaptureOutput?,
                        orientation: AVCaptureVideoOrientation,
                        finished: @escaping @MainActor (CameraInbox.Outcome) -> Void) -> Bool {
-        guard !isClosed, current == nil, session.isRunning,
-              let connection = output?.connection(with: .video), connection.isActive else {
+        guard current == nil, session.isRunning,
+              let connection = output?.connection(with: .video), connection.isActive, !isClosed else {
             Task {
                 _ = await CameraInbox.shared.finish(shot)
                 await finished(.failed)
@@ -118,7 +224,8 @@ final class LiveCameraDevice: NSObject, CameraDevice, AVCapturePhotoCaptureDeleg
         }
         if connection.isVideoOrientationSupported { connection.videoOrientation = orientation }
         current = shot
-        stopping = false
+        stopRequested = false
+        stopIssued = false
         self.finished = finished
         lifetime = self
         return true
@@ -128,7 +235,8 @@ final class LiveCameraDevice: NSObject, CameraDevice, AVCapturePhotoCaptureDeleg
                    finished: @escaping @MainActor (CameraInbox.Outcome) -> Void) {
         queue.async { [self] in
             guard begin(shot, output: photo, orientation: orientation, finished: finished), let photo else { return }
-            let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+            let settings = photoSettings()
+            guard !isClosed else { complete(); return }
             photoID = settings.uniqueID
             photo.capturePhoto(with: settings, delegate: self)
         }
@@ -139,16 +247,17 @@ final class LiveCameraDevice: NSObject, CameraDevice, AVCapturePhotoCaptureDeleg
         let id = photo.resolvedSettings.uniqueID
         let data = error == nil ? photo.fileDataRepresentation() : nil
         queue.async { [self] in
-            if photoID == id { complete(jpeg: data) }
+            if photoID == id { processedJPEG = data }
         }
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings,
                      error: Error?) {
-        // AVFoundation may reject a capture without delivering a processed photo.
+        // Only this terminal callback releases the session. A rejected
+        // capture may never deliver a processed photo.
         let id = resolvedSettings.uniqueID
         queue.async { [self] in
-            if photoID == id { complete() }
+            if photoID == id { complete(jpeg: processedJPEG) }
         }
     }
 
@@ -156,11 +265,12 @@ final class LiveCameraDevice: NSObject, CameraDevice, AVCapturePhotoCaptureDeleg
                 started: @escaping @MainActor () -> Void,
                 finished: @escaping @MainActor (CameraInbox.Outcome) -> Void) {
         queue.async { [self] in
-            guard begin(shot, output: movie, orientation: orientation, finished: finished), let movie else { return }
-            self.started = started
             // Reserve room for sealing, authenticated import and readback.
             let available = (try? StoragePreflight.available()) ?? Int64(VaultLimits.fileBytes)
+            guard begin(shot, output: movie, orientation: orientation, finished: finished), let movie else { return }
             movie.maxRecordedFileSize = min(Int64(VaultLimits.fileBytes), max(1, (available - 128 * 1024 * 1024) / 3))
+            guard !isClosed else { complete(); return }
+            self.started = started
             movie.startRecording(to: shot.source, recordingDelegate: self)
         }
     }
@@ -168,9 +278,11 @@ final class LiveCameraDevice: NSObject, CameraDevice, AVCapturePhotoCaptureDeleg
     func fileOutput(_ output: AVCaptureFileOutput, didStartRecordingTo fileURL: URL,
                     from connections: [AVCaptureConnection]) {
         queue.async { [self] in
-            guard current?.id.uuidString == fileURL.deletingLastPathComponent().lastPathComponent else { return }
-            if stopping || isClosed { movie?.stopRecording() }
-            else if let started { Task { @MainActor in started() } }
+            guard current?.id.uuidString == fileURL.deletingLastPathComponent().lastPathComponent,
+                  let started else { return }
+            self.started = nil
+            if stopRequested || isClosed { requestStop() }
+            else { Task { @MainActor in started() } }
         }
     }
 
@@ -191,34 +303,49 @@ final class LiveCameraDevice: NSObject, CameraDevice, AVCapturePhotoCaptureDeleg
         current = nil
         started = nil
         photoID = nil
+        processedJPEG = nil
         lifetime = nil
         Task {
             let outcome = await CameraInbox.shared.finish(shot, jpeg: jpeg)
             await finished(cutShort && outcome == .saved ? .shortened : outcome)
         }
+        if isClosed { stopIdlePreview() }
     }
 
     func stopRecording() {
-        queue.async { [self] in
-            stopping = true
-            if movie?.isRecording == true { movie?.stopRecording() }
-        }
+        queue.async { [self] in requestStop() }
+    }
+
+    // A stop can race both the first frame and close(). Wait for the
+    // recording delegate to report startup, then issue at most one stop.
+    // A startup failure goes straight to the terminal delegate instead.
+    private func requestStop() {
+        guard current != nil, let movie, !stopIssued else { return }
+        stopRequested = true
+        guard started == nil else { return }
+        stopIssued = true
+        if movie.isRecording { movie.stopRecording() }
+    }
+
+    private func stopIdlePreview() {
+        if current == nil, session.isRunning { session.stopRunning() }
     }
 
     func pausePreview() {
-        queue.async { [self] in
-            if session.isRunning { session.stopRunning() }
-        }
+        queue.async { [self] in stopIdlePreview() }
     }
 
     func close() {
         lock.lock()
         let first = !closed
         closed = true
+        pendingZoom = nil
         lock.unlock()
         if first {
-            stopRecording()
-            pausePreview()
+            queue.async { [self] in
+                requestStop()
+                stopIdlePreview()
+            }
         }
     }
 }

@@ -18,7 +18,6 @@ public struct LibraryTabNavigation: Equatable, Sendable {
             else if newValue != filterPath.last { filterPath.append(newValue) }
         }
     }
-    public var allAlbums = false
     public var albumPath: [String] = []
     public init() {}
     public mutating func select(_ tab: LibraryTab, selecting: Bool = false) {
@@ -28,7 +27,6 @@ public struct LibraryTabNavigation: Equatable, Sendable {
             case .library: _ = filterPath.popLast()
             case .albums:
                 albumPath = []
-                allAlbums = false
             case .search: break
             }
         }
@@ -39,7 +37,14 @@ public struct LibraryTabNavigation: Equatable, Sendable {
         if selected == .search { selected = searchOrigin }
     }
     public mutating func openAlbum(_ filter: String) {
+        // A Search result starts a fresh path. Within Collections the
+        // native stack owns every directory so an edge swipe pops one level.
+        if selected == .albums, let parent = albumPath.last,
+           parent == "albums:all" || parent == "utilities:all" || parent.hasPrefix("folder:") {
+            if parent != filter { albumPath.append(filter) }
+        } else {
+            albumPath = [filter]
+        }
         selected = .albums
-        albumPath = [filter]
     }
 }

@@ -2,6 +2,33 @@ import XCTest
 import UIKit
 
 extension Calc84UITests {
+    // This page reports capture status only. An ordinary Photos import must
+    // not create a pending camera save or reveal a library item here.
+    func checkCameraSaves(captureEmpty: Bool = false) {
+        let link = app.buttons["settings.cameraSaves"].firstMatch
+        reveal(link)
+        waitForInteractive(link)
+        XCTAssertTrue(link.label.hasPrefix("Camera Saves"))
+        for old in ["Library Tools", "Largest Items", "Find Exact Copies", "Storage Optimizer"] {
+            XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", old)).firstMatch.exists, old)
+        }
+        link.tap()
+        let page = app.navigationBars["Camera Saves"]
+        XCTAssertTrue(page.waitForExistence(timeout: 8))
+        let empty = app.staticTexts["All Caught Up"].firstMatch
+        let status = app.descendants(matching: .any).matching(identifier: "cameraSaves.status").firstMatch
+        XCTAssertTrue(observeUI { empty.exists || status.exists })
+        XCTAssertFalse(app.switches.firstMatch.exists)
+        XCTAssertFalse(app.buttons["Take photo"].exists)
+        XCTAssertFalse(app.buttons["Record video"].exists)
+        XCTAssertFalse(app.descendants(matching: .any).matching(
+            NSPredicate(format: "label BEGINSWITH 'Photo, ' OR label == 'Hidden photo'")).firstMatch.exists)
+        if captureEmpty { XCTAssertNoThrow(try captureCalculator("camera-saves")) }
+        back()
+        XCTAssertTrue(page.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 8))
+    }
+
     func testSettingsAndRecoveryMenusReturnWithoutChangingTheLibrary() {
         openDisposableLibrary()
         openLibrarySettings()
@@ -17,7 +44,7 @@ extension Calc84UITests {
                     XCTFail("Replacement form must be closed before capture")
                     return
                 }
-                if name == "optimizer" || name == "about" {
+                if name == "about" {
                     let size = app.descendants(matching: .any).matching(identifier: "settings.librarySize").firstMatch
                     XCTAssertFalse(size.exists)
                     XCTAssertFalse(app.staticTexts["Library size"].exists)
@@ -105,10 +132,7 @@ extension Calc84UITests {
         visit("Recovery Help", title: "Recovery Key", capture: "code-guide")
         back(); back()
         visit("Photo Indexing", capture: "indexing"); back()
-        visit("Library Tools", capture: "optimizer")
-        visit("Largest Items", capture: "largest-items"); back()
-        visit("Find Exact Copies", title: "Exact Copies"); back()
-        back()
+        checkCameraSaves(captureEmpty: true)
         visit("Backup Help")
         for (label, title) in [("How to Save a Backup", "How to Save a Backup"),
                                ("How to Import from Files", "Import from Files"),

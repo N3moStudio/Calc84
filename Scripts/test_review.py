@@ -360,8 +360,11 @@ class ReviewTests(unittest.TestCase):
         data = dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-2', defaultDevice='iPhone 17 Pro Max',
                     activityExtension=True, reduceTransparency='enabled', extraScreens={}, runs={'suite': 1})
         for phase, group, states, count in [('media', 'components', COMPONENTS, 27),
-                                             ('setup', 'settings', DIRECTORY_SCREENS, 18)]:
+                                             ('setup', 'settings', DIRECTORY_SCREENS, 17)]:
             self.assertEqual(len(set(states)), count)
+            if group == 'settings':
+                self.assertIn('camera-saves', states)
+                self.assertTrue({'largest-items', 'optimizer'}.isdisjoint(states))
             data['extraScreens'][group] = {'review-' + s: f'{i:064x}' for i, s in enumerate(states)}
             validate_candidate_phase(data, phase)
             if phase == 'media':
@@ -668,6 +671,7 @@ class ReviewTests(unittest.TestCase):
         from review_native import DEVICE_SCREENS, edit_cases, validate_candidate_phase
         app, ui = edit_cases()
         self.assertEqual((len(app), len(ui)), (13, 1))
+        self.assertIn(APP + '/StudioAppearanceTests/testCameraSavesSearchExcludesRetiredLibraryTools', app)
         result = dict(runtime='com.apple.CoreSimulator.SimRuntime.iOS-26-5', defaultDevice='iPhone 17 Pro Max',
                       activityExtension=True, devices={'phone': 'iPhone 17 Pro Max'}, runs={'phone': 5},
                       passed=list(app | ui), extraScreens={'calculator-phone': {'review-' + s: '' for s in DEVICE_SCREENS},

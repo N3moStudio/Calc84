@@ -115,7 +115,7 @@ extension Calc84UITests {
 
         var menuFrame: CGRect?
         func selected(_ filter: String = "All", by date: String = "Date Captured",
-                      newest: Bool = true, line: UInt = #line) {
+                      newest: Bool = false, line: UInt = #line) {
             let order = newest ? "newest first" : "oldest first"
             let expected = "\(filter), \(date), \(order)"
             // Each state check makes several remote accessibility queries.
@@ -295,7 +295,7 @@ extension Calc84UITests {
         selected(by: "Date Imported")
         choose("Date Captured")
         selected()
-        for newestFirst in [false, true] {
+        for newestFirst in [true, false] {
             choose(newestFirst ? "Newest First" : "Oldest First")
             selected(newest: newestFirst)
         }

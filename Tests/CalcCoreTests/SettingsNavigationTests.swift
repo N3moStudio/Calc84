@@ -101,18 +101,37 @@ final class SettingsNavigationTests: XCTestCase {
         var navigation = LibraryTabNavigation()
         navigation.libraryFilter = "Photos"
         navigation.select(.albums)
-        navigation.allAlbums = true
+        navigation.openAlbum("albums:all")
+        navigation.openAlbum("folder:Coast")
         navigation.openAlbum("album:Garden")
         navigation.select(.search)
         navigation.select(.albums)
-        XCTAssertTrue(navigation.allAlbums)
-        XCTAssertEqual(navigation.albumPath, ["album:Garden"])
+        XCTAssertEqual(navigation.albumPath, ["albums:all", "folder:Coast", "album:Garden"])
         navigation.select(.albums, selecting: true)
-        XCTAssertTrue(navigation.allAlbums)
+        XCTAssertEqual(navigation.albumPath.count, 3)
+        navigation.albumPath.removeLast()
+        XCTAssertEqual(navigation.albumPath.last, "folder:Coast")
         navigation.select(.albums)
-        XCTAssertFalse(navigation.allAlbums)
         XCTAssertTrue(navigation.albumPath.isEmpty)
         XCTAssertEqual(navigation.libraryFilter, "Photos")
+    }
+
+    func testNestedUtilitiesRetainsTheListAcrossTabChangesAndBackSwipes() {
+        var navigation = LibraryTabNavigation()
+        navigation.libraryFilter = "Videos"
+        navigation.select(.albums)
+        navigation.openAlbum("utilities:all")
+        navigation.openAlbum("Hidden")
+        navigation.select(.library)
+        XCTAssertEqual(navigation.libraryFilter, "Videos")
+        navigation.select(.albums)
+        XCTAssertEqual(navigation.albumPath, ["utilities:all", "Hidden"])
+        navigation.albumPath.removeLast()
+        XCTAssertEqual(navigation.albumPath, ["utilities:all"])
+        navigation.openAlbum("smart:unprotected")
+        XCTAssertEqual(navigation.albumPath, ["utilities:all", "smart:unprotected"])
+        navigation.select(.albums)
+        XCTAssertTrue(navigation.albumPath.isEmpty)
     }
 
     func testAlbumRouteSurvivesTabChangesAndReselectPopsIt() {

@@ -93,6 +93,8 @@ struct MemoryGrid: UIViewControllerRepresentable {
     var indicators = BackupIndicators()
     var albumCover: GridAlbumCover? = nil
     var leadingSectionChanged: ((Int) -> Void)? = nil
+    var newestAtBottom = false
+    var floatingDock = false
     func makeUIViewController(context: Context) -> MemoryGridController { MemoryGridController(self, typeSize: context.environment.dynamicTypeSize) }
     func updateUIViewController(_ controller: MemoryGridController, context: Context) { controller.update(self, typeSize: context.environment.dynamicTypeSize) }
     static func dismantleUIViewController(_ controller: MemoryGridController, coordinator: ()) { controller.tearDown() }
@@ -113,6 +115,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     private let month = UILabel()
     private var hideMonth: DispatchWorkItem?
     private var lastWidth: CGFloat = 0
+    private var needsLatestPosition: Bool
     private var currentSection = 0
     private var leadingSection: Int?
     private var measuredMonth: Date?
@@ -123,7 +126,12 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     private var accessObserver: AnyCancellable?
     private var dragSelection: GridDragSelection?
     private var mediaHost: MediaViewerController?
-    init(_ model: MemoryGrid, typeSize: DynamicTypeSize) { self.model = model; self.typeSize = typeSize; super.init(nibName: nil, bundle: nil) }
+    init(_ model: MemoryGrid, typeSize: DynamicTypeSize) {
+        self.model = model
+        self.typeSize = typeSize
+        needsLatestPosition = model.newestAtBottom
+        super.init(nibName: nil, bundle: nil)
+    }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     deinit { NotificationCenter.default.removeObserver(self) }
     override func viewDidLoad() {
@@ -160,7 +168,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         month.isUserInteractionEnabled = false; month.isAccessibilityElement = false; month.alpha = 0
         scrubber.changed = { [weak self] fraction in
             guard let self, self.restoredVisibility, !self.scrubber.isHidden else { return }
-            let offset = LibraryScrollPosition.offset(fraction: fraction, content: Double(self.grid.contentSize.height), viewport: Double(self.grid.bounds.height))
+            let offset = LibraryScrollPosition.offset(fraction: fraction, content: Double(self.grid.contentSize.height), viewport: Double(self.usableHeight))
             self.grid.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
             self.grid.layoutIfNeeded()
             self.updateDate(show: true)
@@ -168,16 +176,48 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         scrubber.ended = { [weak self] in self?.scheduleHide() }
         scrubber.step = { [weak self] delta in self?.stepMonth(delta) }
     }
+    // Scroll the actual thumbnails underneath the glass while leaving space
+    // to see and select every pixel of the last row at the end of the list.
+    private var bottomClearance: CGFloat {
+        if model.floatingDock, let window = view.window {
+            let gap = max(0, window.bounds.maxY - view.convert(view.bounds, to: window).maxY)
+            let dock = max(80, 50 + window.safeAreaInsets.bottom)
+            return max(0, dock - gap) + 16
+        }
+        if model.grouping == "Snaps" { return 0 }
+        return model.style == .clearGlass && !model.selecting ? 88 : 8
+    }
+    private var usableHeight: CGFloat {
+        max(0, grid.bounds.height - grid.contentInset.bottom)
+    }
+    private var endOffset: CGFloat { max(0, grid.contentSize.height - usableHeight) }
+    private var atLatestEnd: Bool {
+        model.newestAtBottom && !model.sections.isEmpty && usableHeight > 0 &&
+            grid.contentOffset.y >= endOffset - 1 && !grid.isDragging && !grid.isDecelerating && !scrubber.isDragging
+    }
+    private func positionLatestIfReady() {
+        guard needsLatestPosition, model.newestAtBottom, !model.sections.isEmpty,
+              grid.bounds.width > 0, usableHeight > 0, grid.contentSize.height > 0 else { return }
+        needsLatestPosition = false
+        grid.setContentOffset(CGPoint(x: 0, y: endOffset), animated: false)
+        grid.layoutIfNeeded()
+    }
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        let bottom = bottomClearance
+        if (grid.bounds.size != view.bounds.size || grid.contentInset.bottom != bottom) && atLatestEnd {
+            needsLatestPosition = true
+        }
         grid.frame = view.bounds
-        scrubber.frame = CGRect(x: max(0, view.bounds.width - 44), y: 0, width: 44, height: view.bounds.height)
+        if grid.contentInset.bottom != bottom { grid.contentInset.bottom = bottom }
+        scrubber.frame = CGRect(x: max(0, view.bounds.width - 44), y: 0, width: 44, height: usableHeight)
         if lastWidth != grid.bounds.width {
             dragSelection?.cancel()
             lastWidth = grid.bounds.width
             layout.invalidateLayout()
         }
         grid.layoutIfNeeded()
+        positionLatestIfReady()
         updateDate(show: false)
     }
     override func viewWillAppear(_ animated: Bool) {
@@ -258,7 +298,13 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         let newLayout = typeChanged || model.columns != next.columns || model.style != next.style ||
             model.grouping != next.grouping || coverLayoutChanged
         let vaultChanged = model.viewerVault !== next.viewerVault
-        let reset = model.identity != next.identity || model.documentSession != next.documentSession || vaultChanged
+        let reset = model.identity != next.identity || model.documentSession != next.documentSession || vaultChanged ||
+            model.newestAtBottom != next.newestAtBottom
+        let dockChanged = model.floatingDock != next.floatingDock
+        if reset || model.sections.isEmpty || next.sections.isEmpty ||
+            (isViewLoaded && (newContent || newLayout || dockChanged) && atLatestEnd) {
+            needsLatestPosition = next.newestAtBottom
+        }
         if newContent || reset || next.leadingSectionChanged == nil { leadingSection = nil }
         // An insertion ahead of the first section also moves its cover to the new month.
         let movesCover = next.albumCover != nil && model.sections.first?.id != next.sections.first?.id
@@ -276,8 +322,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         model = next
         guard isViewLoaded else { return }
         if vaultChanged { observeLock() }
-        let bottom: CGFloat = model.grouping == "Snaps" ? 0 : model.style == .clearGlass && !model.selecting ? 88 : 8
-        if grid.contentInset.bottom != bottom { grid.contentInset.bottom = bottom }
+        if dockChanged || modeChanged || newLayout { view.setNeedsLayout() }
         if themeChanged || typeChanged { applyDateStyle() }
         if newContent {
             for section in model.sections {
@@ -298,7 +343,8 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
                     self.grid.reloadData()
                 }
                 self.layout.invalidateLayout(); self.grid.layoutIfNeeded()
-                if reset { self.grid.setContentOffset(.zero, animated: false) }
+                if self.needsLatestPosition { self.positionLatestIfReady() }
+                else if reset { self.grid.setContentOffset(.zero, animated: false) }
                 else if let anchor, let relativeTop, let path = self.path(for: anchor),
                         let frame = self.layout.layoutAttributesForItem(at: path)?.frame {
                     let offset = LibraryViewportAnchor.offset(itemTop: Double(frame.minY), relativeTop: Double(relativeTop),
@@ -543,15 +589,15 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     }
     private func updateDate(show: Bool) {
         guard isViewLoaded, restoredVisibility else { return }
-        if grid.contentSize.height <= grid.bounds.height { reportLeadingSection(0) }
+        if grid.contentSize.height <= usableHeight { reportLeadingSection(0) }
         guard !model.selecting, !model.sections.isEmpty, model.viewerVault?.unlocked != false,
-              grid.contentSize.height > grid.bounds.height, grid.bounds.width > 60, grid.bounds.height >= 64 else {
+              grid.contentSize.height > usableHeight, grid.bounds.width > 60, usableHeight >= 64 else {
             clearDate()
             return
         }
         scrubber.isHidden = false
         scrubber.fraction = LibraryScrollPosition.fraction(offset: Double(grid.contentOffset.y),
-            content: Double(grid.contentSize.height), viewport: Double(grid.bounds.height))
+            content: Double(grid.contentSize.height), viewport: Double(usableHeight))
         scrubber.layoutIfNeeded()
         // Follow the row under the handle, so the last month is reachable
         // even when several short sections fit together in one viewport.
@@ -591,7 +637,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         let height = max(36, ceil(measuredMonthSize.height) + 14)
         month.layer.cornerRadius = height / 2
         month.frame = CGRect(x: view.bounds.width - width - 24,
-                             y: max(4, min(view.bounds.height - height - 4, scrubber.thumbCenter - height / 2)),
+                             y: max(4, min(usableHeight - height - 4, scrubber.thumbCenter - height / 2)),
                              width: width, height: height)
         month.alpha = 1
     }

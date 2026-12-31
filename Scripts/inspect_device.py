@@ -29,7 +29,7 @@ APP_PROMPTS = (
     b'Choose Backup File',
     b'The original has no date. Choose when it was taken.',
     b'Create Library from Backups',
-    b'Move Selected to Recently Deleted',
+    b'These items will move to Recently Deleted. You can restore them there at any time.',
     b'Backup key or file password',
     b'Block new uploads to MEGA and Koofr',
     b'Separate tags with commas and find them in Search.',
