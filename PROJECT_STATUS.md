@@ -1,6 +1,12 @@
 # Calc84 review status
 
-**0.17.0 (42) is in development.** Development on `codex/calc84-finish-41` started from `review/native-36` in [N3moStudio/Calc84](https://github.com/N3moStudio/Calc84). The in-place rename preserved repository ID `1430640983` and the default branch `main`. Keep the installable IPA private.
+**0.17.0 (42) has a private unsigned test build.** Development on `codex/calc84-finish-41` started from `review/native-36` in [N3moStudio/Calc84](https://github.com/N3moStudio/Calc84). The in-place rename preserved repository ID `1430640983` and the default branch `main`. Keep the installable IPA private.
+
+## Build 42 focused review
+
+[Final simulator checks](https://github.com/N3moStudio/Calc84/actions/runs/52886272913) on `f02b01c` passed 27 backup checks and three gallery, media and tag walkthroughs. The first scheduling attempt had no runners. The retry completed on iOS 26.2. It verified the same saved password backup through Check, duplicate review, import and relaunch. Earlier runs failed at import and the album name assertion. The final gallery also checks for rendered color in the sample Years and Months views.
+
+[Device build](https://github.com/N3moStudio/Calc84/actions/runs/52886300278) on `96bb541` added only the temporary packaging workflow to that revision. Both arm64 targets are unsigned. The package and private upload matched. The full iPhone suite, upgrade over build 41, physical camera, Lock Screen widget and on-device animation performance remain unverified on this revision.
 
 ## Current iOS review scope
 
