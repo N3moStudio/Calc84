@@ -297,149 +297,187 @@ private struct LibraryPane: View {
     }
 
     private var selectedItems: [VaultItem] { visible.filter { selection.contains($0.id) } }
-    var body: some View {
-        NavigationStack(path: showingAlbums ? $navigation.albumPath : .constant([])) {
-            screen(albumDetail: false)
-                .allowsHitTesting(!browsingPeriods)
-                .accessibilityHidden(browsingPeriods)
-                .overlay {
-                    if pageTab == .library {
-                        LibraryHighlightsLayer(state: $timeline, sections: sections, revision: content.revision,
-                            source: content.displayedSource, newestFirst: content.displayedNewestFirst,
-                            session: session, leadingDate: headerMonth)
+    private var directoryPath: Binding<[String]> {
+        showingAlbums ? $navigation.albumPath : .constant([])
+    }
+
+    private var paneRoot: some View {
+        screen(albumDetail: false)
+            .allowsHitTesting(!browsingPeriods)
+            .accessibilityHidden(browsingPeriods)
+            .overlay {
+                if pageTab == .library {
+                    LibraryHighlightsLayer(state: $timeline, sections: sections, revision: content.revision,
+                        source: content.displayedSource, newestFirst: content.displayedNewestFirst,
+                        session: session, leadingDate: headerMonth)
+                }
+            }
+            .navigationTitle(pageTab.rawValue)
+            .toolbar(.hidden, for: .navigationBar)
+            .toolbar(selecting || compactDock ? .hidden : .visible, for: .tabBar)
+            .toolbarBackground(floatsOverGrid ? .hidden : .automatic, for: .tabBar)
+            .navigationDestination(for: String.self) { route in
+                albumDestination(route)
+            }
+    }
+
+    private var paneNavigation: some View {
+        NavigationStack(path: directoryPath) { paneRoot }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if selecting { actionBar.modifier(AdaptiveLibraryBar()) }
+            }
+            .background(Calc84Palette.color(.canvas, theme: theme).ignoresSafeArea())
+    }
+
+    private var settingsSheets: some View {
+        paneNavigation
+            .sheet(isPresented: $settings) {
+                NavigationStack {
+                    VaultSettingsView(onViewLibrary: viewLibraryAfterImport($settings)).environmentObject(vault)
+                }
+            }
+            .sheet(isPresented: $showingPhotoIndexing) {
+                NavigationStack {
+                    PrivateSearchSettings(search: vault.textSearch)
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingPhotoIndexing = false } } }
+                }
+            }
+            .sheet(isPresented: $backupCenter) {
+                NavigationStack {
+                    BackupSettingsView(onViewLibrary: viewLibraryAfterImport($backupCenter))
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { backupCenter = false } } }
+                }
+            }
+    }
+
+    private var backupSheets: some View {
+        settingsSheets
+            .sheet(isPresented: $adding, onDismiss: routeAdd) { addSheet }
+            .onChange(of: adding) { _, presented in
+                if presented { photoRequest = nil }
+            }
+            .sheet(isPresented: $addingBackup) {
+                NavigationStack { BackupImportView(onViewLibrary: viewLibraryAfterImport($addingBackup)) }
+            }
+            .sheet(item: $exportSelection) { selection in
+                ExportMediaView(items: selection.items).environmentObject(vault)
+            }
+            .sheet(item: $protection) { request in
+                SelectionProtectionSheet(request: request)
+            }
+    }
+
+    private var presentingPreviewOptions: Binding<Bool> {
+        Binding(get: { temporaryPreviewSession != nil }, set: { if !$0 { temporaryPreviewSession = nil } })
+    }
+
+    private var albumSheets: some View {
+        backupSheets
+            .sheet(isPresented: $albumSheet) { albumEditor }
+            .sheet(isPresented: presentingPreviewOptions) {
+                if let ticket = temporaryPreviewSession, vault.generation == ticket, vault.unlocked {
+                    TemporaryPreviewSheet(session: ticket)
+                }
+            }
+            .sheet(isPresented: $addingToAlbum) {
+                if showingAlbums, filter.hasPrefix("album:") {
+                    NavigationStack { AlbumSnapPicker(name: albumTitle(filter), generation: session) }
+                }
+            }
+            .sheet(isPresented: $customizingAlbum) {
+                if showingAlbums, filter.hasPrefix("album:") {
+                    let name = albumTitle(filter)
+                    NavigationStack {
+                        AlbumCustomizationView(name: name, preference: vault.albumPreferences[name] ?? .init())
                     }
                 }
-                .navigationTitle(pageTab.rawValue)
-                .toolbar(.hidden, for: .navigationBar)
-                .toolbar(selecting || compactDock ? .hidden : .visible, for: .tabBar)
-                .toolbarBackground(floatsOverGrid ? .hidden : .automatic, for: .tabBar)
-                .navigationDestination(for: String.self) { route in
-                    albumDestination(route)
+            }
+    }
+
+    private var importPickers: some View {
+        albumSheets
+            .sheet(isPresented: $files) {
+                NavigationStack { SharedFilesImportView(onViewLibrary: viewLibraryAfterImport($files)) }
+            }
+            .sheet(item: fileReview) {
+                FileImportReviewView(review: $0).environmentObject(vault)
+            }
+            .photosPicker(isPresented: $photoPicker, selection: photoSelection, maxSelectionCount: 250, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current, photoLibrary: .shared())
+            .onChange(of: photoPicker) { _, presented in
+                if !presented, let photoRequest { vault.photoPickerDismissed(photoRequest) }
+            }
+    }
+
+    private var selectionChanges: some View {
+        importPickers
+            .onChange(of: content.revision) { _, _ in
+                selection = content.visibleSelection(selection)
+                if pageTab == .library && visible.isEmpty { timeline = LibraryTimeline() }
+            }
+            .onChange(of: gridOrder) { _, _ in
+                if pageTab == .library { timeline = LibraryTimeline() }
+            }
+            .onChange(of: filter) { _, _ in
+                if pageTab == .library { timeline = LibraryTimeline() }
+            }
+            .onChange(of: selection) { _, value in if value.isEmpty { selecting = false } }
+            .onChange(of: selecting) { _, active in if active { searchFocused = false } }
+            .onChange(of: search) { _, _ in
+                selection = []
+                content.cancelPendingSearch()
+            }
+            .onChange(of: isActive) { _, active in if !active { searchFocused = false } }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
+                today = Calendar.current.startOfDay(for: Date())
+            }
+            .onChange(of: navigation.albumPath) { _, _ in if showingAlbums { selection = []; selecting = false } }
+    }
+
+    private var contentUpdates: some View {
+        selectionChanges
+            .onReceive(vault.$items) { items in
+                // Concealment changes must reach inactive tabs before they reappear.
+                if isActive { vault.textSearch.prune(items: items) }
+                content.update(items: items, query: query)
+            }
+            .task(id: query) {
+                guard isActive else { return }
+                let value = query
+                if !value.search.isEmpty { do { try await Task.sleep(nanoseconds: 150_000_000) } catch { return } }
+                guard !Task.isCancelled else { return }
+                content.update(items: vault.items, query: value)
+            }
+            .onReceive(vault.textSearch.$index) { index in
+                guard searching else { return }
+                photoIndexingEnabled = index.enabled
+                guard isActive else { return }
+                content.update(items: vault.items, query: query, recognizedText: index.enabled ? index.entries : [:])
+            }
+            .task(id: isActive) {
+                guard isActive else { return }
+                today = Calendar.current.startOfDay(for: Date())
+                let index = vault.textSearch.index
+                content.update(items: vault.items, query: query, recognizedText: searching && index.enabled ? index.entries : [:])
+                await vault.refreshLibraryExtras()
+            }
+    }
+
+    var body: some View {
+        contentUpdates
+            .libraryDeletionAlert($deletion) { selection = []; selecting = false }
+            .onReceive(vault.privacyInterruption) { _ in cancelAdd() }
+            .onChange(of: vault.unlocked) { _, unlocked in
+                if !unlocked {
+                    content.update(items: [], query: query, recognizedText: [:])
+                    cancelAdd(); protection = nil; selection = []; search = ""; temporaryPreviewSession = nil
                 }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if selecting { actionBar.modifier(AdaptiveLibraryBar()) }
-        }
-        .background(Calc84Palette.color(.canvas, theme: theme).ignoresSafeArea())
-        .sheet(isPresented: $settings) {
-            NavigationStack {
-                VaultSettingsView(onViewLibrary: viewLibraryAfterImport($settings)).environmentObject(vault)
             }
-        }
-        .sheet(isPresented: $showingPhotoIndexing) {
-            NavigationStack {
-                PrivateSearchSettings(search: vault.textSearch)
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingPhotoIndexing = false } } }
-            }
-        }
-        .sheet(isPresented: $backupCenter) {
-            NavigationStack {
-                BackupSettingsView(onViewLibrary: viewLibraryAfterImport($backupCenter))
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { backupCenter = false } } }
-            }
-        }
-        .sheet(isPresented: $adding, onDismiss: routeAdd) { addSheet }
-        .onChange(of: adding) { _, presented in
-            if presented { photoRequest = nil }
-        }
-        .sheet(isPresented: $addingBackup) {
-            NavigationStack { BackupImportView(onViewLibrary: viewLibraryAfterImport($addingBackup)) }
-        }
-        .sheet(item: $exportSelection) { selection in
-            ExportMediaView(items: selection.items).environmentObject(vault)
-        }
-        .sheet(item: $protection) { request in
-            SelectionProtectionSheet(request: request)
-        }
-        .sheet(isPresented: $albumSheet) { albumEditor }
-        .sheet(isPresented: Binding(get: { temporaryPreviewSession != nil }, set: { if !$0 { temporaryPreviewSession = nil } })) {
-            if let ticket = temporaryPreviewSession, vault.generation == ticket, vault.unlocked {
-                TemporaryPreviewSheet(session: ticket)
-            }
-        }
-        .sheet(isPresented: $addingToAlbum) {
-            if showingAlbums, filter.hasPrefix("album:") {
-                NavigationStack { AlbumSnapPicker(name: albumTitle(filter), generation: session) }
-            }
-        }
-        .sheet(isPresented: $customizingAlbum) {
-            if showingAlbums, filter.hasPrefix("album:") {
-                let name = albumTitle(filter)
-                NavigationStack {
-                    AlbumCustomizationView(name: name, preference: vault.albumPreferences[name] ?? .init())
-                }
-            }
-        }
-        .sheet(isPresented: $files) {
-            NavigationStack { SharedFilesImportView(onViewLibrary: viewLibraryAfterImport($files)) }
-        }
-        .sheet(item: fileReview) {
-            FileImportReviewView(review: $0).environmentObject(vault)
-        }
-        .photosPicker(isPresented: $photoPicker, selection: photoSelection, maxSelectionCount: 250, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current, photoLibrary: .shared())
-        .onChange(of: photoPicker) { _, presented in
-            if !presented, let photoRequest { vault.photoPickerDismissed(photoRequest) }
-        }
-        .onChange(of: content.revision) { _, _ in
-            selection = content.visibleSelection(selection)
-            if pageTab == .library && visible.isEmpty { timeline = LibraryTimeline() }
-        }
-        .onChange(of: gridOrder) { _, _ in
-            if pageTab == .library { timeline = LibraryTimeline() }
-        }
-        .onChange(of: filter) { _, _ in
-            if pageTab == .library { timeline = LibraryTimeline() }
-        }
-        .onChange(of: selection) { _, value in if value.isEmpty { selecting = false } }
-        .onChange(of: selecting) { _, active in if active { searchFocused = false } }
-        .onChange(of: search) { _, _ in
-            selection = []
-            content.cancelPendingSearch()
-        }
-        .onChange(of: isActive) { _, active in if !active { searchFocused = false } }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)) { _ in
-            today = Calendar.current.startOfDay(for: Date())
-        }
-        .onChange(of: navigation.albumPath) { _, _ in if showingAlbums { selection = []; selecting = false } }
-        .onReceive(vault.$items) { items in
-            // Concealment changes must reach inactive tabs before they reappear.
-            if isActive { vault.textSearch.prune(items: items) }
-            content.update(items: items, query: query)
-        }
-        .task(id: query) {
-            guard isActive else { return }
-            let value = query
-            if !value.search.isEmpty { do { try await Task.sleep(nanoseconds: 150_000_000) } catch { return } }
-            guard !Task.isCancelled else { return }
-            content.update(items: vault.items, query: value)
-        }
-        .onReceive(vault.textSearch.$index) { index in
-            guard searching else { return }
-            photoIndexingEnabled = index.enabled
-            guard isActive else { return }
-            content.update(items: vault.items, query: query, recognizedText: index.enabled ? index.entries : [:])
-        }
-        .task(id: isActive) {
-            guard isActive else { return }
-            today = Calendar.current.startOfDay(for: Date())
-            let index = vault.textSearch.index
-            content.update(items: vault.items, query: query, recognizedText: searching && index.enabled ? index.entries : [:])
-            await vault.refreshLibraryExtras()
-        }
-        .libraryDeletionAlert($deletion) { selection = []; selecting = false }
-        .onReceive(vault.privacyInterruption) { _ in cancelAdd() }
-        .onChange(of: vault.unlocked) { _, unlocked in
-            if !unlocked {
-                content.update(items: [], query: query, recognizedText: [:])
-                cancelAdd(); protection = nil; selection = []; search = ""; temporaryPreviewSession = nil
-            }
-        }
-        .confirmationDialog("Remove the received copy?", isPresented: $removeReceived, titleVisibility: .visible) {
-            Button("Remove Received Copy", role: .destructive) { shared.discard() }
-        } message: { Text("The original backup in Files stays where it is. You can choose it again with the Files picker.") }
-        .alert("Couldn’t Complete", isPresented: Binding(get: { isActive && !settings && vault.photoImportReview == nil && vault.fileImportReview == nil && vault.message != nil }, set: { if !$0 && isActive { vault.message = nil } })) {
-            Button("Close", role: .cancel) { vault.message = nil }
-        } message: { Text(vault.message ?? "") }
+            .confirmationDialog("Remove the received copy?", isPresented: $removeReceived, titleVisibility: .visible) {
+                Button("Remove Received Copy", role: .destructive) { shared.discard() }
+            } message: { Text("The original backup in Files stays where it is. You can choose it again with the Files picker.") }
+            .alert("Couldn’t Complete", isPresented: Binding(get: { isActive && !settings && vault.photoImportReview == nil && vault.fileImportReview == nil && vault.message != nil }, set: { if !$0 && isActive { vault.message = nil } })) {
+                Button("Close", role: .cancel) { vault.message = nil }
+            } message: { Text(vault.message ?? "") }
     }
     private func isDirectory(_ route: String) -> Bool {
         route == "albums:all" || route == "utilities:all" || route.hasPrefix("folder:")

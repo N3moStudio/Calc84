@@ -115,7 +115,7 @@ jobs:
       - name: Verify calculator menu dismissal, filters, viewer, gallery and hidden controls
         if: env.CHECKS == 'combined'
         run: python3 -u Scripts/review_native.py --phase combined
-      - name: Check timeline, zoom, camera handoff, Utilities, albums and hidden controls
+      - name: Check Library navigation, timeline, camera handoff, Utilities and hidden controls
         if: env.CHECKS == 'gallery'
         run: python3 -u Scripts/review_native.py --phase gallery
       - name: Verify Cloud Lock, Settings search and album controls in one build
