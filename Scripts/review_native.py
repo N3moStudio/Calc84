@@ -389,6 +389,7 @@ class Review:
             self.report['reduceTransparency'] = ('enabled' if 'QA_OPAQUE_ACTIVE' in log else
                                                  'disabled' if 'QA_OPAQUE_INACTIVE' in log else 'unverified')
         for measure in re.findall(r'QA_FILES line=\d{1,4} selected=(?:true|false) confirmations=[012] alert=(?:true|false)|'
+                                  r'QA_FILE_RETURN state=[01]{9}\b|'
                                   r'QA_FILE_GROUP line=\d{1,4} step=[12] observed=(?:-1|[0-9]) state=[01]{6}\b|'
                                   r'QA_ALBUM field=(?:true|false) hasText=(?:true|false) placeholder=(?:true|false)|'
                                   r'QA_CARD line=\d{1,4} cards=\d{1,4} buttons=\d{1,4} exact=\d{1,4} prefix=\d{1,4} placeholder=(?:true|false) expanded=(?:true|false)|'

@@ -396,9 +396,20 @@ extension Calc84UITests {
         XCTAssertFalse(key.isEnabled)
         tap("Choose Backup Files")
         selectBackupSamples([checkedName], atRoot: true)
-        XCTAssertTrue(selected.waitForExistence(timeout: 85))
-        XCTAssertEqual(selected.label, checkedName)
-        XCTAssertTrue(key.waitForExistence(timeout: 8))
+        // Check a Backup uses selectable text. Import uses a SwiftUI Label,
+        // which Files can return to as a combined accessibility element.
+        // Require the exact checked filename and a usable single-file field.
+        let received = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label == %@ OR value == %@", checkedName, checkedName)).firstMatch
+        guard observeUI(timeout: 85, { key.exists && key.isEnabled && received.exists }) else {
+            let flags = [key.exists, key.exists && key.isEnabled, received.exists,
+                         app.buttons["Choose Backup Files"].exists, app.buttons["Equals"].exists,
+                         app.staticTexts["No file selected."].exists, app.alerts.firstMatch.exists,
+                         app.progressIndicators.firstMatch.exists,
+                         app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", checkedName)).firstMatch.exists]
+            print("QA_FILE_RETURN state=\(flags.map { $0 ? "1" : "0" }.joined())")
+            return XCTFail("Import did not show the verified filename with an enabled password field")
+        }
         let review = app.buttons["Review Backup"]
         XCTAssertFalse(review.isEnabled)
         // Use the same keyboard Done action as the multipart import. Wait for
