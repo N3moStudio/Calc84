@@ -590,6 +590,7 @@ struct LibraryThumbnail: View {
     var size: MediaPreviewDecoder.Size = .album
     @State private var image: UIImage?
     @State private var loaded: ThumbnailRequest?
+    @State private var visible = false
     @State private var request = UUID()
     private var concealed: Bool {
         guard vault.unlocked else { return true }
@@ -610,18 +611,20 @@ struct LibraryThumbnail: View {
                 else if loaded == key, let image { Image(uiImage: image).resizable().scaledToFill().frame(width: geometry.size.width, height: geometry.size.height).clipped() }
                 else { Image(systemName: "photo").foregroundStyle(.tertiary) }
             }
-        }.task(id: key) {
+        }.onAppear { visible = true }
+        .task(id: visible ? key : nil) {
+            guard visible else { return }
             let generation = vault.generation, ticket = UUID()
+            guard loaded != key || image == nil else { return }
             request = ticket; image = nil; loaded = nil
             guard !concealed else { return }
             guard item.thumbnailID != nil || (item.byteCount <= 8 * 1024 * 1024 && UTType(item.contentType)?.conforms(to: .image) == true),
                   let data = try? await engine.contents(id: item.thumbnailID ?? item.id), !Task.isCancelled else { return }
-            let decoded = await MediaPreviewDecoder.decode(.data(data), size: size,
-                priority: size == .filmstrip ? .userInitiated : .utility)
-            guard !Task.isCancelled, request == ticket, vault.generation == generation,
+            let decoded = await MediaPreviewDecoder.decode(.data(data), size: size, priority: .userInitiated)
+            guard !Task.isCancelled, visible, request == ticket, vault.generation == generation,
                   !concealed, key == currentRequest else { return }
             loaded = key; image = decoded
-        }.onDisappear { request = UUID(); loaded = nil; image = nil }.accessibilityHidden(true)
+        }.onDisappear { visible = false; request = UUID(); loaded = nil; image = nil }.accessibilityHidden(true)
     }
 }
 #endif

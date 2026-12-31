@@ -183,6 +183,31 @@ final class LibraryGalleryTests: XCTestCase {
                 }
                 return nil
             }
+            // The sample JPEGs are colorful. Empty tile placeholders and the
+            // date labels are gray. Check the rendered window, not just its index.
+            func highlightsLoaded() -> Bool {
+                let width = 44, height = 96
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = 1
+                let bounds = CGRect(x: 0, y: 0, width: width, height: height)
+                let image = UIGraphicsImageRenderer(bounds: bounds, format: format).image { context in
+                    context.cgContext.scaleBy(x: bounds.width / window.bounds.width, y: bounds.height / window.bounds.height)
+                    _ = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                guard let cg = image.cgImage,
+                      let buffer = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                          bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                      let data = buffer.data?.assumingMemoryBound(to: UInt8.self) else { return false }
+                buffer.draw(cg, in: bounds)
+                var color = 0
+                for i in stride(from: 0, to: width * height * 4, by: 4) {
+                    let r = data[i], g = data[i + 1], b = data[i + 2]
+                    if max(r, g, b) - min(r, g, b) > 16 { color += 1 }
+                }
+                return color > width * height / 5
+            }
+
             // The filtered report preserves source lines. Keep each cause distinct.
             func issue() -> (reason: String, line: UInt)? {
                 guard vault.unlocked, !vault.busy, vault.items.filter(\.visible) == originals else {
@@ -213,6 +238,7 @@ final class LibraryGalleryTests: XCTestCase {
                                   $0.id != hiddenID && vault.permitsOverview($0.id, generation: vault.generation)
                               }
                           }) else { return ("Unsafe or incomplete highlights", #line) }
+                    guard highlightsLoaded() else { return ("Highlight covers did not render", #line) }
                     return nil
                 }
                 guard let grid = gallery(in: host.view) else { return ("No visible gallery", #line) }

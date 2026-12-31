@@ -405,9 +405,10 @@ struct SharedFilesImportView: View {
 
 struct FilesImportPicker: UIViewControllerRepresentable {
     let allowsMultipleSelection: Bool
+    var backupOnly = false
     let finish: ([BackupSelection]) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(finish: finish) }
+    func makeCoordinator() -> Coordinator { Coordinator(backupOnly: backupOnly, finish: finish) }
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: BackupImportTypes.files, asCopy: true)
@@ -423,13 +424,23 @@ struct FilesImportPicker: UIViewControllerRepresentable {
 
     final class Coordinator: NSObject, UIDocumentPickerDelegate {
         var onFinish: (([BackupSelection]) -> Void)?
-        init(finish: @escaping ([BackupSelection]) -> Void) { onFinish = finish }
+        private let backupOnly: Bool
+        init(backupOnly: Bool = false, finish: @escaping ([BackupSelection]) -> Void) {
+            self.backupOnly = backupOnly
+            onFinish = finish
+        }
 
         private func complete(_ urls: [URL]) {
             guard let callback = onFinish else { return }
             onFinish = nil
             // Copy mode gives the app temporary copies. Release them after the last reader finishes.
-            let copies = urls.map { BackupSelection($0, owned: true) }
+            var received = [URL: BackupSelection]()
+            let copies = urls.map { url in
+                if let existing = received[url] { return existing }
+                let copy = BackupSelection.pickerCopy(url, backupOnly: backupOnly)
+                received[url] = copy
+                return copy
+            }
             callback(copies)
         }
 

@@ -48,9 +48,41 @@ final class BackupSelection: Identifiable, Sendable {
     // duplicate must not remove a part retained for a later retry. Keep only
     // identity counts in memory, and recheck the path at the last release.
     private static let leases = CopyLeases()
+    /// Take the app's private Inbox copy out of the picker's scratch directory
+    /// before returning from the delegate. Password entry can take arbitrarily
+    /// long. Never move a provider URL or another reader's temporary file.
+    static func pickerCopy(_ url: URL, backupOnly: Bool) -> BackupSelection {
+        let copy = BackupSelection(url, owned: true)
+        let suffix = url.pathExtension.lowercased()
+        guard backupOnly || BackupFileProbe.extensions.contains(suffix) || suffix == BackupPartSet.filenameExtension,
+              let file = copy.ownedFile, !file.staged,
+              let stable = try? TemporaryFiles.fresh(extension: suffix == BackupPartSet.filenameExtension ? suffix : "calc84backup"),
+              let lease = leases.adopt(file, from: url, to: stable) else { return copy }
+        return BackupSelection(source: .single(stable), original: url, name: copy.displayName,
+                               members: [], staged: lease)
+    }
+
     private final class CopyLeases: @unchecked Sendable {
         private let lock = NSLock()
         private var counts: [OwnedFile: Int] = [:]
+
+        func adopt(_ file: OwnedFile, from url: URL, to destination: URL) -> OwnedFile? {
+            lock.withLock {
+                let fm = FileManager.default
+                guard counts[file] == 1, file.matches(url) else { return nil }
+                do {
+                    try fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
+                    guard file.matches(url) else { return nil }
+                    try fm.moveItem(at: url, to: destination)
+                } catch { return nil }
+                guard let staged = OwnedFile(destination, staged: true) else {
+                    try? fm.moveItem(at: destination, to: url)
+                    return nil
+                }
+                counts[staged, default: 0] += 1
+                return staged
+            }
+        }
 
         func acquire(_ url: URL, staged: Bool) -> OwnedFile? {
             lock.withLock {

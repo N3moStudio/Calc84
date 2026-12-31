@@ -279,7 +279,7 @@ extension Calc84UITests {
         XCTAssertFalse(save.isEnabled)
         let title = app.textFields["album.name"]
         ready(title)
-        XCTAssertEqual(title.label, "New album name")
+        XCTAssertEqual(title.placeholderValue, "New album name")
         title.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         title.typeText("Garden\n")

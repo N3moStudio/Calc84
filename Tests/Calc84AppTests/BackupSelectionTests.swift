@@ -26,6 +26,29 @@ final class BackupSelectionTests: XCTestCase {
         XCTAssertFalse(input.working)
     }
 
+    func testReviewOutlivesPickerAndCannotDeleteReplacementAtOldURL() async throws {
+        let (url, _) = try sample()
+        let input = BackupInputModel()
+        input.choose(.file)
+        let request = try XCTUnwrap(input.request)
+        input.pickedCopies([BackupSelection.pickerCopy(url, backupOnly: true)], for: request)
+        input.fileSheetClosed()
+        XCTAssertFalse(fm.fileExists(atPath: url.path))
+        let replacement = Data("another selection".utf8)
+        try replacement.write(to: url, options: .withoutOverwriting)
+        try await settle(input)
+        let selected = try XCTUnwrap(input.backup)
+        XCTAssertEqual(selected.displayName, url.lastPathComponent)
+        XCTAssertNotEqual(selected.url, url)
+        let review = BackupReviewModel()
+        defer { review.clear() }
+        review.prepare(selected, key: secret)
+        for _ in 0..<600 where review.working { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertTrue(review.readyToImport)
+        XCTAssertEqual(review.items.count, 1)
+        XCTAssertEqual(try Data(contentsOf: url), replacement)
+    }
+
     func testSingleSetupVerifiesOnAddAndCanRetryCreationWithoutThePickerCopy() async throws {
         let (file, parts) = try sample()
         let input = BackupInputModel()

@@ -304,7 +304,7 @@ private struct BackupPickerPresentation: ViewModifier {
         }
         .fileDialogBrowserOptions(.displayFileExtensions)
         .sheet(item: file, onDismiss: input.fileSheetClosed) { presented in
-            FilesImportPicker(allowsMultipleSelection: true) { copies in
+            FilesImportPicker(allowsMultipleSelection: true, backupOnly: true) { copies in
                 input.pickedCopies(copies, for: presented, multiple: multiple)
             }
             .ignoresSafeArea()

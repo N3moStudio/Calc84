@@ -1008,7 +1008,7 @@ class Review:
                               (PASSWORD_ROUTE, 'testManualBackupAcrossBackground', 'testMediaWalkthrough'))
 
     def filecheck(self):
-        self.check_essentials(('PasswordBackupModelTests', 'BackupUpdateGuidanceTests'),
+        self.check_essentials(('PasswordBackupModelTests', 'BackupUpdateGuidanceTests', 'BackupSelectionTests'),
                               (PASSWORD_ROUTE, 'testManualBackupAcrossBackground'))
 
     def filepass(self):
@@ -1056,6 +1056,21 @@ class Review:
 
     def tags(self):
         self.check_essentials(('LibraryContentStoreTests',), ('testReusableTagsWalkthrough',))
+
+    def albumfield(self):
+        app = {APP + '/LibraryGalleryTests/testLibraryGallery'}
+        ui = {UI + '/' + UI + '/' + m for m in ('testMediaWalkthrough', 'testReusableTagsWalkthrough')}
+        require(app <= expected(APP) and ui <= expected(UI), 'Missing album or gallery checks')
+        failed = []
+        try:
+            result = self.xcode('gallery', app)
+            self.record_extra('gallery', result, GALLERY_SCREENS)
+        except GROUP_ERRORS:
+            failed.append('gallery')
+        simctl('shutdown', self.device)
+        failed.extend(self.independent_ui(ui))
+        require(not failed and set(self.report['passed']) == app | ui, 'Album checks failed ' + ', '.join(failed))
+        verify_screens(OUT / 'screens', self.report)
 
     def albums(self):
         # Exercise the three menus on the same revision. Each test also uses
@@ -1480,7 +1495,7 @@ def collect(folder):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'details', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'multi', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'orders', 'organize', 'coverage', 'filepass', 'essentials', 'tags', 'albums', 'locksettings', 'cloudmanager', 'sizeinput', 'filecheck', 'lockalbums', 'imports', 'photos'))
+    choice.add_argument('--phase', choices=(*PHASES, 'appearance', 'rotation', 'details', 'viewer', 'walkthrough', 'activity', 'privacy', 'readout', 'backups', 'sizing', 'files', 'multi', 'keypad', 'library', 'controls', 'menu', 'gallery', 'studio', 'combined', 'preferences', 'orders', 'organize', 'coverage', 'filepass', 'essentials', 'tags', 'albums', 'locksettings', 'cloudmanager', 'sizeinput', 'filecheck', 'albumfield', 'lockalbums', 'imports', 'photos'))
     choice.add_argument('--collect', type=Path)
     choice.add_argument('--compile-only', action='store_true')
     args = parser.parse_args()

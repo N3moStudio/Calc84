@@ -340,7 +340,7 @@ final class Calc84UITests: XCTestCase {
         XCTAssertFalse(app.buttons["album.save"].isEnabled)
         app.buttons["album.choices"].tap()
         waitForStableControl(app.textFields["album.name"])
-        XCTAssertEqual(app.textFields["album.name"].label, "New album name")
+        XCTAssertEqual(app.textFields["album.name"].placeholderValue, "New album name")
         app.buttons["album.choices"].tap()
         XCTAssertTrue(app.textFields["album.name"].waitForNonExistence(timeout: 5))
         capture("albums-and-tags-segmented")
