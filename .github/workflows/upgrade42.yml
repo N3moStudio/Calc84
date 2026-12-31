@@ -1,0 +1,43 @@
+name: Calc84 in-place upgrade
+on:
+  push:
+    branches: [codex/calc84-finish-41]
+    paths: [.github/workflows/upgrade42.yml]
+permissions:
+  contents: read
+jobs:
+  continuity:
+    if: >-
+      github.repository == 'N3moStudio/Calc84' && github.repository_id == '1430640983' &&
+      github.ref == 'refs/heads/codex/calc84-finish-41' &&
+      github.event.head_commit.message == 'QA existing library unlock'
+    runs-on: macos-26
+    timeout-minutes: 95
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+      CALC84_SIMULATOR_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-26-2
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_ANALYTICS: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Intermediate build 41
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 3fec7ed7f11879849df98b7ff7fc5993171f2f20
+          path: intermediate
+          persist-credentials: false
+      - name: Updated app at this exact push
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          path: candidate
+          persist-credentials: false
+      - name: Prepare the ARM64 simulator toolchain
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(git -C candidate rev-parse HEAD)" = "$GITHUB_SHA"
+          rustup target add aarch64-apple-ios-sim aarch64-apple-ios >/dev/null 2>&1
+          brew install xcodegen >/dev/null 2>&1
+      - name: Open the same synthetic library using the calculator after updating
+        run: python3 -u candidate/Scripts/upgrade42.py
