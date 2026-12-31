@@ -95,6 +95,9 @@ struct MemoryGrid: UIViewControllerRepresentable {
     var leadingSectionChanged: ((Int) -> Void)? = nil
     var newestAtBottom = false
     var floatingDock = false
+    var focus: LibraryTimeline.Focus? = nil
+    var compactDock = false
+    var requestDock: ((Bool) -> Void)? = nil
     func makeUIViewController(context: Context) -> MemoryGridController { MemoryGridController(self, typeSize: context.environment.dynamicTypeSize) }
     func updateUIViewController(_ controller: MemoryGridController, context: Context) { controller.update(self, typeSize: context.environment.dynamicTypeSize) }
     static func dismantleUIViewController(_ controller: MemoryGridController, coordinator: ()) { controller.tearDown() }
@@ -116,6 +119,9 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
     private var hideMonth: DispatchWorkItem?
     private var lastWidth: CGFloat = 0
     private var needsLatestPosition: Bool
+    private var appliedFocus: UUID?
+    private var dockMotion = LibraryDockMotion()
+    private var pendingDock: Bool?
     private var currentSection = 0
     private var leadingSection: Int?
     private var measuredMonth: Date?
@@ -169,8 +175,11 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         scrubber.changed = { [weak self] fraction in
             guard let self, self.restoredVisibility, !self.scrubber.isHidden else { return }
             let offset = LibraryScrollPosition.offset(fraction: fraction, content: Double(self.grid.contentSize.height), viewport: Double(self.usableHeight))
+            let oldOffset = self.grid.contentOffset.y
             self.grid.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
             self.grid.layoutIfNeeded()
+            self.dockMotion.begin(at: oldOffset)
+            self.updateDock()
             self.updateDate(show: true)
         }
         scrubber.ended = { [weak self] in self?.scheduleHide() }
@@ -202,6 +211,18 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         grid.setContentOffset(CGPoint(x: 0, y: endOffset), animated: false)
         grid.layoutIfNeeded()
     }
+    private func focusDayIfReady() {
+        guard let focus = model.focus, appliedFocus != focus.request, isViewLoaded,
+              grid.bounds.width > 0, usableHeight > 0, !model.sections.isEmpty else { return }
+        guard let index = path(for: focus.item), let item = item(at: index), !item.isPreviewHidden,
+              let frame = layout.layoutAttributesForItem(at: index)?.frame else { return }
+        appliedFocus = focus.request
+        needsLatestPosition = false
+        let y = min(endOffset, max(0, frame.midY - usableHeight * 0.5))
+        grid.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+        grid.layoutIfNeeded()
+        updateDate(show: false)
+    }
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let bottom = bottomClearance
@@ -218,6 +239,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         }
         grid.layoutIfNeeded()
         positionLatestIfReady()
+        focusDayIfReady()
         updateDate(show: false)
     }
     override func viewWillAppear(_ animated: Bool) {
@@ -301,6 +323,10 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         let reset = model.identity != next.identity || model.documentSession != next.documentSession || vaultChanged ||
             model.newestAtBottom != next.newestAtBottom
         let dockChanged = model.floatingDock != next.floatingDock
+        if model.compactDock != next.compactDock || next.requestDock == nil || reset {
+            pendingDock = nil
+            if isViewLoaded { dockMotion.begin(at: grid.contentOffset.y) }
+        }
         if reset || model.sections.isEmpty || next.sections.isEmpty ||
             (isViewLoaded && (newContent || newLayout || dockChanged) && atLatestEnd) {
             needsLatestPosition = next.newestAtBottom
@@ -368,6 +394,7 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
             }
         }
         if newContent || newLayout || reset || modeChanged { updateDate(show: false) }
+        focusDayIfReady()
     }
     private func path(for id: UUID) -> IndexPath? {
         for (section, group) in model.sections.enumerated() {
@@ -580,9 +607,25 @@ final class MemoryGridController: UIViewController, UICollectionViewDataSource, 
         }
     }
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if !scrubber.isDragging && (scrollView.isDragging || scrollView.isDecelerating) { updateDock() }
         if !scrubber.isDragging { updateDate(show: false) }
     }
+    private func updateDock() {
+        guard restoredVisibility, model.requestDock != nil, !model.selecting, !model.sections.isEmpty,
+              let value = dockMotion.update(offset: grid.contentOffset.y, end: endOffset,
+                  newestAtBottom: model.newestAtBottom, compact: pendingDock ?? model.compactDock) else { return }
+        // Coalesce a reversal in the same run-loop iteration. Never feed a
+        // layout-driven offset change back into the SwiftUI toolbar.
+        pendingDock = value
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.pendingDock == value, self.restoredVisibility,
+                  self.model.viewerVault?.unlocked != false else { return }
+            self.pendingDock = nil
+            if self.model.compactDock != value { self.model.requestDock?(value) }
+        }
+    }
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        dockMotion.begin(at: scrollView.contentOffset.y)
         hideMonth?.cancel()
         month.layer.removeAllAnimations()
         month.alpha = 0

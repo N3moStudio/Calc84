@@ -32,7 +32,8 @@ APP_PROMPTS = (
     b'These items will move to Recently Deleted. You can restore them there at any time.',
     b'Backup key or file password',
     b'Block new uploads to MEGA and Koofr',
-    b'Separate tags with commas and find them in Search.',
+    b'Tap a tag below or use commas between tags.',
+    b'New Album (optional)',
 )
 ICON_PNG = re.compile(re.escape(APP) + '(?:' + '|'.join((PRIMARY, *ALTERNATES)) +
                       r')\d+x\d+(?:@[123]x)?(?:~ipad|~iphone)?\.png')

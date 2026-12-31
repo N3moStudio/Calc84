@@ -115,7 +115,7 @@ jobs:
       - name: Verify calculator menu dismissal, filters, viewer, gallery and hidden controls
         if: env.CHECKS == 'combined'
         run: python3 -u Scripts/review_native.py --phase combined
-      - name: Check gallery layouts, filter reset, sorting, Details and hidden controls
+      - name: Check timeline, zoom, camera handoff, Utilities, albums and hidden controls
         if: env.CHECKS == 'gallery'
         run: python3 -u Scripts/review_native.py --phase gallery
       - name: Verify Cloud Lock, Settings search and album controls in one build
@@ -213,6 +213,32 @@ jobs:
           path: |
             .build/review/${{ env.CHECKS }}.json
             .build/review/screens/*/review-*.png
+            !.build/review/screens/gallery/**
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+      - name: Save focused gallery evidence separately
+        if: ${{ !cancelled() && hashFiles('.build/review/screens/gallery/review-*.png') != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Focused-${{ github.run_id }}-${{ github.sha }}-grid
+          path: |
+            .build/review/**/gallery/review-*.png
+            !.build/review/**/gallery/review-gallery-latest.png
+            !.build/review/**/gallery/review-gallery-years.png
+            !.build/review/**/gallery/review-gallery-months.png
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+      - name: Save the latest row, years and months together
+        if: ${{ !cancelled() && hashFiles('.build/review/screens/gallery/review-gallery-latest.png') != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Focused-${{ github.run_id }}-${{ github.sha }}-timeline
+          path: |
+            .build/review/**/gallery/review-gallery-latest.png
+            .build/review/**/gallery/review-gallery-years.png
+            .build/review/**/gallery/review-gallery-months.png
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1

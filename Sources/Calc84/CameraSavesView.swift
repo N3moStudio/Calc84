@@ -109,8 +109,11 @@ struct CameraSavesView: View {
                 NavigationLink { BackupStatusSettingsView() } label: {
                     SettingsRow("Backup Status", symbol: "externaldrive")
                 }
+                NavigationLink { PhotoLockView(cloudLock: true) } label: {
+                    SettingsRow("Cloud Lock", symbol: "icloud.slash")
+                }
             } footer: {
-                Text("Saving to this iPhone is separate from backing up. Check which items have a copy in Files or the cloud.")
+                Text("Once saved, camera shots are included in a full Files backup. Cloud Lock starts on. Turn it off for any shots you want to upload to MEGA or Koofr.")
             }
         }
         .navigationTitle("Camera Saves")

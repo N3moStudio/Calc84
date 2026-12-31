@@ -364,6 +364,100 @@ final class MemoryGridTests: XCTestCase {
         XCTAssertNil(header.accessibilityLabel)
     }
 
+    func testChronologicalGridStartsAtLatestAndPreservesBrowsingAndFocus() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let engine = VaultEngine(root: root)
+        var snaps = try (1...120).map { try item(added: Double($0)) }
+        func snapshot(_ originals: [VaultItem], key: String = "All", reverse: Bool = false,
+                      focus: LibraryTimeline.Focus? = nil) -> MemoryGrid {
+            MemoryGrid(sections: sections(originals, newestFirst: reverse), engine: engine, columns: 5,
+                       style: .photoLibrary, grouping: "Snaps", selection: [], selecting: false, busy: false,
+                       setSelection: { _ in }, identity: key, open: { _ in }, action: { _, _ in },
+                       newestAtBottom: !reverse, floatingDock: true, focus: focus)
+        }
+        for initiallyEmpty in [true, false] {
+            let controller = MemoryGridController(snapshot(initiallyEmpty ? [] : snaps), typeSize: .large)
+            let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = controller
+            window.isHidden = false
+            defer { controller.tearDown(); window.isHidden = true; window.rootViewController = nil }
+            window.layoutIfNeeded()
+            controller.view.setNeedsLayout()
+            controller.view.layoutIfNeeded()
+            let grid = try XCTUnwrap(controller.view.subviews.compactMap { $0 as? UICollectionView }.first)
+            func end() -> CGFloat { grid.contentSize.height - grid.bounds.height + grid.contentInset.bottom }
+            func expectLatest(line: UInt = #line) throws {
+                grid.layoutIfNeeded()
+                XCTAssertGreaterThan(end(), 0, line: line)
+                XCTAssertEqual(grid.contentOffset.y, end(), accuracy: 1, line: line)
+                let cell = try XCTUnwrap(grid.visibleCells.compactMap { $0 as? MemoryCell }.first { $0.itemID == snaps.last?.id })
+                let bottom = cell.convert(cell.bounds, to: window).maxY
+                XCTAssertGreaterThanOrEqual(window.bounds.height - bottom, 94, line: line)
+            }
+            if initiallyEmpty { controller.update(snapshot(snaps), typeSize: .large) }
+            try expectLatest()
+            snaps.append(try item(added: Double(snaps.count + 1)))
+            controller.update(snapshot(snaps), typeSize: .large)
+            try expectLatest()
+
+            let previous = end() / 3
+            grid.setContentOffset(CGPoint(x: 0, y: previous), animated: false)
+            grid.layoutIfNeeded()
+            snaps.append(try item(added: Double(snaps.count + 1)))
+            controller.update(snapshot(snaps), typeSize: .large)
+            XCTAssertEqual(grid.contentOffset.y, previous, accuracy: 1)
+            let target = LibraryTimeline.Focus(item: snaps[75].id)
+            let focused = snapshot(snaps, focus: target)
+            controller.update(focused, typeSize: .large)
+            XCTAssertTrue(grid.indexPathsForVisibleItems.contains(IndexPath(item: 75, section: 0)))
+            grid.setContentOffset(.zero, animated: false)
+            controller.update(focused, typeSize: .large)
+            XCTAssertEqual(grid.contentOffset.y, 0, accuracy: 1, "A prior day tap must not override the user's next scroll")
+            controller.update(snapshot(snaps, key: "Photos"), typeSize: .large)
+            try expectLatest()
+            controller.update(snapshot(snaps, key: "Photos", reverse: true), typeSize: .large)
+            XCTAssertEqual(grid.contentOffset.y, 0, accuracy: 1)
+            controller.update(snapshot(snaps, key: "Photos"), typeSize: .large)
+            try expectLatest()
+        }
+    }
+
+    func testDockOnlyMinimizesWhenScrollingAwayFromLatestAndCanExpandInPlace() {
+        for bottom in [true, false] {
+            var motion = LibraryDockMotion()
+            func y(_ distance: CGFloat) -> CGFloat { bottom ? 900 - distance : distance }
+            func scroll(_ distance: CGFloat, compact: Bool) -> Bool? {
+                motion.update(offset: y(distance), end: 900, newestAtBottom: bottom, compact: compact)
+            }
+            motion.begin(at: y(0))
+            XCTAssertNil(scroll(8, compact: false))
+            XCTAssertEqual(scroll(19, compact: false), true)
+            XCTAssertNil(scroll(80, compact: true))
+            motion.begin(at: y(80))
+            XCTAssertNil(scroll(80, compact: false))
+            XCTAssertNil(scroll(69, compact: false))
+            XCTAssertEqual(scroll(88, compact: false), true)
+            XCTAssertNil(scroll(8, compact: true))
+            XCTAssertEqual(scroll(5, compact: true), false)
+        }
+        var timeline = LibraryTimeline()
+        XCTAssertEqual(LibraryTimeline.Level.allCases.map(\.rawValue), ["Years", "Months", "All"])
+        XCTAssertFalse(timeline.compact)
+        XCTAssertEqual(timeline.level, .all)
+        let date = Date(), id = UUID()
+        timeline.show(.years)
+        XCTAssertTrue(timeline.compact)
+        timeline.show(.months, month: date)
+        XCTAssertEqual(timeline.month, date)
+        timeline.show(.all, item: id)
+        XCTAssertEqual(timeline.focus?.item, id)
+        let request = timeline.focus?.request
+        timeline.show(.all, item: id)
+        XCTAssertNotEqual(timeline.focus?.request, request)
+    }
+
     func testMonthScrubberTracksDatesAndClearsForPrivacy() async throws {
         var dates = (0..<8).map { Double($0) * 40 * 86_400 }
         dates.append(contentsOf: (1...30).map { Double($0) })

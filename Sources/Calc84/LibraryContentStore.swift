@@ -60,6 +60,8 @@ final class LibraryContentStore: ObservableObject {
     @Published private(set) var sections: [LibrarySection] = []
     private(set) var visible: [VaultItem] = []
     private(set) var displayedFilter: String?
+    private(set) var displayedSource = LibraryDateSource.captured
+    private(set) var displayedNewestFirst = false
     private(set) var displayedSearch = ""
     private(set) var matchedAlbums: [String: [VaultItem]] = [:]
     private var cachedCover: (preference: AlbumPreference, cover: GridAlbumCover)?
@@ -226,6 +228,8 @@ final class LibraryContentStore: ObservableObject {
         matchedAlbums = albums
         cachedCover = nil
         displayedFilter = query.filter
+        displayedSource = query.dateSource
+        displayedNewestFirst = query.newestFirst
         visible = items
         revision = UUID()
         sections = LibraryPresentation.sections(items, source: query.dateSource, newestFirst: query.newestFirst,

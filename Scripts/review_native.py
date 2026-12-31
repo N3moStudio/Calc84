@@ -153,7 +153,8 @@ def device_choices():
 FILTER_SCREENS = ['filter-all', 'filter-photos', 'deleted-sort']
 LIBRARY_FILTERS = ['library-all', 'library-sort', 'library-videos', 'library-added', 'library-details', 'library-grid']
 GALLERY_SCREENS = ['gallery-light', 'gallery-dark', 'gallery-accessibility', 'gallery-month', 'gallery-photo',
-                   'gallery-video', 'gallery-locks', 'gallery-selection', 'gallery-delete']
+                   'gallery-video', 'gallery-locks', 'gallery-selection', 'gallery-delete',
+                   'gallery-latest', 'gallery-years', 'gallery-months']
 HIDDEN_SCREENS = ['cover-controls', 'concealed', 'hidden-manager', 'hidden-sort', 'consent', 'preview-duration', 'preview-session']
 BACKUP_SCREENS = ['backup-layout-default', 'backup-layout-manual', 'backup-layout-end']
 STUDIO_SCREENS = ['size-ultra', 'size-extra-compact', 'size-compact', 'size-small', 'size-standard',
@@ -932,6 +933,13 @@ class Review:
         app = {APP + '/LibraryGalleryTests/testLibraryGallery'}
         ui = {REVIEW, UI + '/' + UI + '/testLibraryFiltersAndViewer',
               UI + '/' + UI + '/testHiddenPreviewConsentEndsAtLock'}
+        if self.phase == 'gallery':
+            for suite in ('MemoryGridTests', 'CameraDeliveryTests', 'QuickCameraTests',
+                          'CollectionUtilityTests', 'LibraryContentStoreTests'):
+                cases = {case for case in expected(APP) if f'/{suite}/' in case}
+                require(cases, 'Missing ' + suite)
+                app.update(cases)
+            ui.add(UI + '/' + UI + '/testMediaWalkthrough')
         if include_menu:
             ui.update(UI + '/' + UI + '/' + name for name in (
                 'testCalculatorBasicAndScientificKeySizes',

@@ -71,7 +71,7 @@ final class LibraryGalleryTests: XCTestCase {
         }
         let baseDate = Date(timeIntervalSince1970: 1_781_265_600)
         for index in (0..<9).reversed() {
-            _ = try await importPhoto(index, date: baseDate.addingTimeInterval(-Double(index)))
+            _ = try await importPhoto(index, date: baseDate.addingTimeInterval(-Double(index) * 86_400))
         }
         let hiddenID = try XCTUnwrap(ids[1])
         vault.items = try await engine.setPreviewHidden(ids: [hiddenID], enabled: true)
@@ -109,10 +109,17 @@ final class LibraryGalleryTests: XCTestCase {
             ("review-gallery-dark", .dark, .large),
             ("review-gallery-accessibility", .dark, .accessibility5),
             ("review-gallery-locks", .dark, .large),
-            ("review-gallery-month", .dark, .large)
+            ("review-gallery-latest", .dark, .large),
+            ("review-gallery-month", .dark, .large),
+            ("review-gallery-years", .dark, .large),
+            ("review-gallery-months", .dark, .large)
         ]
         for (name, theme, size) in states {
             let scrub = name == "review-gallery-month"
+            let latest = name == "review-gallery-latest"
+            let timeline: LibraryTimeline.Level = name == "review-gallery-years" ? .years :
+                name == "review-gallery-months" ? .months : .all
+            let history = latest || scrub || timeline != .all
             let locks = name == "review-gallery-locks"
             let review = GalleryReviewRequest()
             if locks {
@@ -126,9 +133,9 @@ final class LibraryGalleryTests: XCTestCase {
                 originals = vault.items.filter(\.visible)
                 XCTAssertEqual(originals.count, 10)
             }
-            if scrub {
-                // Only the final window needs a scrollable library. Import unique
-                // close-ups in eight older months through the regular vault path.
+            if latest {
+                // Use full five-item rows from several years rather than making
+                // every month end in the middle of a row.
                 _ = try await engine.setDeletionProtection(ids: Set(originals.filter(\.isDeletionProtected).map(\.id)), enabled: false)
                 for provider in CloudProvider.backupProviders {
                     try await engine.setCloudPolicy(.init(), provider: provider)
@@ -136,17 +143,20 @@ final class LibraryGalleryTests: XCTestCase {
                 vault.cloudPreferences = try await engine.cloudPreferences()
                 _ = try await engine.remove(id: XCTUnwrap(ids.removeValue(forKey: 33)))
                 var expanded = [VaultItem]()
-                for index in (9..<33).reversed() {
+                for position in (0..<35).reversed() {
+                    let index = position + (position >= 24 ? 10 : 9)
                     let date = try XCTUnwrap(Calendar.current.date(byAdding: .month,
-                        value: -1 - (index - 9) / 3, to: baseDate))
-                    expanded = try await importPhoto(index, date: date.addingTimeInterval(-Double(index)))
+                        value: -[1, 2, 3, 5, 8, 12, 18][position / 5], to: baseDate))
+                    let capture = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: position % 5 * 3, to: date))
+                    expanded = try await importPhoto(index, date: capture)
                 }
                 vault.items = expanded
                 originals = vault.items.filter(\.visible)
-                guard originals.count == 33 else { return XCTFail("Incomplete monthly gallery") }
+                guard originals.count == 44 else { return XCTFail("Incomplete monthly gallery") }
             }
             defaults.set(theme.rawValue, forKey: Calc84Palette.themeKey)
-            let content = LibraryView(close: { XCTFail("Unexpected library dismissal") })
+            let initial = LibraryTimeline(level: timeline, compact: timeline != .all)
+            let content = LibraryView(close: { XCTFail("Unexpected library dismissal") }, timeline: initial)
                 .modifier(GalleryReview(request: review, enabled: locks))
                 .environmentObject(vault).environmentObject(vault.cloud)
                 .environmentObject(shared).environmentObject(sharedFiles)
@@ -194,16 +204,27 @@ final class LibraryGalleryTests: XCTestCase {
                 guard host.traitCollection.preferredContentSizeCategory == size.nativeCategory else {
                     return ("Wrong hosting controller text category", #line)
                 }
+                if timeline != .all {
+                    let groups = LibraryPresentation.sections(originals, source: .captured, newestFirst: false)
+                    let index = LibraryHighlights(sections: groups, source: .captured) { _ in true }
+                    guard index.years.count == 3, index.months.count == 8,
+                          index.months.allSatisfy({ month in
+                              month.others.count == 3 && ([month.cover] + month.others).allSatisfy {
+                                  $0.id != hiddenID && vault.permitsOverview($0.id, generation: vault.generation)
+                              }
+                          }) else { return ("Unsafe or incomplete highlights", #line) }
+                    return nil
+                }
                 guard let grid = gallery(in: host.view) else { return ("No visible gallery", #line) }
                 if size.isAccessibilitySize && grid.traitCollection.preferredContentSizeCategory != size.nativeCategory {
                     return ("Grid did not inherit accessibility XXXL", #line)
                 }
                 let cells = grid.visibleCells.compactMap { $0 as? MemoryCell }
                 guard let top = cells.map({ $0.frame.minY }).min() else { return ("No visible cells", #line) }
-                guard cells.count >= (size.isAccessibilitySize ? 2 : scrub ? 6 : originals.count) else {
+                guard cells.count >= (size.isAccessibilitySize ? 2 : history ? 6 : originals.count) else {
                     return ("Too few gallery cells", #line)
                 }
-                if !scrub {
+                if !history {
                     let columns = cells.filter { abs($0.frame.minY - top) < 1 }.count
                     guard columns == (size.isAccessibilitySize ? 2 : 5) else {
                         return ("Wrong gallery column count", #line)
@@ -212,9 +233,16 @@ final class LibraryGalleryTests: XCTestCase {
                 guard cells.allSatisfy({ abs($0.frame.width - $0.frame.height) < 2 && $0.frame.width >= 44 }) else {
                     return ("Unexpected square tile geometry", #line)
                 }
+                if latest {
+                    let end = grid.contentSize.height - grid.bounds.height + grid.contentInset.bottom
+                    guard grid.numberOfSections == 8, end > 0, abs(grid.contentOffset.y - end) < 1,
+                          let newest = cells.first(where: { $0.itemID == ids[0] }),
+                          window.bounds.maxY - newest.convert(newest.bounds, to: window).maxY >= 94
+                    else { return ("Newest photo is not clear of the dock", #line) }
+                }
                 if scrub {
                     let siblings = grid.superview?.subviews ?? []
-                    guard grid.numberOfSections == 9, grid.contentOffset.y > 0,
+                    guard grid.numberOfSections == 8, grid.contentOffset.y > 0,
                           let rail = siblings.compactMap({ $0 as? MonthScrubber }).first, !rail.isHidden,
                           let badge = siblings.first(where: { $0.accessibilityIdentifier == "library.monthBadge" }) as? UILabel,
                           badge.alpha == 1, badge.text != nil, badge.text == rail.accessibilityValue,
@@ -263,8 +291,8 @@ final class LibraryGalleryTests: XCTestCase {
                     lastIssue = problem
                     consecutive = 0
                 } else { consecutive += 1 }
-            } while consecutive < 4 && ContinuousClock.now < deadline
-            guard consecutive == 4 else {
+            } while consecutive < (timeline == .all ? 4 : 12) && ContinuousClock.now < deadline
+            guard consecutive == (timeline == .all ? 4 : 12) else {
                 if let lastIssue { return XCTFail("\(name) \(lastIssue.reason)", line: lastIssue.line) }
                 return XCTFail("Gallery did not settle")
             }

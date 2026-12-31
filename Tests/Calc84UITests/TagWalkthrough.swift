@@ -30,6 +30,22 @@ extension Calc84UITests {
             XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
             XCTAssertTrue((control.value as? String) == text)
         }
+        func switchMode(_ title: String, line: UInt = #line) {
+            let segment = app.segmentedControls.firstMatch.buttons[title]
+            let confirmation = editor.buttons[title]
+            waitForStableControl(segment, line: line)
+            XCTAssertFalse(segment.isSelected, line: line)
+            segment.tap()
+            // The form and its navigation bar are updated independently. A
+            // disabled action must still have the correct accessible name.
+            guard observeUI(timeout: 8, {
+                segment.exists && segment.isSelected && confirmation.exists
+            }) else {
+                let selected = segment.exists && segment.isSelected
+                print("QA_TAG_SWITCH line=\(line) selected=\(selected) confirmation=\(confirmation.exists)")
+                return XCTFail("Mode and confirmation did not change together", line: line)
+            }
+        }
         func checkUnchanged(_ action: String, _ explanation: String, line: UInt = #line) {
             let note = app.descendants(matching: .any)
                 .matching(NSPredicate(format: "label CONTAINS %@", explanation)).firstMatch
@@ -129,17 +145,13 @@ extension Calc84UITests {
             tag.tap()
             XCTAssertTrue(tag.isSelected)
         }
-        let modes = app.segmentedControls.firstMatch
-        let remove = modes.buttons["Remove"]
-        ready(remove)
-        remove.tap()
-        XCTAssertTrue(editor.buttons["Remove"].waitForExistence(timeout: 5))
+        switchMode("Remove")
         XCTAssertFalse(editor.buttons["Remove"].isEnabled)
         XCTAssertFalse(coastal.isSelected || winter.isSelected)
         // A missing album cannot be removed. Its name must stay out of Add.
         enterText("Orchard", in: app.textFields["album.name"].firstMatch)
         checkUnchanged("Remove", "No selected snaps are in this album.")
-        modes.buttons["Add"].tap()
+        switchMode("Add")
         ready(coastal)
         XCTAssertTrue(coastal.isSelected && winter.isSelected)
         XCTAssertEqual(app.textFields["album.name"].firstMatch.value as? String, "Garden")
@@ -152,9 +164,7 @@ extension Calc84UITests {
         XCTAssertTrue((coastal.value as? String) == "2 of 2 tagged")
         XCTAssertFalse(editor.buttons["Add"].isEnabled)
         try captureCalculator("walk-tag-options")
-        ready(remove)
-        remove.tap()
-        XCTAssertTrue(remove.isSelected)
+        switchMode("Remove")
         let confirm = editor.buttons["Remove"]
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         XCTAssertFalse(confirm.isEnabled)
@@ -191,9 +201,7 @@ extension Calc84UITests {
         enterText("harbor", in: field)
         ready(editor.buttons["Add"])
         XCTAssertTrue(zone.isSelected)
-        ready(remove)
-        remove.tap()
-        XCTAssertTrue(remove.isSelected)
+        switchMode("Remove")
         enterText("harbor", in: field)
         checkUnchanged("Remove", "No selected snaps have this tag.")
         ready(winter)

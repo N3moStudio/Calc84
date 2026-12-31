@@ -83,6 +83,30 @@ extension Calc84UITests {
         checkTarget(select, beside: [app.buttons["library.filterMenu"], app.buttons["Add to Library"]])
         XCTAssertEqual(select.label, "Select")
         try captureCalculator("walk-library")
+        // The two-shot fixture fits without scrolling. The count menu must
+        // still reach the very same floating timeline as a long library.
+        app.buttons["2 Snaps"].firstMatch.press(forDuration: 0.8)
+        let years = app.buttons["Years"].firstMatch
+        ready(years)
+        years.tap()
+        let annual = app.buttons["library.yearCover"].firstMatch
+        let months = app.buttons["library.timeline.months"].firstMatch
+        let all = app.buttons["library.timeline.all"].firstMatch
+        let expand = app.buttons["library.expandDock"].firstMatch
+        let find = app.buttons["library.timelineSearch"].firstMatch
+        ready(annual)
+        checkTarget(months, beside: [expand, find, all])
+        annual.tap()
+        let day = app.buttons["library.dayCover"].firstMatch
+        ready(day)
+        XCTAssertTrue(months.isSelected)
+        day.tap()
+        ready(first)
+        XCTAssertTrue(all.isSelected)
+        checkTarget(expand, beside: [months, find])
+        expand.tap()
+        ready(library)
+        checkGrid(columns: 5)
         select.tap()
         let cancelSelection = app.buttons["Cancel"].firstMatch
         ready(cancelSelection)

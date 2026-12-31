@@ -14,7 +14,14 @@ struct LibraryView: View {
     @State private var navigation = LibraryTabNavigation()
     @State private var selectingTabs = Set<LibraryTab>()
     @State private var addSession: UUID?
+    @State private var timeline: LibraryTimeline
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.calc84Theme) private var theme
+
+    init(close: @escaping () -> Void, timeline: LibraryTimeline = LibraryTimeline()) {
+        self.close = close
+        _timeline = State(initialValue: timeline)
+    }
 
     static func searchPrompt(scope: String, largeText: Bool, theme: Calc84Theme) -> Text {
         Text(largeText ? "Search" : scope).foregroundColor(Calc84Palette.color(.muted, theme: theme))
@@ -24,15 +31,21 @@ struct LibraryView: View {
         GeometryReader { frame in
             let docked = canDockAdd(in: frame.size)
             destinations(docked: docked)
-                .overlay {
-                    if docked, navigation.selected == .library, !selectingTabs.contains(.library) {
-                        dockAdd(session: vault.generation)
+                .overlay(alignment: .bottom) {
+                    if navigation.selected == .library, !selectingTabs.contains(.library), vault.unlocked {
+                        if timeline.compact {
+                            LibraryTimelineDock(state: $timeline) { navigation.select(.search) }
+                                .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.88, anchor: .bottom)))
+                        } else if docked {
+                            dockAdd(session: vault.generation)
+                        }
                     }
                 }
         }
             // Each authenticated session owns its picker bindings. A late
             // delivery to an old pane cannot write into a replacement session.
             .id(vault.generation)
+            .onChange(of: vault.generation) { _, _ in timeline = LibraryTimeline() }
             .accessibilityHidden(vault.photoImportReview != nil)
             .allowsHitTesting(vault.photoImportReview == nil)
             .overlay {
@@ -84,6 +97,10 @@ struct LibraryView: View {
         let selected = Binding(get: { navigation.selected }, set: { tab in
             guard vault.unlocked else { return }
             let selecting = selectingTabs.contains(navigation.selected)
+            if tab == .library && navigation.selected == .library && timeline.level != .all && !selecting {
+                timeline = LibraryTimeline()
+                return
+            }
             navigation.select(tab, selecting: selecting)
         })
         if #available(iOS 18.0, *) {
@@ -111,7 +128,7 @@ struct LibraryView: View {
             guard tab == .library, session == vault.generation else { return }
             addSession = presented ? session : nil
         })
-        return LibraryPane(session: session, pageTab: tab, navigation: $navigation,
+        return LibraryPane(session: session, pageTab: tab, navigation: $navigation, timeline: $timeline,
                            selecting: selectionBinding(for: tab), dockedAdd: docked, adding: adding, close: close)
     }
 
@@ -149,6 +166,7 @@ private struct LibraryPane: View {
     let session: UUID
     let pageTab: LibraryTab
     @Binding var navigation: LibraryTabNavigation
+    @Binding var timeline: LibraryTimeline
     @Binding var selecting: Bool
     let dockedAdd: Bool
     @Binding var adding: Bool
@@ -157,6 +175,7 @@ private struct LibraryPane: View {
     @EnvironmentObject private var shared: SharedBackupModel
     @EnvironmentObject private var sharedFiles: SharedFilesModel
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var content = LibraryContentStore()
     @StateObject private var deletedOrder = UtilityOrder(.recentlyDeleted)
     @StateObject private var hiddenOrder = UtilityOrder(.hidden)
@@ -165,7 +184,9 @@ private struct LibraryPane: View {
     @AppStorage("libraryDateSource") private var dateSource = LibraryDateSource.captured.rawValue
     @AppStorage("libraryNewestFirst") private var storedNewestFirst: Bool?
     private var newestFirst: Bool { storedNewestFirst ?? (pageTab != .library) }
-    private var newestAtBottom: Bool { pageTab == .library && !newestFirst }
+    // Change the reset key and the corresponding sections in one pass.
+    // SwiftUI delivers the sort preference before the content store updates.
+    private var newestAtBottom: Bool { pageTab == .library && !content.displayedNewestFirst }
     private var floatsOverGrid: Bool {
         if #available(iOS 26.0, *) { return !selecting && (pageTab == .library || showingAlbums) }
         return false
@@ -199,6 +220,13 @@ private struct LibraryPane: View {
         photoIndexingEnabled ? "Search names, albums, tags or text" : "Search names, albums or tags"
     }
     private var isActive: Bool { navigation.selected == pageTab }
+    private var browsingPeriods: Bool { pageTab == .library && timeline.level != .all }
+    private var compactDock: Bool { pageTab == .library && timeline.compact }
+    private func changeDock(_ compact: Bool) {
+        guard isActive, pageTab == .library, !selecting, !browsingPeriods, timeline.compact != compact,
+              vault.unlocked, session == vault.generation else { return }
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) { timeline.compact = compact }
+    }
     private enum AddDestination { case photos, files, backup }
     @State private var pendingAdd: AddDestination?
     @State private var photoPicker = false
@@ -239,7 +267,9 @@ private struct LibraryPane: View {
         if hiddenGrid { return hiddenOrder }
         return showingAlbums && filter == "Recently Deleted" ? deletedOrder : nil
     }
-    private var gridOrder: String { utilityOrder?.identity ?? (dateSource + "|" + String(newestFirst)) }
+    private var gridOrder: String {
+        utilityOrder?.identity ?? (content.displayedSource.rawValue + "|" + String(content.displayedNewestFirst))
+    }
     private var query: LibraryQuery {
         let source = utilityOrder?.source ?? LibraryDateSource(rawValue: dateSource) ?? .captured
         var query = LibraryQuery(filter: filter, search: search, dateSource: source,
@@ -270,9 +300,19 @@ private struct LibraryPane: View {
     var body: some View {
         NavigationStack(path: showingAlbums ? $navigation.albumPath : .constant([])) {
             screen(albumDetail: false)
+                .allowsHitTesting(!browsingPeriods)
+                .accessibilityHidden(browsingPeriods)
+                .overlay {
+                    if pageTab == .library {
+                        LibraryHighlightsLayer(state: $timeline, sections: sections, revision: content.revision,
+                            source: content.displayedSource, newestFirst: content.displayedNewestFirst,
+                            session: session, leadingDate: headerMonth)
+                    }
+                }
                 .navigationTitle(pageTab.rawValue)
                 .toolbar(.hidden, for: .navigationBar)
-                .toolbar(selecting ? .hidden : .visible, for: .tabBar)
+                .toolbar(selecting || compactDock ? .hidden : .visible, for: .tabBar)
+                .toolbarBackground(floatsOverGrid ? .hidden : .automatic, for: .tabBar)
                 .navigationDestination(for: String.self) { route in
                     albumDestination(route)
                 }
@@ -342,6 +382,13 @@ private struct LibraryPane: View {
         }
         .onChange(of: content.revision) { _, _ in
             selection = content.visibleSelection(selection)
+            if pageTab == .library && visible.isEmpty { timeline = LibraryTimeline() }
+        }
+        .onChange(of: gridOrder) { _, _ in
+            if pageTab == .library { timeline = LibraryTimeline() }
+        }
+        .onChange(of: filter) { _, _ in
+            if pageTab == .library { timeline = LibraryTimeline() }
         }
         .onChange(of: selection) { _, value in if value.isEmpty { selecting = false } }
         .onChange(of: selecting) { _, active in if active { searchFocused = false } }
@@ -423,6 +470,7 @@ private struct LibraryPane: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar(.visible, for: .navigationBar)
                 .toolbar(selecting ? .hidden : .visible, for: .tabBar)
+                .toolbarBackground(floatsOverGrid ? .hidden : .automatic, for: .tabBar)
                 .toolbar {
                     if route.hasPrefix("album:"), !selecting {
                         ToolbarItem(placement: .topBarTrailing) { albumActions(route) }
@@ -511,7 +559,9 @@ private struct LibraryPane: View {
                     contentRevision: content.revision, beginSelection: { item in selection = [item.id]; selecting = true }, theme: theme,
                     indicators: cloud.indicators(for: vault.cloudPreferences),
                     albumCover: albumDetail ? albumCover : nil, leadingSectionChanged: observeLeadingSection,
-                    newestAtBottom: newestAtBottom, floatingDock: floatsOverGrid)
+                    newestAtBottom: newestAtBottom, floatingDock: floatsOverGrid,
+                    focus: pageTab == .library ? timeline.focus : nil, compactDock: compactDock,
+                    requestDock: pageTab == .library && !browsingPeriods && !selecting && isActive ? changeDock : nil)
                     .opacity(visible.isEmpty ? 0 : 1)
                     .overlay {
                         // Keep the presentation owner alive if unfavoriting the
@@ -968,7 +1018,15 @@ private struct LibraryPane: View {
             .accessibilityLabel(count)
             .accessibilityValue(month?.formatted(.dateTime.month(.wide).year()) ?? (filter == "All" ? "" : filterTitle))
             .accessibilityHint(filter == "All" ? "Hold for filters and sort order." : "Shows all snaps.")
-            .contextMenu { standardSort.options }
+            .contextMenu {
+                standardSort.options
+                if pageTab == .library, !visible.isEmpty {
+                    Section {
+                        Button("Years", systemImage: "calendar") { timeline.show(.years) }
+                        Button("Months", systemImage: "calendar.day.timeline.left") { timeline.show(.months) }
+                    }
+                }
+            }
         }
     }
     private func setFilter(_ value: String) {

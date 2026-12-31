@@ -107,8 +107,8 @@ struct AlbumTagEditor: View {
                 if let unchanged {
                     Text(unchanged)
                 } else {
-                    Text(mode == .add ? "\(ids.count) selected. Adding to albums keeps one copy."
-                                      : "\(ids.count) selected. Removing from albums keeps the originals in Library.")
+                    Text(mode == .add ? "\(ids.count) selected. Choose an album or tag, then tap Add."
+                                      : "\(ids.count) selected. Choose what to remove. Your snaps stay in Library.")
                 }
             }
             Section {
@@ -121,9 +121,11 @@ struct AlbumTagEditor: View {
                     .onSubmit { editingName = false }
                 if nameTooLong { Text("Use up to 100 characters.").font(.footnote).foregroundStyle(muted) }
             } header: {
-                Text(mode == .add ? "New Album" : "Remove by Name")
+                Text(mode == .add ? "New Album (optional)" : "Remove by Name (optional)")
             }
-            Section { tagOptions }
+            Section {
+                tagOptions(canSuggestTags: mode == .remove ? !(summary?.tags ?? savedTags).isEmpty : !savedTags.isEmpty)
+            }
             if showingTags {
                 ReusableTagChoices(mode: mode, count: ids.count, summary: summary, names: savedTags,
                                    selected: Set(tagsToApply), toggle: toggleTag)
@@ -153,7 +155,9 @@ struct AlbumTagEditor: View {
                             .opacity(canApply ? 1 : 0.6)
                     }
                     .disabled(!canApply)
+                    .accessibilityLabel(action == .add ? "Add" : "Remove")
                     .accessibilityHint(Text(unchanged ?? ""))
+                    .id(action)
                 }
             }
             .onChange(of: vault.items) { _, _ in
@@ -203,7 +207,7 @@ struct AlbumTagEditor: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    @ViewBuilder private var tagOptions: some View {
+    @ViewBuilder private func tagOptions(canSuggestTags: Bool) -> some View {
         Button {
             editingName = false
             editingTags = false
@@ -227,12 +231,13 @@ struct AlbumTagEditor: View {
         .accessibilityValue(showingTags ? "Expanded" : "Collapsed")
         if showingTags {
             VStack(alignment: .leading, spacing: 6) {
-                TextField("Tags", text: $draft.tags, prompt: Text("travel, receipts").foregroundColor(muted))
+                TextField("Tags", text: $draft.tags, prompt: Text(mode == .add ? "Type a new tag" : "Type a tag to remove").foregroundColor(muted))
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                     .accessibilityIdentifier("album.tags.field")
                     .focused($editingTags).submitLabel(.done).onSubmit { editingTags = false }
                     .frame(minHeight: 44)
-                Text("Separate tags with commas and find them in Search.").font(.footnote).foregroundStyle(muted)
+                Text(canSuggestTags ? "Tap a tag below or use commas between tags." : "Use commas between tags.")
+                    .font(.footnote).foregroundStyle(muted)
             }
         }
     }
